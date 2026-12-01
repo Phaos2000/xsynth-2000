@@ -212,5 +212,5 @@ phaos2000@pm.me
 
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Phaos2000/yo/main/phaos.png" alt="PHAOS">
+  <img src="https://raw.githubusercontent.com/Phaos2000/yo/main/phaos.png?v=2" alt="PHAOS">
 </p>
