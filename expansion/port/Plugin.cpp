@@ -4,12 +4,15 @@
 #include "OutputProtect.h"
 #include "ProtectState.h"
 #include <atomic>
+#ifdef _WIN32
 #include "Editor.h"
+#endif
+#include <chrono>
 #include "Version.h"
 #include "StateExchange.h"
 #include "DocumentExchange.h"
 #include "ProductIdentity.h"
-#include <xmmintrin.h>
+#include "Simd.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ustring.h"
 #include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
@@ -233,6 +236,7 @@ public:
   }
 };
 class Controller;
+#ifdef _WIN32
 class View : public CPluginView, public IPlugViewContentScaleSupport {
   Controller *controller;
   xs::Editor editor;
@@ -295,10 +299,11 @@ public:
   DEFINE_INTERFACES DEF_INTERFACE(IPlugViewContentScaleSupport) END_DEFINE_INTERFACES(CPluginView)
       REFCOUNT_METHODS(CPluginView)
 };
+#endif
 class Controller : public EditControllerEx1, public IMidiMapping {
 public:
-  std::atomic<double> latestTempo{120},latestRate{48000};ULONGLONG clockRequestAt=0;
-  void requestClock(){auto now=GetTickCount64();if(now-clockRequestAt<250)return;clockRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthClockRequest");sendMessage(message);message->release();}
+  std::atomic<double> latestTempo{120},latestRate{48000};uint64_t clockRequestAt=0;
+  void requestClock(){auto now=uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());if(now-clockRequestAt<250)return;clockRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthClockRequest");sendMessage(message);message->release();}
   tresult PLUGIN_API notify(IMessage*message)override{if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockReply")){double tempo=0,rate=0;if(message->getAttributes()->getFloat("tempo",tempo)!=kResultOk||message->getAttributes()->getFloat("rate",rate)!=kResultOk||!std::isfinite(tempo)||tempo<=0||!std::isfinite(rate)||rate<=0)return kInvalidArgument;latestTempo.store(tempo,std::memory_order_relaxed);latestRate.store(rate,std::memory_order_relaxed);return kResultOk;}return EditControllerEx1::notify(message);}
   int lastFilter=0,lastCycle=0;
   bool protectEnabled=true;
@@ -316,7 +321,9 @@ public:
   void publishAssets(const xs::table::Document&doc){std::lock_guard<std::mutex>lock(assetsOnly);assets=doc;++assetsRevision;}
   double editorWidth = xs::NativeWidth; // Logical pixels; monitor DPI is never serialized.
   std::array<int,2> lastTableSource{1,1}; // UI-only recall, independent per VCO.
+#ifdef _WIN32
   std::vector<View *> views;
+#endif
   tresult PLUGIN_API getState(IBStream *stream) override {
     if (!stream) return kInvalidArgument;
     std::array<uint8_t, 16> bytes{'X','S','E','U',1,0,0,0};
@@ -335,7 +342,9 @@ public:
     double width; std::memcpy(&width, &value, 8);
     if (!std::isfinite(width) || width < 400 || width > 1920) return kResultFalse;
     editorWidth = width <= 625 ? xs::NativeWidth : width;
+#ifdef _WIN32
     for (auto view : views) view->requestSize();
+#endif
     return kResultOk;
   }
   tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue value) override {
@@ -421,7 +430,11 @@ public:
     return true;
   }
   IPlugView *PLUGIN_API createView(FIDString name) override {
+#ifdef _WIN32
     return name && std::strcmp(name, ViewType::kEditor) == 0 ? new View(this) : nullptr;
+#else
+    (void)name; return nullptr;
+#endif
   }
   tresult PLUGIN_API setComponentState(IBStream *s) override {
     xs::State v;xs::table::Document doc;
@@ -546,6 +559,7 @@ public:
   DEFINE_INTERFACES DEF_INTERFACE(IMidiMapping) END_DEFINE_INTERFACES(EditControllerEx1)
       REFCOUNT_METHODS(EditControllerEx1)
 };
+#ifdef _WIN32
 View::View(Controller *c) : controller(c) {
   controller->addRef();
   controller->views.push_back(this);
@@ -597,6 +611,7 @@ tresult View::onSize(ViewRect *r) {
   editor.resize(r->getWidth(), r->getHeight());
   return CPluginView::onSize(r);
 }
+#endif
 } // namespace
 BEGIN_FACTORY_DEF(XSYNTH_VENDOR_NAME, "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(ProcessorID), PClassInfo::kManyInstances, kVstAudioEffectClass,

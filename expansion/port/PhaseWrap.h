@@ -1,7 +1,7 @@
 // GPL-2.0-or-later. Exact identity fast path; all boundaries use original wrap.
 #pragma once
 #include <cmath>
-#include <emmintrin.h>
+#include "Simd.h"
 namespace xs::phaseWrap {
 inline float canonical(float v){return v>0&&v<1?v:v-std::floor(v);}
 template<int N> inline bool interior(const float*v){

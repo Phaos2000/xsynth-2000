@@ -10,7 +10,7 @@
 #include <iostream>
 #include <new>
 #include <stdexcept>
-#include <xmmintrin.h>
+#include "Simd.h"
 std::atomic<size_t> allocations{0};
 void* operator new(size_t n){++allocations;if(auto p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
 void* operator new[](size_t n){return ::operator new(n);}

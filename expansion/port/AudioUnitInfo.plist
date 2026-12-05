@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleExecutable</key><string>Xsynth 2000</string>
+<key>CFBundleIdentifier</key><string>org.phaos.xsynth2000.au</string>
+<key>CFBundleName</key><string>Xsynth 2000</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleShortVersionString</key><string>0.1.3</string>
+<key>CFBundleVersion</key><string>0.1.3</string>
+<key>AudioUnit Version</key><string>0x00000103</string>
+<key>AudioComponents</key><array><dict>
+<key>name</key><string>Phaos: Xsynth 2000</string>
+<key>description</key><string>Xsynth 2000 expanded synthesizer</string>
+<key>type</key><string>aumu</string>
+<key>subtype</key><string>Xs2k</string>
+<key>manufacturer</key><string>Phos</string>
+<key>factoryFunction</key><string>AUWrapperFactory</string>
+<key>version</key><integer>259</integer>
+</dict></array>
+<key>AudioUnit SupportedNumChannels</key><array>
+<dict><key>Inputs</key><integer>0</integer><key>Outputs</key><integer>2</integer></dict>
+<dict><key>Inputs</key><integer>0</integer><key>Outputs</key><integer>1</integer></dict>
+</array>
+</dict></plist>

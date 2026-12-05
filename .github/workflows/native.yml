@@ -1,0 +1,116 @@
+name: Xsynth 2000 native VST3 validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [native-ci]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.id }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: windows-x64, runner: windows-2025-vs2026, arch: x64}
+          - {id: windows-x86, runner: windows-2025-vs2026, arch: Win32}
+          - {id: linux-x64, runner: ubuntu-22.04, arch: x86_64}
+          - {id: linux-x86, runner: ubuntu-22.04, arch: i686}
+          - {id: macos-intel, runner: macos-15-intel, arch: x86_64}
+          - {id: macos-silicon, runner: macos-15, arch: arm64}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build gcc-multilib g++-multilib
+      - name: ARM SIMD compatibility layer
+        if: matrix.arch == 'arm64'
+        run: |
+          git clone https://github.com/DLTcollab/sse2neon.git external/sse2neon
+          git -C external/sse2neon checkout ab5599bc7bd07a7eb2d515679eb11d1d6e552ab5
+      - name: Configure Windows
+        if: runner.os == 'Windows'
+        run: cmake -S expansion -B build -G "Visual Studio 18 2026" -A ${{ matrix.arch }}
+      - name: Configure Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          flags=()
+          prefix=()
+          if [[ "${{ matrix.arch }}" == "i686" ]]; then
+            flags=("-DCMAKE_CXX_FLAGS=-m32 -malign-double -msse2 -mfpmath=sse" "-DCMAKE_C_FLAGS=-m32 -malign-double -msse2 -mfpmath=sse" -DCMAKE_EXE_LINKER_FLAGS=-m32 -DCMAKE_SHARED_LINKER_FLAGS=-m32 -DCMAKE_MODULE_LINKER_FLAGS=-m32)
+            prefix=(linux32)
+          fi
+          "${prefix[@]}" cmake -S expansion -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "${flags[@]}"
+      - name: Configure macOS
+        if: runner.os == 'macOS'
+        run: cmake -S expansion -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DSMTG_BUILD_UNIVERSAL_BINARY=OFF
+      - name: Build and test Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:_CL_ = '/MP1'
+          cmake --build build --config Release --parallel 2 --target Xsynth2000 xsynth_portable_hash_tests xsynth_tests xsynth_expansion_tests xsynth_identity_tests xsynth_legacy_tests xsynth_automation_compat_tests rom_motion_tests micro_scale_tests shape_position_tests wave_sharing_tests xsynth_plugin_tests -- /p:CL_MPCount=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error -R '^(portable_hash|core|expansion|digital_identity|legacy_dsp|automation_compatibility|revised_rom_motion|micro_scale_accuracy|shape_position_unified|waveform_control_sharing|plugin)$'
+      - name: Build and test Unix
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          prefix=()
+          if [[ "${{ matrix.arch }}" == "i686" ]]; then prefix=(linux32); fi
+          "${prefix[@]}" cmake --build build --config Release --parallel 2 --target Xsynth2000 xsynth_portable_hash_tests xsynth_tests xsynth_expansion_tests xsynth_identity_tests xsynth_legacy_tests xsynth_automation_compat_tests rom_motion_tests micro_scale_tests shape_position_tests wave_sharing_tests
+          "${prefix[@]}" ctest --test-dir build -C Release --output-on-failure --no-tests=error -R '^(portable_hash|core|expansion|digital_identity|legacy_dsp|automation_compatibility|revised_rom_motion|micro_scale_accuracy|shape_position_unified|waveform_control_sharing)$'
+      - name: Stage Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bundle="$(find build/VST3 -type d -name 'Xsynth 2000.vst3' -print -quit)"
+          test -n "$bundle"
+          binary="$(find "$bundle" -type f -name '*.so' -print -quit)"
+          file "$binary"
+          if [[ "${{ matrix.arch }}" == "i686" ]]; then file "$binary" | grep 'ELF 32-bit'; else file "$binary" | grep 'ELF 64-bit'; fi
+          mkdir -p stage
+          cp -a "$bundle" stage/
+          cp COPYING AUTHOR CREDITS.md VST3-SDK-LICENSE.txt stage/
+          tar czf xsynth-2000-${{ matrix.id }}.tar.gz -C stage .
+      - name: Stage macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          bundle="$(find build/VST3 -type d -name 'Xsynth 2000.vst3' -print -quit)"
+          test -n "$bundle"
+          binary="$(find "$bundle/Contents/MacOS" -type f -print -quit)"
+          lipo "$binary" -verify_arch ${{ matrix.arch }}
+          mkdir -p stage
+          ditto "$bundle" "stage/Xsynth 2000.vst3"
+          cp COPYING AUTHOR CREDITS.md VST3-SDK-LICENSE.txt stage/
+          if [ -d external/sse2neon ]; then cp external/sse2neon/LICENSE stage/SSE2NEON-LICENSE.txt; fi
+          ditto -c -k --keepParent stage xsynth-2000-${{ matrix.id }}.zip
+      - name: Stage Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bundle = Get-ChildItem build/VST3 -Filter 'Xsynth 2000.vst3' -Recurse -Directory | Select-Object -First 1
+          if (!$bundle) { throw 'bundle missing' }
+          $bin = Get-ChildItem $bundle.FullName -Filter '*.vst3' -Recurse -File | Select-Object -First 1
+          if (!$bin) { throw 'binary missing' }
+          $bytes = [IO.File]::ReadAllBytes($bin.FullName)
+          $pe = [BitConverter]::ToInt32($bytes,0x3c)
+          $machine = [BitConverter]::ToUInt16($bytes,$pe+4)
+          $expected = if ('${{ matrix.arch }}' -eq 'Win32') { 0x014c } else { 0x8664 }
+          if ($machine -ne $expected) { throw 'PE architecture mismatch' }
+          New-Item stage -ItemType Directory | Out-Null
+          Copy-Item $bundle.FullName stage -Recurse
+          Copy-Item COPYING,AUTHOR,CREDITS.md,VST3-SDK-LICENSE.txt stage
+          Compress-Archive stage/* xsynth-2000-${{ matrix.id }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xsynth-2000-${{ matrix.id }}
+          path: xsynth-2000-${{ matrix.id }}.*
+          if-no-files-found: error
+          retention-days: 14

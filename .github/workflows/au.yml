@@ -1,0 +1,75 @@
+name: Xsynth 2000 native AU validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [native-ci]
+permissions:
+  contents: read
+jobs:
+  au:
+    name: au-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15-intel, arch: x86_64}
+          - {runner: macos-15, arch: arm64}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned dependencies
+        run: |
+          git clone https://github.com/apple/AudioUnitSDK.git external/AudioUnitSDK
+          git -C external/AudioUnitSDK checkout 922446d46881a6cde84dcaf0a94d7aad319b7213
+          if [[ "${{ matrix.arch }}" == "arm64" ]]; then
+            git clone https://github.com/DLTcollab/sse2neon.git external/sse2neon
+            git -C external/sse2neon checkout ab5599bc7bd07a7eb2d515679eb11d1d6e552ab5
+          fi
+      - name: Configure
+        run: |
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          cmake -S expansion -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DSMTG_BUILD_UNIVERSAL_BINARY=OFF -DXSYNTH_AU=ON -DSMTG_AUDIOUNIT_SDK_PATH="$PWD/external/AudioUnitSDK"
+      - name: Build and test
+        run: |
+          cmake --build build --config Release --parallel 2 --target Xsynth2000AU xsynth_portable_hash_tests xsynth_tests xsynth_expansion_tests xsynth_identity_tests xsynth_legacy_tests
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error -R '^(portable_hash|core|expansion|digital_identity|legacy_dsp)$'
+      - name: Sign, register and validate self-contained component
+        shell: bash
+        run: |
+          au="$(find build/VST3 -type d -name 'Xsynth 2000.component' -print -quit)"
+          vst="$(find build/VST3 -type d -name 'Xsynth 2000.vst3' -print -quit)"
+          test -n "$au" && test -n "$vst"
+          mkdir -p stage
+          component="stage/Xsynth 2000.component"
+          ditto "$au" "$component"
+          rm -f "$component/Contents/Resources/plugin.vst3"
+          ditto "$vst" "$component/Contents/Resources/plugin.vst3"
+          lipo "$(find "$component/Contents/MacOS" -type f -print -quit)" -verify_arch ${{ matrix.arch }}
+          lipo "$(find "$component/Contents/Resources/plugin.vst3/Contents/MacOS" -type f -print -quit)" -verify_arch ${{ matrix.arch }}
+          codesign --force --deep --sign - "$component"
+          dest="$HOME/Library/Audio/Plug-Ins/Components/Xsynth 2000.component"
+          rm -rf "$dest"
+          ditto "$component" "$dest"
+          codesign --verify --deep --strict --verbose=2 "$dest"
+          plutil -lint "$dest/Contents/Info.plist"
+          touch "$HOME/Library/Audio/Plug-Ins/Components"
+          rm -f "$HOME/Library/Caches/AudioUnitCache/com.apple.audiounits.cache"
+          rm -f "$HOME/Library/Caches/AudioUnitCache/com.apple.audiounits.sandboxed.cache"
+          killall -9 AudioComponentRegistrar || true
+          for attempt in {1..12}; do
+            auval -a > au-components.txt 2>&1 || true
+            if grep -E 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' au-components.txt; then break; fi
+            sleep 5
+          done
+          cat au-components.txt
+          auval -v aumu Xs2k Phos
+          cp COPYING AUTHOR CREDITS.md VST3-SDK-LICENSE.txt stage/
+          if [ -d external/sse2neon ]; then cp external/sse2neon/LICENSE stage/SSE2NEON-LICENSE.txt; fi
+          ditto -c -k --keepParent stage xsynth-2000-au-${{ matrix.arch }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xsynth-2000-au-${{ matrix.arch }}
+          path: xsynth-2000-au-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 14
