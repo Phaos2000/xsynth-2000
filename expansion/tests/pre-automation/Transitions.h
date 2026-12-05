@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Fixed-storage, sample-clocked signal transitions.
-#pragma once
+#ifndef XSYNTH_TEST_PRE_AUTOMATION_TRANSITIONS_H
+#define XSYNTH_TEST_PRE_AUTOMATION_TRANSITIONS_H
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -26,3 +27,4 @@ inline int stableChoice(float normalized,int steps,int previous) {
   return previous;
 }
 } // namespace xs
+#endif
