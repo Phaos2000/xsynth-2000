@@ -503,7 +503,7 @@ class Engine : public LegacyEngine {
     while(pending){
       int i=0;
 #if defined(_MSC_VER)
-      unsigned long bitIndex;_BitScanForward64(&bitIndex,pending);i=int(bitIndex);
+      i=firstSetBit64(pending);
 #else
       i=__builtin_ctzll(pending);
 #endif
@@ -555,7 +555,7 @@ class Engine : public LegacyEngine {
       uint64_t changing=choiceInputs&choiceMask;
       while(changing){int destination=0;
 #if defined(_MSC_VER)
-        unsigned long bitIndex;_BitScanForward64(&bitIndex,changing);destination=int(bitIndex);
+        destination=firstSetBit64(changing);
 #else
         destination=__builtin_ctzll(changing);
 #endif
