@@ -13,6 +13,7 @@ if(MSVC)
 endif()
 enable_testing()
 add_library(xsynth_table_assets STATIC port/DocumentAssets.cpp port/FactoryAssets.cpp)
+set_target_properties(xsynth_table_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(xsynth_table_assets PUBLIC port)
 # Preserve explicit SSE operation order when compiling ARM64/Unix.
 if(NOT MSVC)
