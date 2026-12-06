@@ -31,15 +31,17 @@ jobs:
         shell: pwsh
         run: |
           $env:_CL_ = '/MP1'
-          cmake --build build --config Release --parallel 2 -- -p:CL_MPCount=1 2>&1 | Tee-Object build.log
+          cmake --build build --config Release --parallel 2 -- /p:CL_MPCount=1 2>&1 | Tee-Object build.log
           exit 0
       - name: Build failures
         shell: bash
         run: grep -E ' error (C|LNK)[0-9]+' build.log | sort -u | head -200 || true
       - name: Test
         shell: bash
-        run: ctest --test-dir build -C Release --output-on-failure --timeout 300 2>&1 | tee ctest.log; true
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 300 > ctest.log 2>&1 || true
+          grep -E 'tests passed|\*\*\*|Failed|Not Run' ctest.log || true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: logs-${{ matrix.tree }}
           path: |
