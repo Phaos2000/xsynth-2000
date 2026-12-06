@@ -1,7 +1,7 @@
 // GPL-2.0-or-later. Renders the preset browser and save sheet with the real GDI painter
 // (Tahoma, Graphite colours) to BMP files for visual review. Usage: snapshot <out-dir>
 #include "PresetGdiPainter.h"
-#include "ThemedMenu.h"
+#include "PresetMenus.h"
 #include <cstdio>
 #include <string>
 using namespace xs::presets;
@@ -45,6 +45,7 @@ int main(int argc, char **argv) {
         if (which == 0) {
           BrowserState s; s.query.scope = Scope::Factory; s.query.category = int(Category::Pad); s.query.tags = {"Evolving", "Alien"}; s.refresh(lib); s.selected = 1;
           drawBrowser(p, pal, lib, s);
+          if (scale == 2) { static xs::menu::MenuState rm; auto r = xs::presets::layout::listRow(6); browserRightClick(s, r.x + 120, r.y + 10); rm.open(p, menus::rowMenu(lib, s.selected), r.x + 120, r.y + 10); drawMenu(p, pal, rm); }
         } else if (which == 2) {
           using namespace xs::menu;
           for (int y = 48; y < 568; y += 40) p.gradient({0, y, 992, 40}, 0x2A2E32, 0x1F2226);

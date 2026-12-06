@@ -60,6 +60,8 @@ inline constexpr Rect InfoStar{InfoCol.r() - Pad - 12, RegionTop + Pad + Bar + G
 // Footer mirrors the header
 inline constexpr Rect Cancel{ColumnBrowse, FooterY, HeaderButtonW, Button};
 inline constexpr Rect Keep{ColumnSave, FooterY, HeaderButtonW, Button};
+inline constexpr Rect Mutate{ContentLeft, FooterY, HeaderButtonW, Button}; // left edge = filter column / search box
+inline constexpr int FooterHintX = Mutate.r() + Pad;
 
 // ---- Save sheet (modal, centred over the dimmed face) ----
 inline constexpr int SheetW = 576, SheetLabelW = 80, SheetHalf = 188, SheetChips = 7, SheetChipRows = 3;

@@ -196,12 +196,13 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
     kv("Created", m.created); kv("Based on", m.basedOn.empty() ? "" : m.basedOn.name + " by " + m.basedOn.author);
   } else p.text(InfoX, y + Row / 2, "No preset selected", Text11, false, c.dim, Align::Left);
   // Footer
-  p.text(ContentLeft, FooterY + Button / 2, "Click a preset to hear it. CANCEL restores the sound you had before opening the browser.", Text11, false, c.dim, Align::Left, ColumnBrowse - Pad - ContentLeft);
+  button(p, c, Mutate, "MUTATE...");
+  p.text(FooterHintX, FooterY + Button / 2, "Click a preset to hear it. CANCEL restores the sound you had before opening the browser.", Text11, false, c.dim, Align::Left, ColumnBrowse - Pad - FooterHintX);
   button(p, c, Cancel, "CANCEL"); button(p, c, Keep, "KEEP", true);
 }
 
 // What a click or key in the browser asks the editor to do.
-struct BrowserOutcome { enum Kind { None, Redraw, Load, Cancel, Keep, Import, Folder, FavouriteChanged } kind = None; int entry = -1; };
+struct BrowserOutcome { enum Kind { None, Redraw, Load, Cancel, Keep, Import, Folder, FavouriteChanged, Mutate, RowMenu } kind = None; int entry = -1; };
 
 inline BrowserOutcome browserClick(BrowserState &s, Library &lib, int x, int y, bool doubleClick = false) {
   using namespace layout; BrowserOutcome redraw{BrowserOutcome::Redraw};
@@ -214,6 +215,7 @@ inline BrowserOutcome browserClick(BrowserState &s, Library &lib, int x, int y, 
   if (Folder.contains(x, y)) return {BrowserOutcome::Folder};
   if (Cancel.contains(x, y)) return {BrowserOutcome::Cancel};
   if (Keep.contains(x, y)) return {BrowserOutcome::Keep};
+  if (Mutate.contains(x, y)) return {BrowserOutcome::Mutate, s.selected};
   for (int i = 0; i < CategoryRows; ++i) if (facetRow(CategoryRowY, i).contains(x, y)) { s.query.category = s.query.category == i ? -1 : i; s.refresh(lib); return redraw; }
   auto toggle = [&](std::set<std::string> &set, const std::string &v) { if (!set.erase(v)) set.insert(v); s.refresh(lib); return redraw; };
   auto authors = facetRows(lib.authorCounts(s.query), s.query.authors, AuthorRows);
@@ -234,6 +236,12 @@ inline BrowserOutcome browserClick(BrowserState &s, Library &lib, int x, int y, 
     if (listRow(i).contains(x, y)) { s.selected = index; return {doubleClick ? BrowserOutcome::Keep : BrowserOutcome::Load, index}; }
   }
   if (InfoStar.contains(x, y) && s.selected >= 0) { auto &e = lib.entries[size_t(s.selected)]; lib.setFavourite(e, !lib.isFavourite(e)); s.refresh(lib); return {BrowserOutcome::FavouriteChanged, s.selected}; }
+  return {};
+}
+// Right-click on a list row selects it (without loading) and asks for the row menu.
+inline BrowserOutcome browserRightClick(BrowserState &s, int x, int y) {
+  for (int i = 0; i < layout::ListRows && s.scroll + i < int(s.list.size()); ++i)
+    if (layout::listRow(i).contains(x, y)) { s.selected = s.list[size_t(s.scroll + i)]; return {BrowserOutcome::RowMenu, s.selected}; }
   return {};
 }
 inline bool browserWheel(BrowserState &s, int notches) {

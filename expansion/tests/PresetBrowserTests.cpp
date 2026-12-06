@@ -1,6 +1,6 @@
 // GPL-2.0-or-later. Preset browser/save sheet: declared-grid rules, alignment, hit testing,
 // keyboard entry and the name-fits-header rule, through a recording Painter. No Windows.
-#include "PresetBrowserView.h"
+#include "PresetMenus.h"
 #include <iostream>
 using namespace xs::presets;
 using namespace xs::presets::layout;
@@ -74,6 +74,12 @@ int main() {
   browserKey(s, lib, Key::Escape); check(s.query.text.empty(), "Escape clears the search first");
   check(browserKey(s, lib, Key::Escape).kind == BrowserOutcome::Cancel, "then Escape cancels");
   s.selected = s.list.back(); o = browserKey(s, lib, Key::Down); check(o.kind == BrowserOutcome::Load && o.entry == s.list.front() && s.scroll == 0, "Down wraps and reveals");
+  check(Mutate.x == Search.x && Mutate.w == HeaderButtonW && onGrid(Mutate.y, 48), "MUTATE under the search box, header-sized");
+  check(click(Mutate).kind == BrowserOutcome::Mutate, "MUTATE button");
+  o = browserRightClick(s, listRow(2).x + 50, listRow(2).y + 5); check(o.kind == BrowserOutcome::RowMenu && s.selected == s.list[size_t(s.scroll + 2)], "right-click selects and asks for the row menu");
+  { auto m = menus::rowMenu(lib, o.entry); check(m[1].command == menus::MoreLikeThis && m[2].command == menus::BreedWithCurrent, "row menu starts with the mutation entries");
+    bool factory = lib.entries[size_t(o.entry)].source == Source::Factory; check(m[6].enabled == !factory, "delete only for user presets");
+    auto n = menus::nameMenu(false, false, true); check(!n[3].enabled && n[4].enabled, "header menu: Save needs a user preset, Save as new always works"); }
   check(click(Cancel).kind == BrowserOutcome::Cancel && click(Keep).kind == BrowserOutcome::Keep && click(Import).kind == BrowserOutcome::Import, "footer and import buttons");
 
   // ---- Save sheet

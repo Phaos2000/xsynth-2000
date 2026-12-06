@@ -2,7 +2,7 @@ name: Preset manager tests (Windows, MSVC)
 on:
   push:
     branches: [ 'claude/project-thread-kovp30' ]
-    paths: [ 'expansion/port/Preset*.h', 'expansion/port/ThemedMenu.h', 'expansion/tests/ThemedMenuTests.cpp', 'expansion/tests/Preset*.cpp', 'expansion/ci/presets/**', '.github/workflows/preset-library-windows.yml' ]
+    paths: [ 'expansion/port/Preset*.h', 'expansion/port/ThemedMenu.h', 'expansion/port/PresetMenus.h', 'expansion/tests/ThemedMenuTests.cpp', 'expansion/tests/Preset*.cpp', 'expansion/ci/presets/**', '.github/workflows/preset-library-windows.yml' ]
   workflow_dispatch:
 jobs:
   presets:
