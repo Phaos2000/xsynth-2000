@@ -209,6 +209,9 @@ class Engine : public LegacyEngine {
   }
 
   std::array<lfoMotion::Settings,4> lfoSettings{};
+  // CPU cut 2026-12-05: memo of discrete() for extra LFO shape/random kind (pure function, bit-identical).
+  struct LfoKindCache{double shapeIn=0,randomIn=0;int shape=0,random=0;bool valid=false;};
+  std::array<LfoKindCache,4> lfoKindCache{};
   // CPU cut 2026-12-05: memo of lfoTime/lfoTimeBeats per LFO (pure function, bit-identical).
   struct LfoTimeCache{double delayIn=0,fadeIn=0,sr=0;decltype(lfoMotion::Settings{}.delay) delayOut{},fadeOut{};decltype(lfoMotion::Settings{}.sync) sync{};bool valid=false;};
   std::array<LfoTimeCache,4> lfoTimeCache{};
@@ -423,8 +426,8 @@ class Engine : public LegacyEngine {
  auto &hostAnchor=index?runtime.hostAnchor:this->hostAnchor;
  auto &polarityMix=index?runtime.polarityMix:this->polarityMix;
  auto &phaseMix=index?runtime.phaseMix:this->phaseMix;
- int lfoKind=index?discrete(lfoParam(index,3),state[lfoParam(index,3)]):this->lfoKind;
- int randomKind=index?discrete(lfoParam(index,7),state[lfoParam(index,7)]):this->randomKind;
+ int lfoKind=this->lfoKind,randomKind=this->randomKind;
+ if(index){auto&kc=lfoKindCache[index];double a=state[lfoParam(index,3)],b=state[lfoParam(index,7)];if(!kc.valid||kc.shapeIn!=a){kc.shapeIn=a;kc.shape=discrete(lfoParam(index,3),a);}if(!kc.valid||kc.randomIn!=b){kc.randomIn=b;kc.random=discrete(lfoParam(index,7),b);}kc.valid=true;lfoKind=kc.shape;randomKind=kc.random;}
  float rateValue=index?extraLfoRates[index-1]:p[4];
     auto valueFor=[&](int field){return field<4?effectiveLfoFeature(index,field):state[lfoParam(index,field)];};
     float previous=lfoPos;

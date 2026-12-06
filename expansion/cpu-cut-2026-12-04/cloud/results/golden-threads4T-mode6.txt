@@ -1,0 +1,434 @@
+   0 691c55f5319b209b  95664 LFO 1 -> VCO1 Pitch
+   1 09026facd20c7869  95664 LFO 1 -> VCO1 Pitch (neg)
+   2 6473e3a1d10c8b75  95664 EG2 -> VCO1 Pitch
+   3 09026facd20c7869  95664 EG2 -> VCO1 Pitch (neg)
+   4 6a2479cc615550ab  95664 Note Random -> VCO1 Pitch
+   5 09026facd20c7869  95664 Note Random -> VCO1 Pitch (neg)
+   6 8120d755f6456a60  95664 LFO 1 -> VCO1 Shape / Position
+   7 09026facd20c7869  95664 LFO 1 -> VCO1 Shape / Position (neg)
+   8 b147bb8157592e54  95664 EG2 -> VCO1 Shape / Position
+   9 09026facd20c7869  95664 EG2 -> VCO1 Shape / Position (neg)
+  10 e1fdb50377bcfb7a  95664 Note Random -> VCO1 Shape / Position
+  11 09026facd20c7869  95664 Note Random -> VCO1 Shape / Position (neg)
+  12 0777aa0aa9751f67  95664 LFO 1 -> VCO1 Level
+  13 09026facd20c7869  95664 LFO 1 -> VCO1 Level (neg)
+  14 652780b2524afb96  95664 EG2 -> VCO1 Level
+  15 09026facd20c7869  95664 EG2 -> VCO1 Level (neg)
+  16 609611728e87d916  95664 Note Random -> VCO1 Level
+  17 09026facd20c7869  95664 Note Random -> VCO1 Level (neg)
+  18 daa53b51eef4d587  95664 LFO 1 -> VCO2 Pitch
+  19 09026facd20c7869  95664 LFO 1 -> VCO2 Pitch (neg)
+  20 5152a13761882009  95664 EG2 -> VCO2 Pitch
+  21 09026facd20c7869  95664 EG2 -> VCO2 Pitch (neg)
+  22 afe7585d134c7d0e  95664 Note Random -> VCO2 Pitch
+  23 09026facd20c7869  95664 Note Random -> VCO2 Pitch (neg)
+  24 ccbe02e1f7424a18  95664 LFO 1 -> VCO2 Shape / Position
+  25 09026facd20c7869  95664 LFO 1 -> VCO2 Shape / Position (neg)
+  26 218abb7f4d2fc025  95664 EG2 -> VCO2 Shape / Position
+  27 09026facd20c7869  95664 EG2 -> VCO2 Shape / Position (neg)
+  28 4f706c7f7bf6621e  95664 Note Random -> VCO2 Shape / Position
+  29 09026facd20c7869  95664 Note Random -> VCO2 Shape / Position (neg)
+  30 46825c3b20a8e28b  95664 LFO 1 -> VCO2 Level
+  31 09026facd20c7869  95664 LFO 1 -> VCO2 Level (neg)
+  32 0f8e9b997b2734d2  95664 EG2 -> VCO2 Level
+  33 09026facd20c7869  95664 EG2 -> VCO2 Level (neg)
+  34 e0b9986cb02b0b21  95664 Note Random -> VCO2 Level
+  35 09026facd20c7869  95664 Note Random -> VCO2 Level (neg)
+  36 435bcb318ae2befb  95664 LFO 1 -> XMOD Depth
+  37 09026facd20c7869  95664 LFO 1 -> XMOD Depth (neg)
+  38 5ff8d6d1c4479314  95664 EG2 -> XMOD Depth
+  39 09026facd20c7869  95664 EG2 -> XMOD Depth (neg)
+  40 2f2becc77341e630  95664 Note Random -> XMOD Depth
+  41 09026facd20c7869  95664 Note Random -> XMOD Depth (neg)
+  42 fea9f157fc3cd5a9  95664 LFO 1 -> Mixer Balance
+  43 09026facd20c7869  95664 LFO 1 -> Mixer Balance (neg)
+  44 44b782e938018c64  95664 EG2 -> Mixer Balance
+  45 09026facd20c7869  95664 EG2 -> Mixer Balance (neg)
+  46 439b6f783db52bde  95664 Note Random -> Mixer Balance
+  47 09026facd20c7869  95664 Note Random -> Mixer Balance (neg)
+  48 dcc8552ffa9de27e  95664 LFO 1 -> VCF Cutoff
+  49 09026facd20c7869  95664 LFO 1 -> VCF Cutoff (neg)
+  50 ac344e2240bc58a2  95664 EG2 -> VCF Cutoff
+  51 09026facd20c7869  95664 EG2 -> VCF Cutoff (neg)
+  52 f4b2e16195789c42  95664 Note Random -> VCF Cutoff
+  53 09026facd20c7869  95664 Note Random -> VCF Cutoff (neg)
+  54 ed8a5cc64a71f09f  95664 LFO 1 -> VCF Resonance
+  55 09026facd20c7869  95664 LFO 1 -> VCF Resonance (neg)
+  56 cbfc85a6bf1d5cbe  95664 EG2 -> VCF Resonance
+  57 09026facd20c7869  95664 EG2 -> VCF Resonance (neg)
+  58 6a9dc5976543f4ec  95664 Note Random -> VCF Resonance
+  59 09026facd20c7869  95664 Note Random -> VCF Resonance (neg)
+  60 2e251899986babf2      0 LFO 1 -> LFO Rate
+  61 09026facd20c7869  95664 LFO 1 -> LFO Rate (neg)
+  62 e02580612afda438      0 EG2 -> LFO Rate
+  63 09026facd20c7869  95664 EG2 -> LFO Rate (neg)
+  64 e1644ce4430f08e9      0 Note Random -> LFO Rate
+  65 09026facd20c7869  95664 Note Random -> LFO Rate (neg)
+  66 463c2bd1cea56b30  95664 LFO 1 -> LFO Depth (Legacy Both)
+  67 09026facd20c7869  95664 LFO 1 -> LFO Depth (Legacy Both) (neg)
+  68 d3ef08ab81d3d210  95664 EG2 -> LFO Depth (Legacy Both)
+  69 09026facd20c7869  95664 EG2 -> LFO Depth (Legacy Both) (neg)
+  70 0b0c3089e73b0332  95664 Note Random -> LFO Depth (Legacy Both)
+  71 09026facd20c7869  95664 Note Random -> LFO Depth (Legacy Both) (neg)
+  72 09026facd20c7869  95664 LFO 1 -> EG1 Attack
+  73 09026facd20c7869  95664 LFO 1 -> EG1 Attack (neg)
+  74 c9d06f33031f93c7  95664 EG2 -> EG1 Attack
+  75 09026facd20c7869  95664 EG2 -> EG1 Attack (neg)
+  76 79bc680a38c68827  95664 Note Random -> EG1 Attack
+  77 09026facd20c7869  95664 Note Random -> EG1 Attack (neg)
+  78 09026facd20c7869  95664 LFO 1 -> EG1 Decay
+  79 09026facd20c7869  95664 LFO 1 -> EG1 Decay (neg)
+  80 23ca932d57f8de88  95664 EG2 -> EG1 Decay
+  81 09026facd20c7869  95664 EG2 -> EG1 Decay (neg)
+  82 e54f03c2887519ee  95664 Note Random -> EG1 Decay
+  83 09026facd20c7869  95664 Note Random -> EG1 Decay (neg)
+  84 48e4c4f3793ce521  95664 LFO 1 -> EG1 Release
+  85 09026facd20c7869  95664 LFO 1 -> EG1 Release (neg)
+  86 a6d87597357926b9  95664 EG2 -> EG1 Release
+  87 09026facd20c7869  95664 EG2 -> EG1 Release (neg)
+  88 c7f0136a05f47551  95664 Note Random -> EG1 Release
+  89 09026facd20c7869  95664 Note Random -> EG1 Release (neg)
+  90 09026facd20c7869  95664 LFO 1 -> EG2 Attack
+  91 09026facd20c7869  95664 LFO 1 -> EG2 Attack (neg)
+  92 49c0f0df4af41c17  95664 EG2 -> EG2 Attack
+  93 09026facd20c7869  95664 EG2 -> EG2 Attack (neg)
+  94 f960b1491afc6a7b  95664 Note Random -> EG2 Attack
+  95 09026facd20c7869  95664 Note Random -> EG2 Attack (neg)
+  96 09026facd20c7869  95664 LFO 1 -> EG2 Decay
+  97 09026facd20c7869  95664 LFO 1 -> EG2 Decay (neg)
+  98 75e3ea204a7619ee  95664 EG2 -> EG2 Decay
+  99 09026facd20c7869  95664 EG2 -> EG2 Decay (neg)
+ 100 78c5cc1e8017f44f  95664 Note Random -> EG2 Decay
+ 101 09026facd20c7869  95664 Note Random -> EG2 Decay (neg)
+ 102 fae96893333c1292  95664 LFO 1 -> EG2 Release
+ 103 09026facd20c7869  95664 LFO 1 -> EG2 Release (neg)
+ 104 27f1e35343466606  95664 EG2 -> EG2 Release
+ 105 09026facd20c7869  95664 EG2 -> EG2 Release (neg)
+ 106 4cec5d111b285d94  95664 Note Random -> EG2 Release
+ 107 09026facd20c7869  95664 Note Random -> EG2 Release (neg)
+ 108 09026facd20c7869  95664 LFO 1 -> VCO1 Wave
+ 109 09026facd20c7869  95664 LFO 1 -> VCO1 Wave (neg)
+ 110 09026facd20c7869  95664 EG2 -> VCO1 Wave
+ 111 09026facd20c7869  95664 EG2 -> VCO1 Wave (neg)
+ 112 09026facd20c7869  95664 Note Random -> VCO1 Wave
+ 113 09026facd20c7869  95664 Note Random -> VCO1 Wave (neg)
+ 114 09026facd20c7869  95664 LFO 1 -> VCO2 Wave
+ 115 09026facd20c7869  95664 LFO 1 -> VCO2 Wave (neg)
+ 116 09026facd20c7869  95664 EG2 -> VCO2 Wave
+ 117 09026facd20c7869  95664 EG2 -> VCO2 Wave (neg)
+ 118 09026facd20c7869  95664 Note Random -> VCO2 Wave
+ 119 09026facd20c7869  95664 Note Random -> VCO2 Wave (neg)
+ 120 2ef679752a058afe  95664 LFO 1 -> XMOD Mode
+ 121 09026facd20c7869  95664 LFO 1 -> XMOD Mode (neg)
+ 122 4687a236b3aa6509  95664 EG2 -> XMOD Mode
+ 123 09026facd20c7869  95664 EG2 -> XMOD Mode (neg)
+ 124 2e24329260c24d67  95664 Note Random -> XMOD Mode
+ 125 09026facd20c7869  95664 Note Random -> XMOD Mode (neg)
+ 126 09026facd20c7869  95664 LFO 1 -> XMOD Direction
+ 127 09026facd20c7869  95664 LFO 1 -> XMOD Direction (neg)
+ 128 09026facd20c7869  95664 EG2 -> XMOD Direction
+ 129 09026facd20c7869  95664 EG2 -> XMOD Direction (neg)
+ 130 09026facd20c7869  95664 Note Random -> XMOD Direction
+ 131 09026facd20c7869  95664 Note Random -> XMOD Direction (neg)
+ 132 f37bf61dd31c38b7  95664 LFO 1 -> Mixer Mode
+ 133 09026facd20c7869  95664 LFO 1 -> Mixer Mode (neg)
+ 134 75d7c898316c5799  95664 EG2 -> Mixer Mode
+ 135 09026facd20c7869  95664 EG2 -> Mixer Mode (neg)
+ 136 9f04ac13a6923db8  95664 Note Random -> Mixer Mode
+ 137 09026facd20c7869  95664 Note Random -> Mixer Mode (neg)
+ 138 b3d70c8d724cdc2b  95664 LFO 1 -> VCF Type
+ 139 09026facd20c7869  95664 LFO 1 -> VCF Type (neg)
+ 140 efa9dda3c5ac6532  95664 EG2 -> VCF Type
+ 141 09026facd20c7869  95664 EG2 -> VCF Type (neg)
+ 142 aae0be5f693f34eb  95664 Note Random -> VCF Type
+ 143 09026facd20c7869  95664 Note Random -> VCF Type (neg)
+ 144 09026facd20c7869  95664 LFO 1 -> VCF Slope
+ 145 09026facd20c7869  95664 LFO 1 -> VCF Slope (neg)
+ 146 09026facd20c7869  95664 EG2 -> VCF Slope
+ 147 09026facd20c7869  95664 EG2 -> VCF Slope (neg)
+ 148 09026facd20c7869  95664 Note Random -> VCF Slope
+ 149 09026facd20c7869  95664 Note Random -> VCF Slope (neg)
+ 150 e27de505fd231ee7  95664 LFO 1 -> VCF Keytrack
+ 151 09026facd20c7869  95664 LFO 1 -> VCF Keytrack (neg)
+ 152 09026facd20c7869  95664 EG2 -> VCF Keytrack
+ 153 09026facd20c7869  95664 EG2 -> VCF Keytrack (neg)
+ 154 298541f15042eee7  95664 Note Random -> VCF Keytrack
+ 155 09026facd20c7869  95664 Note Random -> VCF Keytrack (neg)
+ 156 09026facd20c7869      0 LFO 1 -> LFO Phase
+ 157 09026facd20c7869  95664 LFO 1 -> LFO Phase (neg)
+ 158 5022233a6fe642d1      0 EG2 -> LFO Phase
+ 159 09026facd20c7869  95664 EG2 -> LFO Phase (neg)
+ 160 09026facd20c7869      0 Note Random -> LFO Phase
+ 161 09026facd20c7869  95664 Note Random -> LFO Phase (neg)
+ 162 09026facd20c7869      0 LFO 1 -> LFO Polarity
+ 163 09026facd20c7869  95664 LFO 1 -> LFO Polarity (neg)
+ 164 09026facd20c7869      0 EG2 -> LFO Polarity
+ 165 09026facd20c7869  95664 EG2 -> LFO Polarity (neg)
+ 166 09026facd20c7869      0 Note Random -> LFO Polarity
+ 167 09026facd20c7869  95664 Note Random -> LFO Polarity (neg)
+ 168 d1f26586d8f85a06  95664 LFO 1 -> LFO Pitch Depth
+ 169 09026facd20c7869  95664 LFO 1 -> LFO Pitch Depth (neg)
+ 170 694a6677e68ba237  95664 EG2 -> LFO Pitch Depth
+ 171 09026facd20c7869  95664 EG2 -> LFO Pitch Depth (neg)
+ 172 ce9365d82dc0e2b0  95664 Note Random -> LFO Pitch Depth
+ 173 09026facd20c7869  95664 Note Random -> LFO Pitch Depth (neg)
+ 174 2164e90562821c01  95664 LFO 1 -> LFO Filter Depth
+ 175 09026facd20c7869  95664 LFO 1 -> LFO Filter Depth (neg)
+ 176 9aab2c734cbe4ac5  95664 EG2 -> LFO Filter Depth
+ 177 09026facd20c7869  95664 EG2 -> LFO Filter Depth (neg)
+ 178 eed1a145ca03ca71  95664 Note Random -> LFO Filter Depth
+ 179 09026facd20c7869  95664 Note Random -> LFO Filter Depth (neg)
+ 180 bf79204a7e8ee1c3  95664 LFO 1 -> EG1 Pitch Depth
+ 181 09026facd20c7869  95664 LFO 1 -> EG1 Pitch Depth (neg)
+ 182 ed6975a10c390ec8  95664 EG2 -> EG1 Pitch Depth
+ 183 09026facd20c7869  95664 EG2 -> EG1 Pitch Depth (neg)
+ 184 ebaffe3dc024263b  95664 Note Random -> EG1 Pitch Depth
+ 185 09026facd20c7869  95664 Note Random -> EG1 Pitch Depth (neg)
+ 186 3aa714d8072202a6  95664 LFO 1 -> EG1 Filter Depth
+ 187 09026facd20c7869  95664 LFO 1 -> EG1 Filter Depth (neg)
+ 188 8ff0fd7f3e1b2981  95664 EG2 -> EG1 Filter Depth
+ 189 09026facd20c7869  95664 EG2 -> EG1 Filter Depth (neg)
+ 190 2aeffe397e8a0ea0  95664 Note Random -> EG1 Filter Depth
+ 191 09026facd20c7869  95664 Note Random -> EG1 Filter Depth (neg)
+ 192 367d8f7eb4a7bb8d  95664 LFO 1 -> EG1 Velocity
+ 193 09026facd20c7869  95664 LFO 1 -> EG1 Velocity (neg)
+ 194 805a9d072b8ac090  95664 EG2 -> EG1 Velocity
+ 195 09026facd20c7869  95664 EG2 -> EG1 Velocity (neg)
+ 196 339ba2ac075bf002  95664 Note Random -> EG1 Velocity
+ 197 09026facd20c7869  95664 Note Random -> EG1 Velocity (neg)
+ 198 6790a70ea8565e53  95664 LFO 1 -> EG1 Curve
+ 199 09026facd20c7869  95664 LFO 1 -> EG1 Curve (neg)
+ 200 a6fec264ebd3d5dd  95664 EG2 -> EG1 Curve
+ 201 09026facd20c7869  95664 EG2 -> EG1 Curve (neg)
+ 202 008e2d58d0e6fb73  95664 Note Random -> EG1 Curve
+ 203 09026facd20c7869  95664 Note Random -> EG1 Curve (neg)
+ 204 c9069897dd11f648  95664 LFO 1 -> EG2 Pitch Depth
+ 205 09026facd20c7869  95664 LFO 1 -> EG2 Pitch Depth (neg)
+ 206 bc1c3a6dd4a14238  95664 EG2 -> EG2 Pitch Depth
+ 207 09026facd20c7869  95664 EG2 -> EG2 Pitch Depth (neg)
+ 208 168c73a14da93cd7  95664 Note Random -> EG2 Pitch Depth
+ 209 09026facd20c7869  95664 Note Random -> EG2 Pitch Depth (neg)
+ 210 98e170f57e3abbfa  95664 LFO 1 -> EG2 Filter Depth
+ 211 09026facd20c7869  95664 LFO 1 -> EG2 Filter Depth (neg)
+ 212 c0f226aaa69d891a  95664 EG2 -> EG2 Filter Depth
+ 213 09026facd20c7869  95664 EG2 -> EG2 Filter Depth (neg)
+ 214 2a5385831e17061f  95664 Note Random -> EG2 Filter Depth
+ 215 09026facd20c7869  95664 Note Random -> EG2 Filter Depth (neg)
+ 216 381a271322bb842d  95664 LFO 1 -> EG2 Velocity
+ 217 09026facd20c7869  95664 LFO 1 -> EG2 Velocity (neg)
+ 218 193fc018c32aae73  95664 EG2 -> EG2 Velocity
+ 219 09026facd20c7869  95664 EG2 -> EG2 Velocity (neg)
+ 220 6d1d0447cbe00de1  95664 Note Random -> EG2 Velocity
+ 221 09026facd20c7869  95664 Note Random -> EG2 Velocity (neg)
+ 222 5ab70b76782299d5  95664 LFO 1 -> EG2 Curve
+ 223 09026facd20c7869  95664 LFO 1 -> EG2 Curve (neg)
+ 224 16380ba737c76750  95664 EG2 -> EG2 Curve
+ 225 09026facd20c7869  95664 EG2 -> EG2 Curve (neg)
+ 226 3204240dba36bdbe  95664 Note Random -> EG2 Curve
+ 227 09026facd20c7869  95664 Note Random -> EG2 Curve (neg)
+ 228 09026facd20c7869  95664 LFO 1 -> EG2 Loop
+ 229 09026facd20c7869  95664 LFO 1 -> EG2 Loop (neg)
+ 230 09026facd20c7869  95664 EG2 -> EG2 Loop
+ 231 09026facd20c7869  95664 EG2 -> EG2 Loop (neg)
+ 232 09026facd20c7869  95664 Note Random -> EG2 Loop
+ 233 09026facd20c7869  95664 Note Random -> EG2 Loop (neg)
+ 234 09026facd20c7869  95664 LFO 1 -> Glide Time
+ 235 09026facd20c7869  95664 LFO 1 -> Glide Time (neg)
+ 236 09026facd20c7869  95664 EG2 -> Glide Time
+ 237 09026facd20c7869  95664 EG2 -> Glide Time (neg)
+ 238 43537d458edf740e  95664 Note Random -> Glide Time
+ 239 09026facd20c7869  95664 Note Random -> Glide Time (neg)
+ 240 ef5f0acd589e0c0c  95664 LFO 1 -> Master Tune
+ 241 09026facd20c7869  95664 LFO 1 -> Master Tune (neg)
+ 242 00598ee4151fe5b4  95664 EG2 -> Master Tune
+ 243 09026facd20c7869  95664 EG2 -> Master Tune (neg)
+ 244 a5fffc1abe3b9298  95664 Note Random -> Master Tune
+ 245 09026facd20c7869  95664 Note Random -> Master Tune (neg)
+ 246 691c55f5319b209b  95664 LFO 1 -> Unison Detune
+ 247 09026facd20c7869  95664 LFO 1 -> Unison Detune (neg)
+ 248 6473e3a1d10c8b75  95664 EG2 -> Unison Detune
+ 249 09026facd20c7869  95664 EG2 -> Unison Detune (neg)
+ 250 6a2479cc615550ab  95664 Note Random -> Unison Detune
+ 251 09026facd20c7869  95664 Note Random -> Unison Detune (neg)
+ 252 691c55f5319b209b  95664 LFO 1 -> VCO1 Shape / Position
+ 253 09026facd20c7869  95664 LFO 1 -> VCO1 Shape / Position (neg)
+ 254 6473e3a1d10c8b75  95664 EG2 -> VCO1 Shape / Position
+ 255 09026facd20c7869  95664 EG2 -> VCO1 Shape / Position (neg)
+ 256 6a2479cc615550ab  95664 Note Random -> VCO1 Shape / Position
+ 257 09026facd20c7869  95664 Note Random -> VCO1 Shape / Position (neg)
+ 258 691c55f5319b209b  95664 LFO 1 -> VCO2 Shape / Position
+ 259 09026facd20c7869  95664 LFO 1 -> VCO2 Shape / Position (neg)
+ 260 6473e3a1d10c8b75  95664 EG2 -> VCO2 Shape / Position
+ 261 09026facd20c7869  95664 EG2 -> VCO2 Shape / Position (neg)
+ 262 6a2479cc615550ab  95664 Note Random -> VCO2 Shape / Position
+ 263 09026facd20c7869  95664 Note Random -> VCO2 Shape / Position (neg)
+ 264 22a5581537eab739  95664 LFO 1 -> VCF B Cutoff
+ 265 09026facd20c7869  95664 LFO 1 -> VCF B Cutoff (neg)
+ 266 c6a53cce4aeb698d  95664 EG2 -> VCF B Cutoff
+ 267 09026facd20c7869  95664 EG2 -> VCF B Cutoff (neg)
+ 268 db544a5887825596  95664 Note Random -> VCF B Cutoff
+ 269 09026facd20c7869  95664 Note Random -> VCF B Cutoff (neg)
+ 270 5f2c92e68bdebae1  95664 LFO 1 -> VCF B Resonance
+ 271 09026facd20c7869  95664 LFO 1 -> VCF B Resonance (neg)
+ 272 5d67112ea26207dc  95664 EG2 -> VCF B Resonance
+ 273 09026facd20c7869  95664 EG2 -> VCF B Resonance (neg)
+ 274 b1eda6d627a29c28  95664 Note Random -> VCF B Resonance
+ 275 09026facd20c7869  95664 Note Random -> VCF B Resonance (neg)
+ 276 faa8e02d8dfa2ce7      0 LFO 1 -> LFO 1 Delay
+ 277 09026facd20c7869  95664 LFO 1 -> LFO 1 Delay (neg)
+ 278 857bee6eeaa94d33      0 EG2 -> LFO 1 Delay
+ 279 09026facd20c7869  95664 EG2 -> LFO 1 Delay (neg)
+ 280 a0a4ebe1597b0676      0 Note Random -> LFO 1 Delay
+ 281 09026facd20c7869  95664 Note Random -> LFO 1 Delay (neg)
+ 282 1b8bf54311e05bd6      0 LFO 1 -> LFO 1 Fade In
+ 283 09026facd20c7869  95664 LFO 1 -> LFO 1 Fade In (neg)
+ 284 8f22116ebb9bd453      0 EG2 -> LFO 1 Fade In
+ 285 09026facd20c7869  95664 EG2 -> LFO 1 Fade In (neg)
+ 286 58cabece66e5432f      0 Note Random -> LFO 1 Fade In
+ 287 09026facd20c7869  95664 Note Random -> LFO 1 Fade In (neg)
+ 288 410aa9e8fe9b3c3a      0 LFO 1 -> LFO 1 Skew
+ 289 09026facd20c7869  95664 LFO 1 -> LFO 1 Skew (neg)
+ 290 a299354d40d14451      0 EG2 -> LFO 1 Skew
+ 291 09026facd20c7869  95664 EG2 -> LFO 1 Skew (neg)
+ 292 484a9dc8a5ddecac      0 Note Random -> LFO 1 Skew
+ 293 09026facd20c7869  95664 Note Random -> LFO 1 Skew (neg)
+ 294 09026facd20c7869      0 LFO 1 -> LFO 1 Start Phase
+ 295 09026facd20c7869  95664 LFO 1 -> LFO 1 Start Phase (neg)
+ 296 09026facd20c7869      0 EG2 -> LFO 1 Start Phase
+ 297 09026facd20c7869  95664 EG2 -> LFO 1 Start Phase (neg)
+ 298 09026facd20c7869      0 Note Random -> LFO 1 Start Phase
+ 299 09026facd20c7869  95664 Note Random -> LFO 1 Start Phase (neg)
+ 300 066e7fd45cdbc0ca      0 LFO 1 -> LFO 2 Delay
+ 301 09026facd20c7869  95664 LFO 1 -> LFO 2 Delay (neg)
+ 302 db7744afb617399e      0 EG2 -> LFO 2 Delay
+ 303 09026facd20c7869  95664 EG2 -> LFO 2 Delay (neg)
+ 304 df618a7dfcb4084d      0 Note Random -> LFO 2 Delay
+ 305 09026facd20c7869  95664 Note Random -> LFO 2 Delay (neg)
+ 306 c3df5d8de00737f6      0 LFO 1 -> LFO 2 Fade In
+ 307 09026facd20c7869  95664 LFO 1 -> LFO 2 Fade In (neg)
+ 308 86b604b45f68ffd0      0 EG2 -> LFO 2 Fade In
+ 309 09026facd20c7869  95664 EG2 -> LFO 2 Fade In (neg)
+ 310 7ccf394639e4a193      0 Note Random -> LFO 2 Fade In
+ 311 09026facd20c7869  95664 Note Random -> LFO 2 Fade In (neg)
+ 312 b21fe384a3b86272      0 LFO 1 -> LFO 2 Skew
+ 313 09026facd20c7869  95664 LFO 1 -> LFO 2 Skew (neg)
+ 314 191cf90450b19aa8      0 EG2 -> LFO 2 Skew
+ 315 09026facd20c7869  95664 EG2 -> LFO 2 Skew (neg)
+ 316 428c4e58c3b41993      0 Note Random -> LFO 2 Skew
+ 317 09026facd20c7869  95664 Note Random -> LFO 2 Skew (neg)
+ 318 09026facd20c7869      0 LFO 1 -> LFO 2 Start Phase
+ 319 09026facd20c7869  95664 LFO 1 -> LFO 2 Start Phase (neg)
+ 320 09026facd20c7869      0 EG2 -> LFO 2 Start Phase
+ 321 09026facd20c7869  95664 EG2 -> LFO 2 Start Phase (neg)
+ 322 09026facd20c7869      0 Note Random -> LFO 2 Start Phase
+ 323 09026facd20c7869  95664 Note Random -> LFO 2 Start Phase (neg)
+ 324 da0e93d14ee08271      0 LFO 1 -> LFO 3 Delay
+ 325 09026facd20c7869  95664 LFO 1 -> LFO 3 Delay (neg)
+ 326 bcaf257b59335bb3      0 EG2 -> LFO 3 Delay
+ 327 09026facd20c7869  95664 EG2 -> LFO 3 Delay (neg)
+ 328 a86f75469819e36f      0 Note Random -> LFO 3 Delay
+ 329 09026facd20c7869  95664 Note Random -> LFO 3 Delay (neg)
+ 330 9ab8b8c57f92c21f      0 LFO 1 -> LFO 3 Fade In
+ 331 09026facd20c7869  95664 LFO 1 -> LFO 3 Fade In (neg)
+ 332 0420fa6499f423f6      0 EG2 -> LFO 3 Fade In
+ 333 09026facd20c7869  95664 EG2 -> LFO 3 Fade In (neg)
+ 334 2166c81f9bf7a3fc      0 Note Random -> LFO 3 Fade In
+ 335 09026facd20c7869  95664 Note Random -> LFO 3 Fade In (neg)
+ 336 3f586dbe714d4952      0 LFO 1 -> LFO 3 Skew
+ 337 09026facd20c7869  95664 LFO 1 -> LFO 3 Skew (neg)
+ 338 e46969a3b66ea11d      0 EG2 -> LFO 3 Skew
+ 339 09026facd20c7869  95664 EG2 -> LFO 3 Skew (neg)
+ 340 085ca760a898f170      0 Note Random -> LFO 3 Skew
+ 341 09026facd20c7869  95664 Note Random -> LFO 3 Skew (neg)
+ 342 09026facd20c7869      0 LFO 1 -> LFO 3 Start Phase
+ 343 09026facd20c7869  95664 LFO 1 -> LFO 3 Start Phase (neg)
+ 344 09026facd20c7869      0 EG2 -> LFO 3 Start Phase
+ 345 09026facd20c7869  95664 EG2 -> LFO 3 Start Phase (neg)
+ 346 09026facd20c7869      0 Note Random -> LFO 3 Start Phase
+ 347 09026facd20c7869  95664 Note Random -> LFO 3 Start Phase (neg)
+ 348 bc275eea9c06024a      0 LFO 1 -> LFO 4 Delay
+ 349 09026facd20c7869  95664 LFO 1 -> LFO 4 Delay (neg)
+ 350 a6cdd6a4b03b661b      0 EG2 -> LFO 4 Delay
+ 351 09026facd20c7869  95664 EG2 -> LFO 4 Delay (neg)
+ 352 2791b6aa9244d87f      0 Note Random -> LFO 4 Delay
+ 353 09026facd20c7869  95664 Note Random -> LFO 4 Delay (neg)
+ 354 66d82631293564cb      0 LFO 1 -> LFO 4 Fade In
+ 355 09026facd20c7869  95664 LFO 1 -> LFO 4 Fade In (neg)
+ 356 64c206caffcbf103      0 EG2 -> LFO 4 Fade In
+ 357 09026facd20c7869  95664 EG2 -> LFO 4 Fade In (neg)
+ 358 193e22a4e62b18f5      0 Note Random -> LFO 4 Fade In
+ 359 09026facd20c7869  95664 Note Random -> LFO 4 Fade In (neg)
+ 360 3e3d97ed5583e6a4      0 LFO 1 -> LFO 4 Skew
+ 361 09026facd20c7869  95664 LFO 1 -> LFO 4 Skew (neg)
+ 362 dba7f9a34413b554      0 EG2 -> LFO 4 Skew
+ 363 09026facd20c7869  95664 EG2 -> LFO 4 Skew (neg)
+ 364 9e90eb8e46e7c864      0 Note Random -> LFO 4 Skew
+ 365 09026facd20c7869  95664 Note Random -> LFO 4 Skew (neg)
+ 366 09026facd20c7869      0 LFO 1 -> LFO 4 Start Phase
+ 367 09026facd20c7869  95664 LFO 1 -> LFO 4 Start Phase (neg)
+ 368 09026facd20c7869      0 EG2 -> LFO 4 Start Phase
+ 369 09026facd20c7869  95664 EG2 -> LFO 4 Start Phase (neg)
+ 370 09026facd20c7869      0 Note Random -> LFO 4 Start Phase
+ 371 09026facd20c7869  95664 Note Random -> LFO 4 Start Phase (neg)
+ 372 dcc8552ffa9de27e  95664 LFO 1 -> VCF Cutoff
+ 373 ac344e2240bc58a2  95664 EG1 -> VCF Cutoff
+ 374 ac344e2240bc58a2  95664 EG2 -> VCF Cutoff
+ 375 848db67bab521762  95664 Velocity -> VCF Cutoff
+ 376 c3f87ee5b35e603f  95664 Key -> VCF Cutoff
+ 377 09026facd20c7869  95664 Mod Wheel -> VCF Cutoff
+ 378 09026facd20c7869  95664 Pressure -> VCF Cutoff
+ 379 09026facd20c7869  95664 Pitch Bend -> VCF Cutoff
+ 380 f4b2e16195789c42  95664 Note Random -> VCF Cutoff
+ 381 f2bdd30e065291f4  95664 Constant -> VCF Cutoff
+ 382 1e4330ac80cb92ea  95664 LFO 2 -> VCF Cutoff
+ 383 a3c668b8ae2e54b1  95664 LFO 3 -> VCF Cutoff
+ 384 2da5f99ffd75e071  95664 LFO 4 -> VCF Cutoff
+ 385 17f38a72c94f0aea      0 12 mixed routes, seed 0
+ 386 17f38a72c94f0aea      0 12 mixed routes, seed 0 (sharing off)
+ 387 0a4781e11e1b3fb6      0 12 mixed routes, seed 1
+ 388 0a4781e11e1b3fb6      0 12 mixed routes, seed 1 (sharing off)
+ 389 9a48d07417aed542      0 12 mixed routes, seed 2
+ 390 9a48d07417aed542      0 12 mixed routes, seed 2 (sharing off)
+ 391 6dc881b0cd97b26d      0 12 mixed routes, seed 3
+ 392 6dc881b0cd97b26d      0 12 mixed routes, seed 3 (sharing off)
+ 393 754ab8f55258835a      0 12 mixed routes, seed 4
+ 394 754ab8f55258835a      0 12 mixed routes, seed 4 (sharing off)
+ 395 6c50a7dac445aa1a      0 12 mixed routes, seed 5
+ 396 6c50a7dac445aa1a      0 12 mixed routes, seed 5 (sharing off)
+ 397 12821764f442446f      0 12 mixed routes, seed 6
+ 398 12821764f442446f      0 12 mixed routes, seed 6 (sharing off)
+ 399 0671f56a269648d6      0 12 mixed routes, seed 7
+ 400 0671f56a269648d6      0 12 mixed routes, seed 7 (sharing off)
+ 401 93d5b5b7d255f413      0 12 mixed routes, seed 8
+ 402 93d5b5b7d255f413      0 12 mixed routes, seed 8 (sharing off)
+ 403 60a028441ac522e1      0 12 mixed routes, seed 9
+ 404 60a028441ac522e1      0 12 mixed routes, seed 9 (sharing off)
+ 405 0fd1170893e5e2cb      0 12 mixed routes, seed 10
+ 406 0fd1170893e5e2cb      0 12 mixed routes, seed 10 (sharing off)
+ 407 75a44de5ce665688      0 12 mixed routes, seed 11
+ 408 75a44de5ce665688      0 12 mixed routes, seed 11 (sharing off)
+ 409 b3430833335fd523      0 12 mixed routes, seed 12
+ 410 b3430833335fd523      0 12 mixed routes, seed 12 (sharing off)
+ 411 5a14c7c4821b84c8      0 12 mixed routes, seed 13
+ 412 5a14c7c4821b84c8      0 12 mixed routes, seed 13 (sharing off)
+ 413 577f25d87aa78db3      0 12 mixed routes, seed 14
+ 414 577f25d87aa78db3      0 12 mixed routes, seed 14 (sharing off)
+ 415 63812b549fafba94      0 12 mixed routes, seed 15
+ 416 63812b549fafba94      0 12 mixed routes, seed 15 (sharing off)
+ 417 dad2a435ec5f3873      0 12 mixed routes, seed 16
+ 418 dad2a435ec5f3873      0 12 mixed routes, seed 16 (sharing off)
+ 419 3cbe648de37cf41c      0 12 mixed routes, seed 17
+ 420 3cbe648de37cf41c      0 12 mixed routes, seed 17 (sharing off)
+ 421 4042b07797ff5d7e      0 12 mixed routes, seed 18
+ 422 4042b07797ff5d7e      0 12 mixed routes, seed 18 (sharing off)
+ 423 446f9e4ff181603c      0 12 mixed routes, seed 19
+ 424 446f9e4ff181603c      0 12 mixed routes, seed 19 (sharing off)
+ 425 14e1226272ee66c6      0 12 mixed routes, seed 20
+ 426 14e1226272ee66c6      0 12 mixed routes, seed 20 (sharing off)
+ 427 84ed5547943664c9      0 12 mixed routes, seed 21
+ 428 84ed5547943664c9      0 12 mixed routes, seed 21 (sharing off)
+ 429 3e59993c5b0ceac4      0 12 mixed routes, seed 22
+ 430 3e59993c5b0ceac4      0 12 mixed routes, seed 22 (sharing off)
+ 431 286cbff0886d1cf1      0 12 mixed routes, seed 23
+ 432 286cbff0886d1cf1      0 12 mixed routes, seed 23 (sharing off)
+ 433 09026facd20c7869  95664 no route

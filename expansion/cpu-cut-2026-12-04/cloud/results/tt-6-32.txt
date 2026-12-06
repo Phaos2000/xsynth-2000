@@ -1,0 +1,8 @@
+distortion 6, sub-block 32 samples, 1 s per pass, best of 3; busiest core (total CPU), % of real time
+worst case, no route                  serial  16.4 ( 16.4)  2T   9.5 ( 19.0)  4T   8.5 ( 33.7)  parallel share 1.00
+LFO 1 -> VCO1 Pitch                   serial  18.9 ( 18.5)  2T  10.8 ( 21.5)  4T   9.8 ( 38.6)  parallel share 1.00
+LFO 1 -> VCF Cutoff                   serial  16.6 ( 16.6)  2T  10.1 ( 20.2)  4T   9.1 ( 36.2)  parallel share 1.00
+LFO 1 -> XMOD Mode                    serial  15.5 ( 15.5)  2T   9.2 ( 18.3)  4T   9.3 ( 36.8)  parallel share 1.00
+LFO 1 -> EG1 Pitch Depth              serial  16.0 ( 16.0)  2T   9.7 ( 19.3)  4T   9.7 ( 38.3)  parallel share 1.00
+LFO 1 -> Master Tune                  serial  17.0 ( 17.0)  2T   9.9 ( 19.4)  4T   9.7 ( 38.2)  parallel share 1.00
+12 routes spread over destinations    serial  21.1 ( 21.1)  2T  21.3 ( 21.3)  4T  21.1 ( 21.1)  parallel share 0.00

@@ -1,0 +1,617 @@
+--- a/expansion/port/ExpandedEngine.h	2026-12-06 19:29:18.940724162 +0000
++++ b/expansion/port/ExpandedEngine.h	2026-12-06 20:13:06.822549415 +0000
+@@ -11,6 +11,30 @@
+ #include "PhaseWrap.h"
+ #include "LfoMotion.h"
+ #include "DiscreteDiagnostics.h"
++#include "GroupRunner.h"
++#ifdef XSYNTH_WORKER_THREADS
++#include <atomic>
++#if !defined(_MSC_VER)
++#include <x86intrin.h>
++#endif
++#endif
++// Worker-thread candidate: per-sample global values a member reads during
++// rendering. On the serial path a member's frame is 0 and the engine fields are
++// read exactly as before; inside a parallel sub-block frame k+1 holds sample k.
++#ifdef XSYNTH_WORKER_THREADS
++#define XS_LFO0(v) ((v).frame?blockFrames[(v).frame-1].lfo0:lfoValue)
++#define XS_LFOV(v,l) ((v).frame?blockFrames[(v).frame-1].lfo[l]:lfoValues[l])
++#define XS_DUALFRAMES(v) ((v).frame?blockFrames[(v).frame-1].dual:dualControlFrames)
++#define XS_FAULTS faultCounter()
++// Members and note groups are written by different threads: one cache line each.
++#define XS_THREAD_ALIGN alignas(64)
++#else
++#define XS_LFO0(v) lfoValue
++#define XS_LFOV(v,l) lfoValues[l]
++#define XS_DUALFRAMES(v) dualControlFrames
++#define XS_FAULTS numericalFaults
++#define XS_THREAD_ALIGN
++#endif
+ #include <emmintrin.h>
+ #if defined(_MSC_VER)
+ #include <intrin.h>
+@@ -37,7 +61,7 @@
+   friend struct StealProbe;
+   // Long envelopes must keep sub-float increments through sustain/loop edges.
+   struct Envelope { double value=0, start=0, progress=0; int stage=0; };
+-  struct Voice {
++  struct XS_THREAD_ALIGN Voice {
+     float phase[2]{},highFilter[4]{};
+     float highG=0,highStep=0;
+     float resonanceStrength=0,resonanceStep=0;
+@@ -79,6 +103,9 @@
+     eg2::Runtime syncedEg2;
+     DualFilterState dual;
+     std::array<std::array<float,2>,4> previousPulseDuty{{{{-1,-1}},{{-1,-1}},{{-1,-1}},{{-1,-1}}}};
++#ifdef XSYNTH_WORKER_THREADS
++    uint8_t frame=0;
++#endif
+   };
+   table::Selection sourceSelection[2];
+   uint64_t sourceSelectionGeneration=0;
+@@ -542,7 +569,7 @@
+ #endif
+   bool controlRateMatrix=XSYNTH_CONTROL_RATE_DEFAULT;
+   void controlTick(Voice&v){
+-    if(v.control==0||v.modSmoothing){control(v,lfoValue);return;}
++    if(v.control==0||v.modSmoothing){control(v,XS_LFO0(v));return;}
+     if(!sampleControl)return;
+     if(controlRateMatrix&&matrixActive&&!v.firstSample&&v.choicesGeneration==choicesGeneration&&v.controlDestinations==routeDestinations){
+       uint64_t bits=routeDestinations;
+@@ -555,7 +582,7 @@
+         bits&=bits-1;v.mod[i]+=v.modStep[i];}
+       return;
+     }
+-    control(v,lfoValue);
++    control(v,XS_LFO0(v));
+   }
+   void controlBase(Voice &v,float lfoSample) {
+     XS_DISCRETE_COUNT(0,1);
+@@ -566,7 +593,7 @@
+     // modulation cadence to obtain the saving.
+     if(globalPositionOnly&&v.control&&!v.modSmoothing&&v.controlDestinations==routeDestinations){
+       float position[2]{};
+-      for(int i=0;i<routeCount;++i){const auto&r=activeRoutes[i];position[r.destination-42]+=(r.source==1?lfoSample:lfoValues[r.source-10])*r.amount;}
++      for(int i=0;i<routeCount;++i){const auto&r=activeRoutes[i];position[r.destination-42]+=(r.source==1?lfoSample:XS_LFOV(v,r.source-10))*r.amount;}
+       for(int o=0;o<2;++o)v.mod[42+o]=std::clamp(position[o],-4.f,4.f);
+       float s0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],s1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
+       if(!filterLfoActive&&v.egFilter[0]==0&&v.egFilter[1]==0&&v.hz==v.targetHz&&v.cachedCutoff>=0)updateFilterSteps(v,v.cachedCutoff,0);
+@@ -578,7 +605,7 @@
+     // full control ticks preserve those cached values, while updating PM/FM
+     // and the original filter-coefficient recursion at the original cadence.
+     if(globalXmodOnly&&v.control&&!v.modSmoothing&&v.controlDestinations==(uint64_t(1)<<6)){
+-      float value=0;for(int i=0;i<routeCount;++i){const auto&r=activeRoutes[i];value+=(r.source==1?lfoSample:lfoValues[r.source-10])*r.amount;}
++      float value=0;for(int i=0;i<routeCount;++i){const auto&r=activeRoutes[i];value+=(r.source==1?lfoSample:XS_LFOV(v,r.source-10))*r.amount;}
+       v.mod[6]=std::clamp(value,-4.f,4.f);
+       float s0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],s1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
+       if(!filterLfoActive&&v.egFilter[0]==0&&v.egFilter[1]==0&&v.hz==v.targetHz&&v.cachedCutoff>=0)updateFilterSteps(v,v.cachedCutoff,0);
+@@ -602,7 +629,7 @@
+     float sensitivity1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
+     const float source[]={0,lfoSample,float(v.eg[0].value*(1-sensitivity0+sensitivity0*v.velocity)),
+       float(v.eg[1].value*(1-sensitivity1+sensitivity1*v.velocity)),v.velocity,(v.note-60)/36.f,
+-      float(state[31]),float(state[Pressure]),float(state[30]*2-1),v.random,1,lfoValues[1],lfoValues[2],lfoValues[3]};
++      float(state[31]),float(state[Pressure]),float(state[30]*2-1),v.random,1,XS_LFOV(v,1),XS_LFOV(v,2),XS_LFOV(v,3)};
+     for(int i=0;i<routeCount;++i) {
+       const auto &route=activeRoutes[i];
+       (route.source>=1&&route.source<=3||route.source>=11?continuous:destinations)[route.destination]+=source[route.source]*route.amount;
+@@ -727,7 +754,7 @@
+   void updateFilterControl(Voice&v,float lfoSample,const std::array<float,DestinationCount>&destinations,float envSource1,float envSource2){
+     float hz=v.hz*tuneBend*v.tune;
+     float tracked=v.tracking==1?hz:v.tracking==0?440:440*std::pow(std::max(.01f,hz/440),v.tracking);
+-    float filterLfo=lfoSample*v.lfoFilter*std::max(0.f,1+destinations[11]);for(int l=1;l<4;++l)filterLfo+=lfoValues[l]*float(state[lfoParam(l,2)]);
++    float filterLfo=lfoSample*v.lfoFilter*std::max(0.f,1+destinations[11]);for(int l=1;l<4;++l)filterLfo+=XS_LFOV(v,l)*float(state[lfoParam(l,2)]);
+     float cutoff=tracked*(p[21]+v.egFilter[0]*envSource1+v.egFilter[1]*envSource2)*
+       std::max(0.f,1+filterLfo)*(destinations[8]!=0?std::exp2(destinations[8]*4):1.f)*(1-float(state[31]));
+     cutoff=std::clamp(cutoff,0.f,.49f*sr);
+@@ -788,7 +815,7 @@
+     for(int m=0;m<groupSize;++m){const auto&v=pool[g*groupSize+m];if(!v.active)continue;if(v.quiet<tailHold)return false;any=true;}return any;}
+   struct PreparedVoice {float input=0,env1=0;};
+   float finishVoice(Voice&v,float sample,const Voice&note){
+-      if(!std::isfinite(sample)) { ++numericalFaults;if(v.group>=0)groups[v.group].fault=true;v={};return 0; }
++      if(!std::isfinite(sample)) { ++XS_FAULTS;if(v.group>=0)groups[v.group].fault=true;v={};return 0; }
+       if(v.retiring){v.audibility=std::max(0.f,v.audibility-1.f/transitionSamples);}
+       else if(v.audibility<1)v.audibility=std::min(1.f,v.audibility+1.f/transitionSamples);
+     float weighted=sample*v.audibility;
+@@ -824,7 +851,7 @@
+         if(v.spread!=v.cachedSpread||v.detunePosition!=v.cachedDetunePosition){v.cachedSpread=v.spread;v.cachedDetunePosition=v.detunePosition;v.cachedDetuneRatio=std::exp2(v.detunePosition*v.spread/2400.f);}
+         detuneRatio=v.cachedDetuneRatio;
+       }
+-      float directPitch=lfoValue*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=lfoValues[l]*float(state[lfoParam(l,1)]);
++      float directPitch=XS_LFO0(note)*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=XS_LFOV(note,l)*float(state[lfoParam(l,1)]);
+       float directRatio=std::max(0.f,1+directPitch);
+       float hz1=note.hz*note.pitchRatio[0]*detuneRatio*directRatio;
+       float hz2=note.hz*note.pitchRatio[1]*detuneRatio*std::max(0.f,1+env1*note.egPitch[0])*std::max(0.f,1+env2*note.egPitch[1])*
+@@ -867,7 +894,7 @@
+       v.resonanceStrength=std::clamp(v.resonanceStrength+v.resonanceStep,0.f,1.f);
+       v.highG=std::max(0.f,v.highG+v.highStep);}
+       float sample=networkSample(v,input,shared)*env1;
+-      if(!std::isfinite(sample)) { ++numericalFaults;if(v.group>=0)groups[v.group].fault=true;v={};return 0; }
++      if(!std::isfinite(sample)) { ++XS_FAULTS;if(v.group>=0)groups[v.group].fault=true;v={};return 0; }
+       if(v.retiring){v.audibility=std::max(0.f,v.audibility-1.f/transitionSamples);}
+       else if(v.audibility<1)v.audibility=std::min(1.f,v.audibility+1.f/transitionSamples);
+     float weighted=sample*v.audibility;
+@@ -1034,7 +1061,7 @@
+     for(int i=0;i<N;++i)if(v[i]!=&note){adoptSharedTopology(*v[i],note);v[i]->resonanceStrength=note.resonanceStrength;v[i]->resonanceStep=note.resonanceStep;}
+     float env1=groups[note.group].envelopeValue[0],env2=groups[note.group].envelopeValue[1];
+     float depth=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f),fm=8*depth*note.cross.weights[1],pm=4*depth*note.cross.weights[2];
+-    float lfoDepth=std::max(0.f,1+note.mod[11]);float directPitch=lfoValue*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=lfoValues[l]*float(state[lfoParam(l,1)]);
++    float lfoDepth=std::max(0.f,1+note.mod[11]);float directPitch=XS_LFO0(note)*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=XS_LFOV(note,l)*float(state[lfoParam(l,1)]);
+     float ratio=std::max(0.f,1+directPitch),shape[2]={std::clamp(p[1]+note.mod[1],0.f,1.f),std::clamp(p[3]+note.mod[4],0.f,1.f)};
+     float balance=std::clamp(p[7]+note.mod[7],0.f,1.f),spread=50*std::clamp(float(state[Detune])+note.mod[41],0.f,1.f);
+     alignas(16)float detune[4]{};
+@@ -1103,7 +1130,7 @@
+     for(int i=0;i<N;++i)if(v[i]!=&note){adoptSharedTopology(*v[i],note);v[i]->resonanceStrength=note.resonanceStrength;v[i]->resonanceStep=note.resonanceStep;}
+     float env1=groups[note.group].envelopeValue[0],env2=groups[note.group].envelopeValue[1];
+     float depth=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f),fm=8*depth*note.cross.weights[1],pm=4*depth*note.cross.weights[2];
+-    float lfoDepth=std::max(0.f,1+note.mod[11]);float directPitch=lfoValue*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=lfoValues[l]*float(state[lfoParam(l,1)]);
++    float lfoDepth=std::max(0.f,1+note.mod[11]);float directPitch=XS_LFO0(note)*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=XS_LFOV(note,l)*float(state[lfoParam(l,1)]);
+     float ratio=std::max(0.f,1+directPitch),shape[2]={std::clamp(p[1]+note.mod[1],0.f,1.f),std::clamp(p[3]+note.mod[4],0.f,1.f)};
+     float balance=std::clamp(p[7]+note.mod[7],0.f,1.f),spread=50*std::clamp(float(state[Detune])+note.mod[41],0.f,1.f);
+     alignas(16)float detune[4]{};
+@@ -1175,7 +1202,7 @@
+     for(int i=0;i<N;++i){std::copy_n(v[i]->topologyPhase[path].data(),2,v[i]->phase);v[i]->masterWrapped=v[i]->topologyWrapped[path];}
+     float env1=groups[note.group].envelopeValue[0],env2=groups[note.group].envelopeValue[1];
+     float depth=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f),fm=8*depth*note.cross.weights[1],pm=4*depth*note.cross.weights[2];
+-    float lfoDepth=std::max(0.f,1+note.mod[11]);float directPitch=lfoValue*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=lfoValues[l]*float(state[lfoParam(l,1)]);
++    float lfoDepth=std::max(0.f,1+note.mod[11]);float directPitch=XS_LFO0(note)*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=XS_LFOV(note,l)*float(state[lfoParam(l,1)]);
+     float ratio=std::max(0.f,1+directPitch),shape[2]={std::clamp(p[1]+note.mod[1],0.f,1.f),std::clamp(p[3]+note.mod[4],0.f,1.f)};
+     float balance=std::clamp(p[7]+note.mod[7],0.f,1.f),spread=50*std::clamp(float(state[Detune])+note.mod[41],0.f,1.f);
+     alignas(16)float detune[4]{};
+@@ -1404,6 +1431,170 @@
+     if(topologyRemaining){float t=1-float(topologyRemaining)/transitionSamples;preLimiterOutput=topologyFrom*(1-t)+preLimiterOutput*t;preOutputLeft=topologyFromLeft*(1-t)+preOutputLeft*t;preOutputRight=topologyFromRight*(1-t)+preOutputRight*t;if(!--topologyRemaining&&topologyPending)changed=true;}
+     return finishOutput();
+   }
++  #ifdef XSYNTH_WORKER_THREADS
++  // ---- Worker-thread candidate, sub-block version (2026-12-06) ----
++  // A sub-block of up to 64 event-free samples runs in three steps:
++  // 1. the serial prefix of every sample (distortion control, the 4 LFOs, beat,
++  //    stereo width) on the calling thread, storing what members read per sample;
++  // 2. whole note groups on worker shares, each group rendering all samples:
++  //    its part of selectSharedNotes, its member loop and its group suffix,
++  //    exactly as next() does them, into per-sample group results;
++  // 3. the serial suffix of every sample on the calling thread: groups are
++  //    summed in ascending order, then gain and output, as in next().
++  // Only one hand-off per sub-block instead of one per sample. When any state
++  // couples notes within a sample (LFO feedback routes, topology switches,
++  // smooth-steal fades, distortion ramps, voices outside their group) the
++  // sub-block falls back to next(), so the output is bit-identical either way.
++  struct BlockFrame{float lfo0=0;std::array<float,4> lfo{};int dual=0;bool stereo=false;std::array<float,8> panL{},panR{};};
++  struct GroupSample{float value=0,left=0,right=0;bool live=false;};
++  static constexpr int MaxBlock=64;
++  std::array<BlockFrame,MaxBlock> blockFrames{};
++  // [group][sample]: each group writes only its own run of cache lines.
++  struct alignas(64) GroupBlock{std::array<GroupSample,MaxBlock> samples{};};
++  std::array<GroupBlock,MemberCapacity> blockGroups{};
++  GroupRunner*workers=nullptr;
++  unsigned long long parallelSamples=0,serialSamples=0,blockHazards=0;
++  struct BlockJob{Engine*engine;int count;int groupCount;int shares;std::array<int,MemberCapacity> group,order;std::atomic<int> next{0};};
++  // Notes do not cost the same (pitch, routes, sharing), so groups are handed
++  // out costliest first (last sub-block's time) to whichever share is free.
++  std::array<unsigned long long,MemberCapacity> groupCost{};
++  unsigned&faultCounter(){if(workerFaultSink)return *workerFaultSink;return numericalFaults;}
++  static void blockShare(void*context,int){auto&j=*static_cast<BlockJob*>(context);
++    for(int q;(q=j.next.fetch_add(1,std::memory_order_relaxed))<j.groupCount;){const int g=j.order[q];
++      const unsigned long long start=__rdtsc();j.engine->renderGroupBlock(g,j.count);j.engine->groupCost[g]=__rdtsc()-start;}}
++  static bool distortionSteady(const distortion::Control&c){
++    return !c.live()||(c.drive.remaining==0&&c.mix.remaining==0&&c.placementGain.remaining==0&&c.placementPhase==0&&c.requestedPlace==c.place&&c.fadeRemaining==0&&c.pending==c.mode[c.active]);}
++  // Every condition is decided from the state at the start of the sub-block and
++  // cannot change inside it without a host event (which ends the sub-block).
++  bool blockEligible(BlockJob&job)const{
++    if(!workers||!groupLive||groupSize<4||!expandedLive||changed)return false;
++    if(topologyRemaining||topologyTailRemaining||topologyPending)return false;
++    if((routeDestinations&(LfoModifierMask|LfoFeedbackMask))||lfoModifierFeedbackMayExist||lfoFeedbackMayExist)return false;
++    if(!distortionSteady(distortionControl))return false;
++    for(const auto&r:retirePool)if(r.count)return false;
++    job.groupCount=0;int lastGroup=-1;
++    for(int i=0;i<MemberCapacity;++i)if(const auto&v=pool[i];v.active){
++      if(i>=poolEnd||v.group<0||v.group!=i/groupSize||!groups[v.group].active)return false;
++      if(v.group!=lastGroup)job.group[job.groupCount++]=lastGroup=v.group;
++    }
++    if(job.groupCount<2)return false;
++    for(int g=0;g<MemberCapacity;++g){const auto&group=groups[g];
++      if(group.noteShared&&!pool[g*groupSize].active)return false;   // would unshare every group
++      if(group.active&&(lastGroup<0||std::find(job.group.begin(),job.group.begin()+job.groupCount,g)==job.group.begin()+job.groupCount))return false;}
++    return true;
++  }
++  // selectSharedNotes() restricted to one group. The global branch that
++  // unshares every group cannot trigger inside a sub-block (blockEligible
++  // excludes it at the start; inside, a shared leader only stops together with
++  // its group); blockHazards counts it if it ever does.
++  void selectSharedGroup(int g){
++    if(groupSize<2)return;
++    auto&group=groups[g];auto&leader=pool[g*groupSize];
++    if(!noteSharingEnabled||!liveNoteSharingSafe||topologyRemaining){
++      if(g<std::min(groupLimit,renderGroups())&&group.noteShared){
++        for(int m=1;m<groupSize;++m)if(pool[g*groupSize+m].active){auto&v=pool[g*groupSize+m];copyNoteState(v,leader);if(group.discreteShared){v.cross=leader.cross;v.mix=leader.mix;v.types=leader.types;v.slope=leader.slope;v.choicesGeneration=leader.choicesGeneration;v.resonanceStrength=leader.resonanceStrength;v.resonanceStep=leader.resonanceStep;}}
++        group.noteShared=false;group.discreteShared=false;
++      }
++      return;
++    }
++    if(g>=std::min(groupLimit,renderGroups()))return;
++    if(group.noteShared&&!leader.active){++blockHazards;return;}
++    if(group.sharingDelay){--group.sharingDelay;return;}
++    if(!group.active||group.noteShared||!group.noteCoherent)return;
++    bool ready=leader.active&&leader.control!=0&&!leader.firstSample;
++    for(int m=0;m<groupSize&&ready;++m){const auto&v=pool[g*groupSize+m];ready=v.active&&!v.retiring&&(!v.topology.remaining||sharedDirectionControl)&&(!v.cross.remaining||sharedDiscreteControls)&&(!v.mix.remaining||sharedDiscreteControls)&&!v.types.remaining&&!v.slope.remaining;
++      for(int o=0;o<2;++o){ready=ready&&!v.engines[o].remaining;
++        if(sharedWaveControls)ready=ready&&!std::memcmp(&v.waves[o],&leader.waves[o],sizeof(v.waves[o]));
++        else ready=ready&&!v.waves[o].remaining;}
++      if(ready&&sharedDiscreteControls&&m){ready=v.resonanceStrength==leader.resonanceStrength&&v.resonanceStep==leader.resonanceStep&&v.selection==leader.selection&&!std::memcmp(&v.cross,&leader.cross,sizeof(v.cross))&&!std::memcmp(&v.mix,&leader.mix,sizeof(v.mix))&&!std::memcmp(&v.types,&leader.types,sizeof(v.types))&&!std::memcmp(&v.slope,&leader.slope,sizeof(v.slope));if(!ready)XS_DISCRETE_COUNT(5,1);}}
++    group.noteShared=ready;group.discreteShared=ready&&sharedDiscreteControls;
++  }
++  // One note group for every sample of the sub-block: the member loop and group
++  // suffix of next(), unchanged except that sums stay in this group's scalars.
++  void renderGroupBlock(int g,int count){
++    const int first=g*groupSize,last=first+groupSize;
++    for(int k=0;k<count;++k){
++      const auto&f=blockFrames[k];auto&result=blockGroups[g].samples[k];result.live=false;
++      for(int i=first;i<last;++i)pool[i].frame=uint8_t(k+1);
++      selectSharedGroup(g);
++      float groupOutput=0,groupLeft=0,groupRight=0;std::array<float,MemberCapacity> rendered;BatchMask batchReady;
++      const bool stereo=f.stereo;
++      for(int i=first;i<last;++i){
++        auto &v=pool[i];if(!v.active)continue;
++        int group=v.group,member=v.member,members=v.members;Voice*shared=member>0&&groups[group].noteShared?&pool[group*groupSize]:nullptr;
++        if(member==0&&groups[group].noteShared&&groupSize>=4&&!sharedWaveControls&&fullBatchReady(i,v)){
++          advanceSharedNote(v);
++          renderBatch<4,true>(i,v,rendered.data()+i);
++          if(groupSize==8)renderBatch<4,true>(i+4,v,rendered.data()+i+4);
++          for(int lane=0;lane<groupSize;++lane){
++            const auto&m=pool[i+lane];if(lane&&!m.active)continue;
++            const int cnt=lane?m.members:members,pan=lane?m.member:member;
++            float weighted=rendered[i+lane];weighted/=cnt;
++            groupOutput+=weighted;
++            if(stereo){groupLeft+=weighted*f.panL[pan];groupRight+=weighted*f.panR[pan];}
++          }
++          i+=groupSize-1;continue;
++        }
++        if(shared&&!batchReady.test(i)&&(member==1||member==5)){
++          int available=groupSize-member;
++          if(available>=4&&renderBatch<4>(i,*shared,rendered.data()+i))batchReady.set(i,15u);
++          else if(available==3&&renderBatch<3>(i,*shared,rendered.data()+i))batchReady.set(i,7u);
++        }
++        float weighted=batchReady.test(i)?rendered[i]:renderVoice(v,shared);rendered[i]=weighted;
++        weighted/=members;groupOutput+=weighted;if(stereo){groupLeft+=weighted*f.panL[member];groupRight+=weighted*f.panR[member];}
++      }
++      if(!groups[g].active)continue;
++      auto &group=groups[g];float value=normalizeGroup(g,groupOutput);
++      float left=stereo?normalizeGroup(g,groupLeft):value,right=stereo?normalizeGroup(g,groupRight):value;
++      if(group.fault){clearGroup(g);continue;}
++      if(group.fade){float t=1-float(group.fade)/transitionSamples;value=group.previous*(1-t)+value*t;left=group.previousLeft*(1-t)+left*t;right=group.previousRight*(1-t)+right*t;--group.fade;}
++      group.last=value;group.lastLeft=left;group.lastRight=right;result={value,left,right,true};
++      if(group.noteFinished||(group.noteShared&&groupQuiet(g))){clearGroup(g);continue;}
++      bool live=false;for(int m=0;m<groupSize;++m)live|=pool[g*groupSize+m].active;
++      if(!live)group={};
++    }
++    for(int i=first;i<last;++i)pool[i].frame=0;
++  }
++  void attachWorkers(GroupRunner*w){workers=w;}
++  unsigned long long parallelSampleCount()const{return parallelSamples;}
++  unsigned long long serialSampleCount()const{return serialSamples;}
++  unsigned long long blockHazardCount()const{return blockHazards;}
++  // Renders up to n (<=64) samples that contain no host event and returns how
++  // many it rendered: all n on the parallel path, otherwise 1 through next().
++  int nextBlock(float*left,float*right,int n){
++    BlockJob job;job.engine=this;
++    if(n<2||!blockEligible(job)){next();left[0]=outputLeftValue;right[0]=outputRightValue;++serialSamples;return 1;}
++    n=std::min(n,MaxBlock);job.count=n;job.shares=std::min(job.groupCount,workers->shares());
++    for(int q=0;q<job.groupCount;++q){int g=job.group[q],p=q;while(p>0&&groupCost[job.order[p-1]]<groupCost[g]){job.order[p]=job.order[p-1];--p;}job.order[p]=g;}
++    for(int k=0;k<n;++k){   // serial prefix of next(), minus selectSharedNotes (per group, in step 2)
++      batchSaturated=false;
++      if(distortionControl.live())distortionControl.advance();
++      refreshLfoModifierFeedback();
++      lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l); if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
++      advanceWidth();
++      auto&f=blockFrames[k];f.lfo0=lfoValue;f.lfo=lfoValues;f.dual=dualControlFrames;
++      f.stereo=groupLive&&(state[Width]!=0||panRemaining!=0||panLeft[0]!=1||retiredStereo()||topologyStereo());f.panL=panLeft;f.panR=panRight;
++    }
++    workers->run(&Engine::blockShare,&job);
++    if(unsigned faults=workers->takeFaults())numericalFaults+=faults;
++    static const std::array<float,MemberCapacity> noRendered{};
++    for(int k=0;k<n;++k){   // serial suffix of next()
++      const bool stereo=blockFrames[k].stereo;float out=0,outLeft=0,outRight=0;
++      for(int q=0;q<job.groupCount;++q){const auto&r=blockGroups[job.group[q]].samples[k];if(r.live){out+=r.value;outLeft+=r.left;outRight+=r.right;}}
++      renderTopologyTransition(out,outLeft,outRight,noRendered);
++      if(smoothSteals)renderRetirements(out,outLeft,outRight);
++      if(distortionControl.live())distortionControl.finish();
++      preLimiterOutput=out*gain;
++      preOutputLeft=stereo?outLeft*gain:preLimiterOutput;preOutputRight=stereo?outRight*gain:preLimiterOutput;
++      finishOutput();left[k]=outputLeftValue;right[k]=outputRightValue;
++    }
++    while(poolEnd&&!pool[poolEnd-1].active)--poolEnd;
++    parallelSamples+=n;return n;
++  }
++#else
++  // Without the candidate option: the same API, one sample per call through next().
++  int nextBlock(float*left,float*right,int){next();left[0]=outputLeftValue;right[0]=outputRightValue;return 1;}
++#endif
+   float next() {
+     if(!groupLive||groupSize<4)return nextScalar();
+     batchSaturated=false;
+--- a/expansion/port/DualVcf.h	2026-12-06 19:29:18.840059962 +0000
++++ b/expansion/port/DualVcf.h	2026-12-06 20:13:06.822141539 +0000
+@@ -6,7 +6,7 @@
+     to.cachedCutoff=from.cachedCutoff;to.cachedHighCoefficient=from.cachedHighCoefficient;to.cachedDamping=from.cachedDamping;to.cachedCalibration=from.cachedCalibration;to.cachedFilterType=from.cachedFilterType;to.cachedFilterStages=from.cachedFilterStages;to.types=from.types;to.slope=from.slope;
+   }
+   void secondaryControl(Voice&v){
+-    if(!filterRoute&&!dualControlFrames)return;
++    if(!filterRoute&&!XS_DUALFRAMES(v))return;
+     auto&b=v.dual.b;int type=bTypeKind,stages=bFilterStages;
+     b.types.select(type,transitionSamples);b.slope.select(stages-1,transitionSamples);
+     float tracking=bTrackingBase,hz=v.hz*tuneBend*v.tune;
+@@ -18,7 +18,7 @@
+     if(law||cutoff!=b.cachedCutoff){b.cachedCutoff=cutoff;b.cachedDamping=nominal;b.cachedFilterType=type;b.cachedFilterStages=stages;float g=highcut::coefficient(cutoff,sr);b.cachedHighCoefficient=type==0?g/b.cachedCalibration:type==1?g*b.cachedCalibration:g;}
+     b.highStep=(b.cachedHighCoefficient-b.highG)*.125f;b.dampingStep=(highcut::resonanceDamping(nominal)-b.damping)*.125f;b.resonanceStep=(highcut::resonanceStrength(nominal)-b.resonanceStrength)*.125f;
+   }
+-  void advanceSecondary(Voice&v){if(!filterRoute&&!dualControlFrames)return;auto&b=v.dual.b;b.types.advance();b.slope.advance();b.highG=std::max(0.f,b.highG+b.highStep);b.damping=std::clamp(b.damping+b.dampingStep,-.04f,2.f);b.resonanceStrength=std::clamp(b.resonanceStrength+b.resonanceStep,0.f,1.f);}
++  void advanceSecondary(Voice&v){if(!filterRoute&&!XS_DUALFRAMES(v))return;auto&b=v.dual.b;b.types.advance();b.slope.advance();b.highG=std::max(0.f,b.highG+b.highStep);b.damping=std::clamp(b.damping+b.dampingStep,-.04f,2.f);b.resonanceStrength=std::clamp(b.resonanceStrength+b.resonanceStep,0.f,1.f);}
+   template<class C>static float filterHistory(float*history,float input,const C&coefficient){
+     int stages=coefficient.slope.remaining?2:coefficient.slope.target+1;float highInput=input,highFirst=0;double alpha=coefficient.resonanceStrength>0?highcut::radialAlpha(coefficient.highG,coefficient.resonanceStrength):0;
+     for(int i=0;i<stages;++i){float output[4]{};float damping=coefficient.damping;
+--- a/expansion/port/UnisonGroups.h	2026-12-06 19:29:18.840635044 +0000
++++ b/expansion/port/UnisonGroups.h	2026-12-06 20:13:06.822042943 +0000
+@@ -1,6 +1,6 @@
+ // GPL-2.0-or-later. Private Engine implementation; fixed bounded member storage.
+   struct Intent {bool held=false;int note=0,id=-1;float velocity=0;uint32_t age=0;bool keyDown=true,pedalLatched=false;};
+-  struct Group {bool active=false,gate=false,fault=false,noteCoherent=false,noteShared=false,noteFinished=false,discreteShared=false;uint8_t topologyDominant=0;int intent=-1,fade=0,sharingDelay=0;uint32_t age=0,intentAge=0;float last=0,previous=0,lastLeft=0,lastRight=0,previousLeft=0,previousRight=0;float envelopeValue[2]{};};
++  struct XS_THREAD_ALIGN Group {bool active=false,gate=false,fault=false,noteCoherent=false,noteShared=false,noteFinished=false,discreteShared=false;uint8_t topologyDominant=0;int intent=-1,fade=0,sharingDelay=0;uint32_t age=0,intentAge=0;float last=0,previous=0,lastLeft=0,lastRight=0,previousLeft=0,previousRight=0;float envelopeValue[2]{};};
+   std::array<Intent,MemberCapacity> intents{};
+   std::array<Group,MemberCapacity> groups{};
+   bool groupLive=false;
+--- a/expansion/port/Plugin.cpp	2026-12-06 19:29:18.840345987 +0000
++++ b/expansion/port/Plugin.cpp	2026-12-06 20:13:06.822891125 +0000
+@@ -1,5 +1,11 @@
+ // GPL-2.0-or-later. Original Xsynth (C) 1999 S. J. Brookes.
+ #include "Core.h"
++#ifdef XSYNTH_WORKER_THREADS
++#include "GroupWorkers.h"
++#include <memory>
++#include <vector>
++#include <algorithm>
++#endif
+ #include "NewInstanceDefaults.h"
+ #include "OutputProtect.h"
+ #include "ProtectState.h"
+@@ -100,10 +106,25 @@
+     protection.prepare(s.sampleRate,1,20,-1,true);
+     return AudioEffect::setupProcessing(s);
+   }
++#ifdef XSYNTH_WORKER_THREADS
++  // Candidate only: helper threads exist while the processor is active.
++  // XSYNTH_WORKERS=<helpers> overrides the count; 0 keeps the serial path.
++  std::unique_ptr<xs::GroupWorkers> workers;
++  static int workerHelpers(){
++    if(const char*value=std::getenv("XSYNTH_WORKERS"))return std::clamp(std::atoi(value),0,xs::GroupWorkers::MaxHelpers);
++    DWORD bytes=0;GetLogicalProcessorInformation(nullptr,&bytes);std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> info(bytes/sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
++    int cores=0;if(!info.empty()&&GetLogicalProcessorInformation(info.data(),&bytes))for(const auto&i:info)cores+=i.Relationship==RelationProcessorCore;
++    return std::clamp(cores-1,0,3);
++  }
++#endif
+   tresult PLUGIN_API setActive(TBool on) override {
+     wasPlaying = false;
+     protection.reset();
+     engine.reset(processSetup.sampleRate > 0 ? processSetup.sampleRate : 44100);
++#ifdef XSYNTH_WORKER_THREADS
++    engine.attachWorkers(nullptr);workers.reset();
++    if(on){if(int helpers=workerHelpers()){workers=std::make_unique<xs::GroupWorkers>(helpers);engine.attachWorkers(workers.get());}}
++#endif
+     return AudioEffect::setActive(on);
+   }
+   tresult PLUGIN_API setProcessing(TBool on) override {
+@@ -222,6 +243,30 @@
+     if(data.numSamples==0){apply(0);states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);return kResultOk;}
+     bool silent=true;
+     const bool protecting=protectEnabled.load(std::memory_order_relaxed);
++#ifdef XSYNTH_WORKER_THREADS
++    // Candidate: render event-free spans of up to 64 samples per engine call.
++    // A span ends before the next note event or parameter point; a parameter
++    // that is interpolated every sample keeps the span at one sample, exactly
++    // as the per-sample loop below applies it.
++    float blockLeft[64],blockRight[64];
++    for(int i=0;i<data.numSamples;) {
++      if(active||eventReady)apply(i);
++      int span=std::min(data.numSamples-i,64);
++      if(eventReady)span=std::min(span,std::max(1,int(event.sampleOffset)-i));
++      for(int q=0;q<active&&span>1;++q){const auto&lane=lanes[q];if(!lane.available)continue;
++        if(lane.continuous&&lane.offset>lane.previousOffset)span=1;else span=std::min(span,std::max(1,lane.offset-i));}
++      const int rendered=engine.nextBlock(blockLeft,blockRight,span);
++      for(int k=0;k<rendered;++k,++i){
++        float left=blockLeft[k],right=blockRight[k];protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
++        if(data.numOutputs>0 && data.outputs)
++          for(int c=0;c<data.outputs[0].numChannels;++c) {
++            float y=data.outputs[0].numChannels==1?(left+right)*.5f:c==0?left:right;
++            if(data.symbolicSampleSize==kSample32) { if(data.outputs[0].channelBuffers32[c])data.outputs[0].channelBuffers32[c][i]=y; }
++            else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
++          }
++      }
++    }
++#else
+     for(int i=0;i<data.numSamples;++i) {
+       if(active||eventReady)apply(i); engine.next();float left=engine.outputLeft(),right=engine.outputRight();protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
+       if(data.numOutputs>0 && data.outputs)
+@@ -231,6 +276,7 @@
+           else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
+         }
+     }
++#endif
+     if(data.numOutputs>0 && data.outputs)data.outputs[0].silenceFlags=silent?((uint64(1)<<data.outputs[0].numChannels)-1):0;
+     states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);
+     return kResultOk;
+--- /dev/null	2026-12-04 18:01:55.531266563 +0000
++++ b/expansion/port/GroupRunner.h	2026-12-06 20:13:06.805973965 +0000
+@@ -0,0 +1,21 @@
++// GPL-2.0-or-later. Worker-thread candidate (XSYNTH_WORKER_THREADS only).
++// Standard-library-only interface the engine sees, so engine headers never pull in
++// windows.h. Implementations: GroupWorkers.h (Windows plugin) and
++// PortableWorkers.h (offline checks on any platform).
++#pragma once
++#ifdef XSYNTH_WORKER_THREADS
++namespace xs {
++// Numerical-fault counter of the current helper thread; null on the audio thread.
++inline thread_local unsigned* workerFaultSink=nullptr;
++class GroupRunner {
++public:
++  using Job=void(*)(void*context,int share);
++  virtual ~GroupRunner()=default;
++  virtual int shares()const=0;
++  // Runs job(context,0..shares-1); share 0 runs on the caller. Returns when every share has finished.
++  virtual void run(Job f,void*context)=0;
++  // Faults counted by helpers since the last call.
++  virtual unsigned takeFaults()=0;
++};
++}
++#endif
+--- /dev/null	2026-12-04 18:01:55.531266563 +0000
++++ b/expansion/port/GroupWorkers.h	2026-12-06 20:13:06.806013586 +0000
+@@ -0,0 +1,84 @@
++// GPL-2.0-or-later. Worker-thread prototype (candidate only, XSYNTH_WORKER_THREADS).
++// A small pool of helper threads that render whole unison note groups in
++// parallel inside one sample. The caller's thread takes share 0. Helpers spin
++// briefly on a generation counter, then sleep in WaitOnAddress, so nothing on
++// the audio path allocates, locks or makes a system call except one wake per
++// host block. Helpers copy the caller's MXCSR before every job so flush-to-zero
++// and rounding match the audio thread exactly.
++#pragma once
++#ifdef XSYNTH_WORKER_THREADS
++#include "GroupRunner.h"
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#include <avrt.h>
++#include <atomic>
++#include <thread>
++#include <vector>
++#include <immintrin.h>
++#include <intrin.h>
++#pragma comment(lib,"Synchronization.lib")
++#pragma comment(lib,"avrt.lib")
++namespace xs {
++class GroupWorkers final:public GroupRunner {
++public:
++  static constexpr int MaxHelpers=7;
++  explicit GroupWorkers(int helperCount,bool proAudio=true):helpers(helperCount<0?0:helperCount>MaxHelpers?MaxHelpers:helperCount){
++    // The starting generation is read here, before any helper exists: a helper that
++    // started after an immediate destructor would otherwise wait for a generation
++    // that never comes (seen in the validator state-transition test).
++    const unsigned initial=generation.load();
++    for(int h=0;h<helpers;++h)threads.emplace_back([this,h,proAudio,initial]{loop(h+1,proAudio,initial);});
++  }
++  ~GroupWorkers()override{stop.store(true);generation.fetch_add(1);WakeByAddressAll(&generation);for(auto&t:threads)t.join();}
++  GroupWorkers(const GroupWorkers&)=delete;GroupWorkers&operator=(const GroupWorkers&)=delete;
++  int shares()const override{return helpers+1;}
++  // Runs job(context,0..shares-1); returns when every share has finished.
++  void run(Job f,void*context)override{
++    job=f;argument=context;csr=_mm_getcsr();remaining.store(helpers,std::memory_order_relaxed);
++    generation.fetch_add(1,std::memory_order_seq_cst);
++    if(sleepers.load(std::memory_order_seq_cst))WakeByAddressAll(&generation);
++    f(context,0);
++    while(remaining.load(std::memory_order_acquire))_mm_pause();
++  }
++  // Faults counted by helpers since the last call.
++  unsigned takeFaults()override{unsigned sum=0;for(int h=1;h<=helpers;++h){sum+=faults[h].value;faults[h].value=0;}return sum;}
++private:
++  struct alignas(64) Counter{unsigned value=0;};
++  void loop(int share,bool proAudio,unsigned initial){
++    HANDLE task=nullptr;DWORD index=0;
++    if(proAudio)task=AvSetMmThreadCharacteristicsW(L"Pro Audio",&index);
++    SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_TIME_CRITICAL);
++    workerFaultSink=&faults[share].value;
++    unsigned seen=initial;
++    for(;;){
++      unsigned long long start=__rdtsc();
++      unsigned now;
++      while((now=generation.load(std::memory_order_acquire))==seen){
++        if(__rdtsc()-start<SpinCycles){_mm_pause();continue;}
++        sleepers.fetch_add(1,std::memory_order_seq_cst);
++        if(generation.load(std::memory_order_seq_cst)==seen&&!stop.load())WaitOnAddress(&generation,&seen,sizeof(seen),INFINITE);
++        sleepers.fetch_sub(1,std::memory_order_seq_cst);
++        start=__rdtsc();
++      }
++      seen=now;
++      if(stop.load())break;
++      if(_mm_getcsr()!=csr)_mm_setcsr(csr);
++      job(argument,share);
++      remaining.fetch_sub(1,std::memory_order_release);
++    }
++    if(task)AvRevertMmThreadCharacteristics(task);
++  }
++  static constexpr unsigned long long SpinCycles=200000; // about 70 us at 3 GHz
++  int helpers;
++  alignas(64) std::atomic<unsigned> generation{0};
++  alignas(64) std::atomic<int> remaining{0};
++  alignas(64) std::atomic<int> sleepers{0};
++  std::atomic<bool> stop{false};
++  Job job=nullptr;void*argument=nullptr;unsigned csr=0;
++  Counter faults[MaxHelpers+1];
++  std::vector<std::thread> threads;
++};
++}
++#endif
+--- /dev/null	2026-12-04 18:01:55.531266563 +0000
++++ b/expansion/port/PortableWorkers.h	2026-12-06 20:13:06.805995586 +0000
+@@ -0,0 +1,63 @@
++// GPL-2.0-or-later. Worker-thread candidate: portable pool for offline checks and
++// cloud timing (std::thread, spin then condition-variable sleep). The Windows
++// plugin uses GroupWorkers.h (MMCSS, WaitOnAddress); the job protocol is the same.
++#pragma once
++#ifdef XSYNTH_WORKER_THREADS
++#include "GroupRunner.h"
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <mutex>
++#include <thread>
++#include <vector>
++#include <xmmintrin.h>
++namespace xs {
++class PortableWorkers final:public GroupRunner {
++public:
++  static constexpr int MaxHelpers=7;
++  explicit PortableWorkers(int helperCount):helpers(helperCount<0?0:helperCount>MaxHelpers?MaxHelpers:helperCount){
++    const unsigned initial=generation.load();
++    for(int h=0;h<helpers;++h)threads.emplace_back([this,h,initial]{loop(h+1,initial);});
++  }
++  ~PortableWorkers()override{{std::lock_guard<std::mutex> l(m);stop.store(true);generation.fetch_add(1);}cv.notify_all();for(auto&t:threads)t.join();}
++  int shares()const override{return helpers+1;}
++  void run(Job f,void*context)override{
++    job=f;argument=context;csr=_mm_getcsr();remaining.store(helpers,std::memory_order_relaxed);
++    // Publish first, then look for sleepers (a helper registers as a sleeper
++    // before its last look at the generation), so no wake-up is lost.
++    generation.fetch_add(1,std::memory_order_seq_cst);
++    if(sleepers.load(std::memory_order_seq_cst)){std::lock_guard<std::mutex> l(m);cv.notify_all();}
++    f(context,0);
++    while(remaining.load(std::memory_order_acquire))_mm_pause();
++  }
++  unsigned takeFaults()override{unsigned sum=0;for(int h=1;h<=helpers;++h){sum+=faults[h].value;faults[h].value=0;}return sum;}
++private:
++  struct alignas(64) Counter{unsigned value=0;};
++  void loop(int share,unsigned initial){
++    workerFaultSink=&faults[share].value;unsigned seen=initial;
++    for(;;){
++      auto start=std::chrono::steady_clock::now();unsigned now;int spins=0;
++      while((now=generation.load(std::memory_order_acquire))==seen){
++        if((++spins&1023)||std::chrono::steady_clock::now()-start<std::chrono::microseconds(200)){_mm_pause();continue;}
++        std::unique_lock<std::mutex> l(m);sleepers.fetch_add(1,std::memory_order_seq_cst);
++        cv.wait(l,[&]{return generation.load(std::memory_order_seq_cst)!=seen||stop.load();});
++        sleepers.fetch_sub(1,std::memory_order_seq_cst);start=std::chrono::steady_clock::now();
++      }
++      seen=now;if(stop.load())break;
++      if(_mm_getcsr()!=csr)_mm_setcsr(csr);
++      job(argument,share);
++      remaining.fetch_sub(1,std::memory_order_release);
++    }
++  }
++  int helpers;
++  alignas(64) std::atomic<unsigned> generation{0};
++  alignas(64) std::atomic<int> remaining{0};
++  alignas(64) std::atomic<int> sleepers{0};
++  std::atomic<bool> stop{false};
++  std::mutex m;std::condition_variable cv;
++  Job job=nullptr;void*argument=nullptr;unsigned csr=0;
++  Counter faults[MaxHelpers+1];
++  std::vector<std::thread> threads;
++};
++}
++#endif

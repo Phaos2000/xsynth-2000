@@ -1,0 +1,21 @@
+# Add to expansion/CMakeLists.txt (Windows PC build). Without -DXSYNTH_WORKER_THREADS=ON
+# nothing changes in the plugin. The two offline targets build either way.
+
+# 1) next to the other option() lines (after XSYNTH_DSP_HOST_TEST):
+option(XSYNTH_WORKER_THREADS "Candidate: render note groups on helper threads, 64-sample sub-blocks" OFF)
+if(XSYNTH_WORKER_THREADS)
+ add_compile_definitions(XSYNTH_WORKER_THREADS)
+endif()
+
+# 2) at the end of the file (copy cloud/CpuCutGolden.cpp and cloud/CpuThreadsTime.cpp into tests/):
+add_executable(cpu_cut_golden tests/CpuCutGolden.cpp)                   # serial engine, per-case hashes
+target_include_directories(cpu_cut_golden PRIVATE port tests)
+target_link_libraries(cpu_cut_golden PRIVATE xsynth_table_assets)
+add_executable(cpu_cut_golden_threads tests/CpuCutGolden.cpp)           # same cases through nextBlock + helpers
+target_include_directories(cpu_cut_golden_threads PRIVATE port tests)
+target_link_libraries(cpu_cut_golden_threads PRIVATE xsynth_table_assets)
+target_compile_definitions(cpu_cut_golden_threads PRIVATE XSYNTH_WORKER_THREADS XSYNTH_SUBBLOCK NOMINMAX)
+add_executable(cpu_threads_time tests/CpuThreadsTime.cpp)
+target_include_directories(cpu_threads_time PRIVATE port tests)
+target_link_libraries(cpu_threads_time PRIVATE xsynth_table_assets)
+target_compile_definitions(cpu_threads_time PRIVATE XSYNTH_WORKER_THREADS NOMINMAX)
