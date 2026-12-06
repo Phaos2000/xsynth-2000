@@ -563,7 +563,11 @@ class Engine : public LegacyEngine {
     int shape=attackShapeKind[index];
     if(shape!=v.shapeUsed[index]){v.shapeUsed[index]=int8_t(shape);if(e.stage==0){e.start=e.value;e.progress=0;}}
     if(e.stage!=0)shape=0;
-    if(curve==1&&!shape) e.value=coefficient*target+(1-coefficient)*e.value;
+    // EXP: once decay has reached a matrix-modulated sustain, follow it through a
+    // 2 ms smoother instead of the decay time constant.
+    if(curve==1&&!shape&&e.stage==1&&e.progress>=1&&sustainRouted(v,index))coefficient=std::max(coefficient,1/(.002*double(sr)));
+    if(curve==1&&!shape){e.value=coefficient*target+(1-coefficient)*e.value;
+      if(e.stage==1&&e.progress<1&&eg2::expDone(e.value,e.start,target,1))e.progress=1;}
     else {
       e.progress=std::min(1.,e.progress+coefficient/4.60517);
       double t=shape?eg2::attackShape(shape,e.progress):curve==2?e.progress*(2-e.progress):e.progress;
