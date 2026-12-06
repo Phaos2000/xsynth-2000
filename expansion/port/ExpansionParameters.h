@@ -135,6 +135,9 @@ inline double cutoffHzLaw(double n){return 20*std::pow(1100.,std::clamp(n,0.,1.)
 inline double cutoffHzAtA4(double n,bool hzLaw){return hzLaw?cutoffHzLaw(n):440*(50*n);}
 // Inverse used by the legacy-law knob: drag in octaves, store the historical linear value.
 inline double legacyCutoffFromOctaves(double octaves){return std::clamp(std::exp2(octaves)/50.,0.,1.);}
+// Mod wheel closes the VCF in octaves (full travel = -6 oct), evenly across its
+// travel and never to silence (it was a linear-Hz multiply that muted at 1).
+inline float wheelClose(double wheel){return std::exp2(-6.f*float(wheel));}
 inline void cutoffText(double hz,bool tracked,char*out,size_t size){
  if(hz>=1000)std::snprintf(out,size,"%.2f kHz%s",hz/1000,tracked?" @A4":"");else std::snprintf(out,size,"%.0f Hz%s",hz,tracked?" @A4":"");
 }

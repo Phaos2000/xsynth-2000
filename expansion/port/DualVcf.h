@@ -14,7 +14,7 @@
     float matrix=v.mod[44]!=0?std::exp2(v.mod[44]*4):1.f;
     float cutoff=!bFollow?std::clamp(tracked*bCutoffBase*matrix,0.f,.49f*sr)
       // Follow A: reuse VCF A's envelope and LFO terms (law-consistent); wheel only in ENV+LFO+WHEEL.
-      :std::clamp(tracked*(bCutoffBase+v.followAdd)*v.followMul*matrix*(bFollow==2?1-float(state[31]):1.f),0.f,.49f*sr);
+      :std::clamp(tracked*(bCutoffBase+v.followAdd)*v.followMul*matrix*(bFollow==2?wheelClose(state[31]):1.f),0.f,.49f*sr);
     float nominal=std::clamp(bNominalBase-v.mod[45]*1.5f,.005f,2.f);
     bool law=nominal!=b.cachedDamping||type!=b.cachedFilterType||stages!=b.cachedFilterStages;
     if(law)b.cachedCalibration=highcut::productionRatio(nominal,type,stages);
