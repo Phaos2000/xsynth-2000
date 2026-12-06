@@ -2,7 +2,7 @@ name: Preset manager tests (Windows, MSVC)
 on:
   push:
     branches: [ 'claude/project-thread-kovp30' ]
-    paths: [ 'expansion/port/Preset*.h', 'expansion/port/ThemedMenu.h', 'expansion/port/PresetMenus.h', 'expansion/tests/ThemedMenuTests.cpp', 'expansion/tests/Preset*.cpp', 'expansion/ci/presets/**', 'expansion/port/EditorData.h', 'expansion/port/DocumentAssets.h', 'expansion/port/DocumentState.h', 'expansion/port/UiGeometry.h', 'expansion/presets/**', 'expansion/assets/FactoryPresets.xsfb', 'expansion/tools/pack_factory_presets.py', '.github/workflows/preset-library-windows.yml' ]
+    paths: [ 'expansion/port/Preset*.h', 'expansion/port/ThemedMenu.h', 'expansion/port/BrowserWidgets.h', 'expansion/tests/BrowserWidgetsTests.cpp', 'expansion/port/PresetMenus.h', 'expansion/tests/ThemedMenuTests.cpp', 'expansion/tests/Preset*.cpp', 'expansion/ci/presets/**', 'expansion/port/EditorData.h', 'expansion/port/DocumentAssets.h', 'expansion/port/DocumentState.h', 'expansion/port/UiGeometry.h', 'expansion/presets/**', 'expansion/assets/FactoryPresets.xsfb', 'expansion/tools/pack_factory_presets.py', '.github/workflows/preset-library-windows.yml' ]
   workflow_dispatch:
 jobs:
   presets:
