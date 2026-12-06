@@ -3,6 +3,10 @@
 // Text uses Tahoma, non-antialiased, matching the editor. textWidth() always measures at
 // 100% so the header-fit name rule does not depend on the display scale.
 #pragma once
+#ifdef _MSC_VER
+#pragma comment(lib, "msimg32.lib") // AlphaBlend (modal dim)
+#pragma comment(lib, "gdi32.lib")
+#endif
 #include "PresetBrowserView.h"
 #include <cmath>
 #include <windows.h>
