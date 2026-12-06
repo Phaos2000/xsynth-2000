@@ -15,7 +15,7 @@ namespace xs::presets {
 inline constexpr int FormatVersion = 1;
 inline constexpr size_t MaxNameChars = 24;       // also limited by header pixel fit (fitsHeader)
 inline constexpr size_t MaxAuthorChars = 48, MaxNotesChars = 500, MaxHintChars = 48;
-inline constexpr size_t MaxTagChars = 16, MaxCustomTags = 8, MaxMetaBytes = 16384;
+inline constexpr size_t MaxTagChars = 16, MaxCustomTags = 4, MaxMetaBytes = 16384;
 
 enum class Category : int { Pad, TextureDrone, SciFiFx, Lead, Bass, KeysPluck, BellMallet, SequenceArp, StringsBrass, PercussionHit, Template, Count };
 inline constexpr const char *CategoryNames[] = {"Pad", "Texture / Drone", "Sci-Fi / FX", "Lead", "Bass", "Keys / Pluck",

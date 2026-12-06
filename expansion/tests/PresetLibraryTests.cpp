@@ -49,7 +49,7 @@ int main() {
     auto s = sanitized(m);
     check(utf8Length(s.name) == MaxNameChars && s.name == "An Extremely Long Preset", "name cut to 24 characters after trimming");
     check(s.notes == "line\nnext tab", "notes keep newlines, fold other control characters");
-    check(s.tags.size() == 2 + MaxCustomTags && s.tags[0] == "Evolving", "tags: canonical spelling, no duplicates, 8 custom max");
+    check(s.tags.size() == 2 + MaxCustomTags && s.tags[0] == "Evolving", "tags: canonical spelling, no duplicates, 4 custom max");
     check(utf8Length(clean("\xC3\xA9\xC3\xA9\xC3\xA9", 2)) == 2, "cut counts UTF-8 code points");
     check(clean("\xFF\xFEok", 10) == "??ok", "invalid UTF-8 is replaced, not passed through");
     check(validUuid(id(1)) && id(1)[14] == '4' && !validUuid("not-a-uuid"), "uuid v4 formatting and validation");

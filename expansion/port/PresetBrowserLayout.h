@@ -90,7 +90,7 @@ inline constexpr int sheetCol(int c) { return SheetX + Pad + c * ChipPitchX; }
 inline constexpr int sheetSpan(int n) { return n * ChipPitchX - Gap; }
 inline constexpr int SheetLabelX = sheetCol(0), SheetFieldX = sheetCol(1), SheetFieldW = sheetSpan(SheetCols - 1);
 inline constexpr int SheetRowPitch = Button + Pad, SheetTopY = Pad + Bar + Pad; // first row under the title bar
-inline constexpr int SheetChips = SheetCols - 1, SheetChipRows = 7, SheetNotesH = 40;
+inline constexpr int SheetChips = SheetCols - 1, SheetChipRows = 6, SheetNotesH = 40;
 inline constexpr Rect sheetTitle(int y) { return {sheetCol(0), y + Pad, sheetSpan(SheetCols), Bar}; } // title bar, full inner width
 inline constexpr int sheetTopFor(int h) { return (48 + 568 - h) / 2 / Module * Module; } // centred in the face
 // Save sheet rows: NAME, AUTHOR, CATEGORY, FOLDER, MOD WHEEL, TAGS (3 chip rows), NOTES, BASED ON, buttons.
@@ -110,8 +110,8 @@ inline constexpr Rect SheetFolder{SheetFieldX, SheetFolderY, sheetSpan(7), Butto
 inline constexpr Rect SheetNewFolder{sheetCol(8), SheetFolderY, ChipW, Button};
 inline constexpr Rect SheetModWheel{SheetFieldX, SheetModWheelY, SheetFieldW, Button};
 inline constexpr Rect sheetChip(int i) { return {sheetCol(1 + i % SheetChips), SheetTagsY + (i / SheetChips) * ChipPitchY, ChipW, ChipH}; }
-// Tags: the whole vocabulary (43) plus up to 8 custom tags fit in 7 rows of 8, in a fixed
-// order, so chips never move under the cursor.
+// Tags: the whole vocabulary (43), up to 4 custom tags and the "+ custom" slot (or the 2-slot
+// entry field) fill 6 rows of 8 exactly, in a fixed order, so chips never move under the cursor.
 inline constexpr Rect SheetTagField{sheetChip(SheetChips * SheetChipRows - 2).x, sheetChip(SheetChips * SheetChipRows - 2).y, sheetSpan(2), ChipH}; // size reference
 // "+ custom" sits in the slot right after the last tag; the 2-slot entry field starts there,
 // or on the next row's first slot when that slot ends a row.

@@ -112,7 +112,7 @@ int main() {
   check(sc(SheetCategory).kind == SheetOutcome::CategoryMenu && sc(SheetFolder).kind == SheetOutcome::FolderMenu && sc(SheetNewFolder).kind == SheetOutcome::NewFolder, "menus");
   auto st = sheetTags(sheet.meta); auto all = flatTags(); check(std::equal(all.begin(), all.end(), st.begin()) && int(st.size()) == int(all.size()), "tags in a fixed order: the whole vocabulary fits");
   { int ev = int(std::find(st.begin(), st.end(), "Evolving") - st.begin()); sc(sheetChip(ev)); check(std::find(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Evolving") == sheet.meta.tags.end() && sheetTags(sheet.meta)[size_t(ev)] == "Evolving", "chip toggles a tag off and stays put"); }
-  check(int(flatTags().size()) + int(MaxCustomTags) <= SheetChips * SheetChipRows - 3, "vocabulary + 8 custom tags fit beside the entry field");
+  check(int(flatTags().size()) + int(MaxCustomTags) == SheetChips * SheetChipRows - 1 && int(flatTags().size()) + int(MaxCustomTags) - 1 + 2 <= SheetChips * SheetChipRows, "vocabulary + 4 custom tags + the custom slot fill the 6 rows exactly; the entry field always fits");
   { int n = int(sheetTags(sheet.meta).size()); Rect f = sheetTagField(n);
     check(rectOnGrid(f, 0, 0) && f.x == sheetChip(sheetFieldSlot(n)).x && f.r() == sheetChip(sheetFieldSlot(n) + 1).r() && f.h == ChipH && sheetFieldSlot(7) == 8 && sheetFieldSlot(6) == 6, "custom tag field: 2 slots right after the last tag, never split across rows"); }
   check(sc(sheetChip(int(sheetTags(sheet.meta).size()))).kind == SheetOutcome::Redraw && sheet.focus == SheetField::Tag, "last chip starts custom tag entry");

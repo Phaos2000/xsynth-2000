@@ -117,7 +117,7 @@ public:
   bool stepPreset(int direction) {
     if (browser.list.empty()) { reload(); }
     std::vector<int> legacy; const std::vector<int> *list = &browser.list;
-    if (list->empty()) { for (int i = 0; i < int(lib.entries.size()); ++i) if (isLegacy(lib.entries[size_t(i)])) legacy.push_back(i); list = &legacy; }
+    if (list->empty()) { for (int i = 0; i < int(lib.entries.size()); ++i) if (lib.entries[size_t(i)].meta.pack == LegacyPack) legacy.push_back(i); list = &legacy; }
     int next = step(*list, current, direction); if (next < 0 || !audition(next)) return false;
     browser.selected = next; browser.reveal(); lib.touch(lib.entries[size_t(next)].meta.id); persist(); return true;
   }
