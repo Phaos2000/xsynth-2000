@@ -41,6 +41,9 @@ int main() {
   bridge.host.root = root; // hermetic: never the real Documents folder
   auto bank = presets::win::embeddedBank();
   check(bank.size() >= 1, "embedded bank present");
+  // WIP bank: the factory set is copied into the library as editable user files.
+  check(presets::FactoryBankIsWip && presets::seedWip(root, bank, &presets::safeFileStem) == int(bank.size()), "WIP copies of every factory preset");
+  check(presets::seedWip(root, bank, &presets::safeFileStem) == 0, "seeding happens once per preset id");
   LRESULT r = 0;
   check(!bridge.message(WM_KEYDOWN, VK_DOWN, 0, r), "closed overlay does not take input");
 
@@ -53,7 +56,8 @@ int main() {
   int cur = bridge.host.current; check(cur >= 0, "Down auditions the first preset");
   if (cur >= 0) {
     auto &e = bridge.host.lib.entries[size_t(cur)]; State s; table::Document d;
-    check(e.source == presets::Source::Factory && decodeDocument(bank[size_t(e.factoryIndex)].data, bank[size_t(e.factoryIndex)].size, s, d) && factory::sameSound(ui.state, s), "audition loads the bank document");
+    std::ifstream in(bridge.host.absolute(e), std::ios::binary); std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    check(e.source == presets::Source::User && e.pack() == std::string("User / ") + presets::WipFolder && decodeDocument(b.data(), b.size(), s, d) && factory::sameSound(ui.state, s), "audition loads the editable WIP copy");
     check(ui.presets.label(ui.state) == e.meta.name, "header label is the preset name");
   }
   bridge.message(WM_KEYDOWN, VK_ESCAPE, 0, r);
@@ -91,6 +95,12 @@ int main() {
   int user = bridge.host.lib.find(bridge.host.currentEntry() ? bridge.host.currentEntry()->meta.id : std::string());
   check(user >= 0 && bridge.host.audition(user) && factory::sameSound(ui.state, saved), "user preset loads back");
 
+  // WIP presets can be saved over (no factory lock).
+  { int wip = -1; for (int i = 0; i < int(bridge.host.lib.entries.size()); ++i) if (bridge.host.lib.entries[size_t(i)].pack() == std::string("User / ") + presets::WipFolder) wip = i;
+    check(wip >= 0 && bridge.host.audition(wip), "WIP preset loads");
+    auto path = bridge.host.absolute(bridge.host.lib.entries[size_t(wip)]); ui.state[23] = .789; bridge.host.openSave(false);
+    std::ifstream in(path, std::ios::binary); std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); State s; table::Document d;
+    check(decodeDocument(b.data(), b.size(), s, d) && std::abs(s[23] - .789) < 1e-9, "Save overwrites the WIP factory preset in place"); }
   // Header name menu opens on right-click and closes with Escape.
   bridge.nameMenu(500, 30); check(bridge.active() && bridge.host.menu.isOpen(), "name menu opens");
   bridge.message(WM_KEYDOWN, VK_ESCAPE, 0, r); check(!bridge.active(), "Escape closes the name menu");

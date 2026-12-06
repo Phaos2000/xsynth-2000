@@ -26,6 +26,7 @@ public:
     if (!editor.preferenceKey.empty()) host.lib.loadSettings(presets::win::readSettings(editor.preferenceKey.c_str()));
     host.root = presets::win::libraryFolder(host.lib);
     host.cache = presets::win::readIndex(host.root);
+    if (presets::FactoryBankIsWip && !editor.preferenceKey.empty()) presets::seedWip(host.root, bank, &presets::safeFileStem); // WIP: editable copies
     auto &h = host.hooks;
     h.capture = [this] { return Sound{editor.owner->read(), editor.owner->readAssets ? editor.owner->readAssets() : table::Document{}, editor.presets}; };
     h.restore = [this](const Sound &s) { if (!apply(s.state, s.doc)) return false; editor.presets = s.label; return true; };
@@ -37,7 +38,7 @@ public:
       } catch (const std::exception &) { return false; }
       editor.presets.loaded(editor.owner->read(), m.name); return true;
     };
-    h.factory = [this] { auto all = presets::bankEntries(bank); for (auto &e : presets::legacyEntries(factory::Presets)) all.push_back(std::move(e)); return all; };
+    h.factory = [this] { auto all = presets::FactoryBankIsWip ? std::vector<presets::Entry>{} : presets::bankEntries(bank); for (auto &e : presets::legacyEntries(factory::Presets)) all.push_back(std::move(e)); return all; };
     h.newId = [] { return presets::win::newUuid(); };
     h.today = [] { return presets::win::today(); };
     h.storeSettings = [this](const std::string &json) { if (!editor.preferenceKey.empty()) presets::win::writeSettings(editor.preferenceKey.c_str(), json); };

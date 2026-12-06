@@ -11,6 +11,7 @@
 // Windows-free.
 #pragma once
 #include "PresetLibrary.h"
+#include <fstream>
 #include <string_view>
 namespace xs::presets {
 inline constexpr uint32_t BankVersion = 1;
@@ -86,6 +87,30 @@ template <class P, size_t N> std::vector<Entry> legacyEntries(const P (&presets)
     out.push_back(std::move(e));
   }
   return out;
+}
+// ---- WIP bank (phaos, 2026-12-06) ----
+// Until phaos commits the factory set, every factory preset must stay fully editable:
+// the embedded bank is copied once into "<library>/Factory (WIP)/" as ordinary user
+// files (save over, rename, delete all allowed) and the read-only bank entries are not
+// listed. Commit = copy the edited files into presets/factory, repack, set this false.
+inline constexpr bool FactoryBankIsWip = true;
+inline constexpr const char *WipFolder = "Factory (WIP)";
+inline constexpr const char *WipSeededList = "seeded-ids.txt"; // ids already copied once
+// Copies bank presets whose id was never copied before. A preset the user deleted or
+// renamed is not brought back. Returns how many files were written.
+inline int seedWip(const std::filesystem::path &root, const std::vector<BankSlice> &bank, std::string (*stem)(const std::string &)) {
+  namespace fs = std::filesystem; std::error_code ec;
+  auto dir = root / fs::u8path(WipFolder); fs::create_directories(dir, ec); if (ec) return 0;
+  std::set<std::string> seeded; { std::ifstream in(dir / WipSeededList); std::string line; while (std::getline(in, line)) if (!line.empty()) seeded.insert(line); }
+  int written = 0;
+  for (auto &slice : bank) {
+    Meta m; if (!peekMeta(slice.data, slice.size, m) || m.id.empty() || seeded.count(m.id)) continue;
+    auto base = stem(m.name); auto path = dir / fs::u8path(base + ".XseDev");
+    for (int n = 2; fs::exists(path, ec) && n < 1000; ++n) path = dir / fs::u8path(base + " " + std::to_string(n) + ".XseDev");
+    std::ofstream out(path, std::ios::binary); out.write(reinterpret_cast<const char *>(slice.data), std::streamsize(slice.size)); if (!out) continue;
+    std::ofstream(dir / WipSeededList, std::ios::app) << m.id << '\n'; seeded.insert(m.id); ++written;
+  }
+  return written;
 }
 inline bool isLegacy(const Entry &e) { return e.source == Source::Factory && e.meta.pack == LegacyPack; }
 } // namespace xs::presets

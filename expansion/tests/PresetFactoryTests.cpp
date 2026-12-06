@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Embedded factory bank: format, malformed banks, entries from the
 // checked-in assets/FactoryPresets.xsfb, and the hidden Legacy pack. No Windows.
 #include "PresetFactory.h"
+#include "PresetEditorHost.h"
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -60,6 +61,20 @@ int main() {
   q.packs = {LegacyPack, FactoryPack}; check(lib.results(q).size() == 4 + realEntries.size(), "Legacy alongside the factory pack");
   q = {}; q.text = "bass"; check(lib.results(q).size() == size_t(std::count_if(realEntries.begin(), realEntries.end(), [](const Entry &e) { return lower(e.meta.name).find("bass") != std::string::npos || e.meta.category == Category::Bass; })), "search does not reveal hidden Legacy");
 
+  // 4. WIP seeding: editable copies, once per id, deleted ones stay deleted, new ids arrive.
+  {
+    namespace fs = std::filesystem; auto root = fs::temp_directory_path() / "xsynth-wip-test"; std::error_code ec; fs::remove_all(root, ec);
+    Meta c = a; c.name = "Alpha"; c.id = "00000000-0000-4000-8000-000000000003"; // same name, new id
+    auto two = buildBank({doc(a), doc(b)}); auto twoSlices = parseBank(two.data(), two.size());
+    check(seedWip(root, twoSlices, &safeFileStem) == 2 && fs::exists(root / WipFolder / "Alpha.XseDev") && fs::exists(root / WipFolder / "Beta.XseDev"), "WIP copies written");
+    ScanCache cache; auto users = scanUser(root, cache);
+    check(users.size() == 2 && users[0].source == Source::User && users[0].pack() == std::string("User / ") + WipFolder, "WIP copies are ordinary user presets");
+    fs::remove(root / WipFolder / "Beta.XseDev");
+    check(seedWip(root, twoSlices, &safeFileStem) == 0 && !fs::exists(root / WipFolder / "Beta.XseDev"), "a deleted WIP preset is not brought back");
+    auto three = buildBank({doc(a), doc(b), doc(c)}); auto threeSlices = parseBank(three.data(), three.size());
+    check(seedWip(root, threeSlices, &safeFileStem) == 1 && fs::exists(root / WipFolder / "Alpha 2.XseDev"), "a new bank preset is added without overwriting an edited one");
+    fs::remove_all(root, ec);
+  }
   if (failures) { std::cerr << failures << " factory check(s) failed\n"; return 1; }
   std::cout << "preset factory tests passed\n"; return 0;
 }
