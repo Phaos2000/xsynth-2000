@@ -10,4 +10,4 @@ Re-baseline after each approved engine change: copy the same headers from
 Backward compatibility is not required (phaos, 2026-12-06), so the baseline is
 the current approved engine, not a historical one.
 
-Baseline: integration/xsynth2000 at 3fb663b (2026-12-06).
+Baseline: integration/xsynth2000 at 3fb663b (2026-12-06), plus the approved BAND top-end fix (TableReader.h).

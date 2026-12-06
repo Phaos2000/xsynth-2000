@@ -73,9 +73,13 @@ P8_INLINE FrameChoice chooseFrames(const Table&t,float position,Frame frame,Read
 }
 P8_INLINE BandChoice chooseBand(const Table&t,double frequency,double sr,ReadStats*s=nullptr){
   if(s)++s->bandSelections;
-  double available=frequency==0?1e300:.45*sr/std::abs(frequency);
+  // Harmonics up to .55 x sr fold back above .45 x sr (21.6 kHz at 48 kHz, 19.8 kHz at
+  // 44.1 kHz), so they stay inaudible. The richest level that fits plays at full
+  // weight; a quarter-octave crossfade from the next level down only smooths the
+  // switch. (Until 12-06 the top octave was weighted down: full level only to ~6-10 kHz.)
+  double available=frequency==0?1e300:.55*sr/std::abs(frequency);
   for(size_t i=0;i+1<t.levels.size();++i){const auto&a=t.levels[i];if(a.harmonic>available)continue;
-    return {&a,&t.levels[i+1],float(std::clamp(available/a.harmonic-1.,0.,1.))};}
+    return {&a,&t.levels[i+1],float(std::clamp((available/a.harmonic-1.)/.19,0.,1.))};}
   return {nullptr,&t.levels.back(),0};
 }
 struct Address {int a,b;float fraction;};
