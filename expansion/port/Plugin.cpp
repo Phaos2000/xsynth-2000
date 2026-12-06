@@ -144,7 +144,9 @@ public:
   tresult PLUGIN_API getState(IBStream *s) override {
     if (!s)
       return kInvalidArgument;
-    auto snapshot=states.snapshot();auto b=xs::protect::encodeHost(snapshot.first,snapshot.second,protectEnabled.load(std::memory_order_relaxed));
+    std::vector<uint8_t> b;
+    try{auto snapshot=states.snapshot();b=xs::protect::encodeHost(snapshot.first,snapshot.second,protectEnabled.load(std::memory_order_relaxed));}
+    catch(...){return kResultFalse;} // Never let an exception cross the VST3 ABI.
     int32 n = 0;
     return s->write(b.data(), int32(b.size()), &n) == kResultOk && n == b.size() ? kResultOk
                                                                                  : kResultFalse;
@@ -384,8 +386,7 @@ public:
     parameters.addParameter(STR16("MIDI All Sounds Off"), nullptr, 0, 0, ParameterInfo::kIsHidden, xs::hostId(AllSoundsOff));
     for(int i=34;i<xs::Count;++i) {
       char label[96]{};
-      if(i==xs::DriveExtension)std::snprintf(label,sizeof label,"Drive extension (additional %%)");
-      else if(i==xs::VoicesExtension)std::snprintf(label,sizeof label,"Voice count extension");
+      if(i==xs::VoicesExtension)std::snprintf(label,sizeof label,"Voice count extension");
       else if(i>=xs::PreDistortionCount){const char*names[]={"Distortion mode","Distortion drive","Distortion mix","Distortion placement"};std::snprintf(label,sizeof label,"%s",names[i-xs::PreDistortionCount]);}
       else if(i>=xs::PreDualCount){const char*names[]={"EG2 sync policy","EG2 sync rate","VCF B cutoff","VCF B resonance","VCF B keytrack","VCF B type","VCF B slope","VCF route"};if(i<xs::BFilterRouteFirst)std::snprintf(label,sizeof label,"%s",names[i-xs::PreDualCount]);else std::snprintf(label,sizeof label,"Matrix %d VCF B destination",i-xs::BFilterRouteFirst+1);}
       else if(i==xs::Sustain||i==xs::Sostenuto)std::snprintf(label,sizeof label,"MIDI %s",i==xs::Sustain?"Sustain":"Sostenuto");
@@ -409,8 +410,10 @@ public:
   }
   bool restorePatch(const xs::State &state,const xs::table::Document&doc={}){
     bool delivered=false;
+    std::vector<uint8_t> bytes;
+    try{bytes=xs::encodeDocument(state,doc);}catch(...){return false;} // Oversize/invalid: refuse, never throw to the host.
     if(auto *message=allocateMessage()){
-      auto bytes=xs::encodeDocument(state,doc);message->setMessageID("XsynthPatch");
+      message->setMessageID("XsynthPatch");
       if(message->getAttributes()->setBinary("state",bytes.data(),uint32(bytes.size()))==kResultOk)delivered=sendMessage(message)==kResultOk;
       message->release();
     }
@@ -507,7 +510,7 @@ public:
       if((base==5||base==6)&&std::strcmp(end,"%")==0){value=std::clamp(v/100,0.,1.);return kResultOk;}
       return kResultFalse;
     }
-    if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3)){if(end==b||!std::isfinite(v)||(*end&&std::strcmp(end,"%")))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
+    if(id==xs::Width||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3)){if(end==b||!std::isfinite(v)||(*end&&std::strcmp(end,"%")))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
     if(id==xs::Detune && end && std::strcmp(end," ct")==0)end+=3;
     if(id==xs::MasterTune && end && std::strcmp(end," ct")==0)end+=3;
     if (end == b || *end || !std::isfinite(v))
@@ -523,7 +526,7 @@ public:
     int id=xs::parameterIndex(hostId);if(id<0)return 0;
     if(id>=34 && xs::stepsFor(id))return xs::discrete(id,v);
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return xs::lfoBase(id)==4?xs::physical(4,v):v*100;
-    if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return v*100;
+    if(id==xs::Width||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return v*100;
     if(id==xs::Detune)return v*50;
     if(id==xs::MasterTune)return (v*2-1)*100;
     if(id>=xs::MatrixFirst)return (v*2-1)*100;
@@ -535,7 +538,7 @@ public:
     int id=xs::parameterIndex(hostId);if(id<0)return 0;
     if(id>=34 && xs::stepsFor(id))return std::round(std::clamp(v,0.,double(xs::stepsFor(id))))/xs::stepsFor(id);
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return xs::lfoBase(id)==4?xs::normalized(4,std::max(.1,v)):std::clamp(v/100,0.,1.);
-    if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return std::clamp(v/100,0.,1.);
+    if(id==xs::Width||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return std::clamp(v/100,0.,1.);
     if(id==xs::Detune)return std::clamp(v/50,0.,1.);
     if(id==xs::MasterTune || id>=xs::MatrixFirst)return std::clamp(v/200+.5,0.,1.);
     if (id >= 24 && id < 27) return std::round(std::clamp(v, 0., 5.)) / 5.;
@@ -605,5 +608,4 @@ DEF_CLASS2(INLINE_UID_FROM_FUID(ControllerID), PClassInfo::kManyInstances,
            kVstComponentControllerClass, XSYNTH_PRODUCT_NAME " Controller", 0, "", XSYNTH_VERSION, kVstVersionString,
            Controller::create)
 END_FACTORY
-
 

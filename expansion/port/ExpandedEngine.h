@@ -9,7 +9,6 @@
 #include "TableBatch.h"
 #include "TableHoldBatch.h"
 #include "PhaseWrap.h"
-#include "DiscreteDiagnostics.h"
 #include <emmintrin.h>
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -17,11 +16,11 @@
 
 namespace xs {
 #ifndef XSYNTH_MEMBER_CAPACITY
-#define XSYNTH_MEMBER_CAPACITY 64
+#define XSYNTH_MEMBER_CAPACITY 128
 #endif
 class Engine : public LegacyEngine {
   static constexpr int MemberCapacity=XSYNTH_MEMBER_CAPACITY;
-  static_assert(MemberCapacity>=32&&MemberCapacity<=64&&MemberCapacity%16==0,"bounded member pool");
+  static_assert(MemberCapacity>=32&&MemberCapacity<=128&&MemberCapacity%16==0,"bounded member pool");
   struct BatchMask {
     std::array<uint32_t,(MemberCapacity+31)/32> words{};
     bool test(int i)const{if constexpr(MemberCapacity==32)return (words[0]&(1u<<i))!=0;else return (words[i/32]&(1u<<(i%32)))!=0;}
@@ -76,7 +75,6 @@ class Engine : public LegacyEngine {
     uint32_t choicesGeneration=0;
     eg2::Runtime syncedEg2;
     DualFilterState dual;
-    std::array<std::array<float,2>,4> previousPulseDuty{{{{-1,-1}},{{-1,-1}},{{-1,-1}},{{-1,-1}}}};
   };
   table::Selection sourceSelection[2];
   uint64_t sourceSelectionGeneration=0;
@@ -128,10 +126,6 @@ class Engine : public LegacyEngine {
   static float flush(float v) { return std::abs(v)<1.e-20f?0:v; }
   static float wrap(float v) { return v>0&&v<1?v:v-std::floor(v); }
   static float sine(float phase) { return LegacyEngine::sineSample(wrap(phase)); }
-  static void seedPulsePath(Voice&v,int target,int dominant) {
-    v.previousPulseDuty[target]=v.topology.target<0?std::array<float,2>{-1,-1}:v.previousPulseDuty[dominant];
-    for(auto&r:v.tables){r.current.previousPulseDuty[target]=r.current.previousPulseDuty[dominant];r.target.previousPulseDuty[target]=r.target.previousPulseDuty[dominant];}
-  }
   static float raw(float phase,int wave,float shape) {
     switch(wave) {
     case 0:return sine(phase);
@@ -156,7 +150,7 @@ class Engine : public LegacyEngine {
       if(source||reader.active||reader.current.selection.source){
         float position=std::clamp(float(state[oscParam(o,3)])+(noteState?noteState->mod[42+o]:v.mod[42+o]),0.f,1.f);
         float sample=reader.read(path,hz,phaseMod,position,shape,sr,wrapped,[](float p,float delta,int wave,float shape,int renderer){return analyticRendered(p,delta,wave,shape,renderer);},silent);
-        v.phase[o]=reader.phase(path);v.previousPulseDuty[path][o]=-1;return sample;
+        v.phase[o]=reader.phase(path);return sample;
       }reader.ready=false;
     }
     const float delta=hz*invSr;
@@ -164,20 +158,16 @@ class Engine : public LegacyEngine {
     wrapped=unwrapped>=1 || unwrapped<0;
     v.phase[o]=wrap(unwrapped);
     float phase=wrap(v.phase[o]+phaseMod);
-    if(v.waves[o].target<0)v.waves[o].reset(waveKind[o]);
-    if(v.engines[o].target<0)v.engines[o].reset(engineKind[o]);
-    const auto&controls=noteState?*noteState:v;
-    const auto &waves=controls.waves[o];const auto &engines=controls.engines[o];
-    float previousDuty=v.previousPulseDuty[path][o],duty=oscillator::pulseDuty(shape);
-    v.previousPulseDuty[path][o]=(waves.target==5||waves.weights[5]!=0)?duty:-1;
-    auto correction=[&](float sample,int wave){return wave==5?oscillator::movingPulse(sample,phase,delta,duty,previousDuty):sample;};
+    auto &waves=v.waves[o];auto &engines=v.engines[o];
+    if(waves.target<0)waves.reset(waveKind[o]);
+    if(engines.target<0)engines.reset(engineKind[o]);
     if(!waves.remaining&&!engines.remaining) {
       float sample=raw(phase,waves.target,shape);
-      return engines.target==2?analyticRendered(phase,delta,waves.target,shape,2):engines.target?correction(oscillator::clean(phase,delta,waves.target,shape,sample),waves.target):sample;
+      return engines.target==2?analyticRendered(phase,delta,waves.target,shape,2):engines.target?oscillator::clean(phase,delta,waves.target,shape,sample):sample;
     }
     float sample=0;
     for(int k=0;k<6;++k)if(waves.weights[k]!=0){
-      float x=raw(phase,k,shape),y=correction(oscillator::clean(phase,delta,k,shape,x),k);
+      float x=raw(phase,k,shape),y=oscillator::clean(phase,delta,k,shape,x);
       sample+=waves.weights[k]*(engines.weights[0]*x+engines.weights[1]*y);
       if(engines.weights[2]!=0)sample+=waves.weights[k]*engines.weights[2]*analyticRendered(phase,delta,k,shape,2);
     }
@@ -299,7 +289,7 @@ class Engine : public LegacyEngine {
         int id=matrixId(i),source=effectiveSource(state,i);
         float amount=float(state[id+2]*2-1);
         if(source && amount!=0) {
-          int destination=renderDestination(state,routeDestination(state,i));
+          int destination=routeDestination(state,i);
           activeRoutes[routeCount++]={source,destination,amount};
           routeDestinations|=uint64_t(1)<<destination;
           if(destination==10)lfoRateRouted=true;
@@ -324,24 +314,14 @@ class Engine : public LegacyEngine {
       if(topologyTailRemaining)for(auto&v:topologyVoices)if(v.active)v.control=0;
       for(auto&r:retirePool)if(r.count)for(int i=0;i<r.count;++i)r.voices[i].control=0;
     }
-    noteSharingSafe=liveNoteSharingSafe=true;sharedDirectionControl=false;sharedDiscreteControls=false;sharedWaveControls=false;
+    noteSharingSafe=liveNoteSharingSafe=true;sharedDirectionControl=false;
     for(int i=0;i<routeCount;++i){int d=activeRoutes[i].destination;
       // Direction changes share controls, but each member initializes its own
       // oscillator/sync phase bank from the pre-change dominant path.
       if(d==21)sharedDirectionControl=true;
       // Existing outgoing-tail lanes retain their original eligibility. Only
       // live groups use the newly verified direction-transition batching.
-      if((d>=18&&d<=27)||d==33||d==37||d==38){
-        noteSharingSafe=false; // Keep outgoing retirement/topology eligibility unchanged.
-        bool waveChoice=d==18||d==19;
-        sharedWaveControls|=waveChoice;
-        bool commonDiscrete=waveChoice||d==20||d==22||d==27;
-#ifdef XSYNTH_DISCRETE_DIAGNOSTICS
-        commonDiscrete=commonDiscrete&&discreteModulationEnabled;
-#endif
-        sharedDiscreteControls|=commonDiscrete;
-        if(d!=21&&!commonDiscrete)liveNoteSharingSafe=false;
-      }
+      if((d>=18&&d<=27)||d==33||d==37||d==38){noteSharingSafe=false;if(d!=21)liveNoteSharingSafe=false;}
     }
     changed=false;
   }
@@ -450,7 +430,6 @@ class Engine : public LegacyEngine {
     return float(e.value*(1-sensitivity+sensitivity*v.velocity));
   }
   float envelope(Voice&v,int index){
-    XS_DISCRETE_COUNT(1,1);
     if(index==1){int loop=v.selection[20]<0?loopKind:v.egLoop;
       if(eg2Policy&&loop){int curve=v.selection[19]<0?curveKind[1]:v.envCurve[1];
         v.syncedEg2.next(v.eg[1],v.envelopeRate[1],curve,p[17],loop,eg2Policy,eg2Division,eg2Tempo,sr,v.gate,[&]{envelopeLegacy(v,1,0);});
@@ -461,7 +440,6 @@ class Engine : public LegacyEngine {
   }
   void control(Voice&v,float lfoSample){controlBase(v,lfoSample);secondaryControl(v);}
   void controlBase(Voice &v,float lfoSample) {
-    XS_DISCRETE_COUNT(0,1);
     // Global table-position routes require sample-rate position evaluation, but do not
     // change waveform/engine choices, curves or envelope coefficients. Keep
     // the full evaluation on the existing eight-sample ticks and after every
@@ -530,7 +508,6 @@ class Engine : public LegacyEngine {
       int topology=v.selection[3]*2+(state[27]>=.5);
       if(topology!=v.topology.target){int dominant=0;for(int t=1;t<4;++t)if(v.topology.weights[t]>v.topology.weights[dominant])dominant=t;
         v.topologyPhase[topology]=v.topology.target<0?std::array<float,2>{v.phase[0],v.phase[1]}:v.topologyPhase[dominant];
-      seedPulsePath(v,topology,dominant);
         v.topologyWrapped[topology]=v.topology.target<0?v.masterWrapped:v.topologyWrapped[dominant];}
       v.topology.select(topology,transitionSamples);
       for(int o=0;o<2;++o){v.egPitch[o]=n(o?19:13,o?34:30);v.egFilter[o]=destinations[o?35:31]==0?p[o?20:14]:50*n(o?20:14,o?35:31);}
@@ -581,7 +558,6 @@ class Engine : public LegacyEngine {
     if(topology!=v.topology.target){
       int dominant=0;for(int t=1;t<4;++t)if(v.topology.weights[t]>v.topology.weights[dominant])dominant=t;
       v.topologyPhase[topology]=v.topology.target<0?std::array<float,2>{v.phase[0],v.phase[1]}:v.topologyPhase[dominant];
-      seedPulsePath(v,topology,dominant);
       v.topologyWrapped[topology]=v.topology.target<0?v.masterWrapped:v.topologyWrapped[dominant];
     }
     v.topology.select(topology,transitionSamples);
@@ -661,7 +637,6 @@ class Engine : public LegacyEngine {
     Voice*shared=Sharing?common:nullptr;
     Voice&note=shared?*shared:v;
     if(!v.active)return 0;
-    XS_DISCRETE_COUNT(4,1);
     if(v.renderedSamples!=UINT32_MAX)++v.renderedSamples;
       if(!shared&&v.group>=0&&groups[v.group].noteShared&&sharedDirectionControl)groups[v.group].topologyDominant=topologyDominant(v);
       if(shared&&sharedDirectionControl){adoptSharedTopology(v,*shared);v.resonanceStrength=shared->resonanceStrength;v.resonanceStep=shared->resonanceStep;}
@@ -691,7 +666,7 @@ class Engine : public LegacyEngine {
         directRatio;
       float shape1=std::clamp(p[1]+note.mod[1],0.f,1.f), shape2=std::clamp(p[3]+note.mod[4],0.f,1.f);
       float depth=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f);
-      float fm=8*depth*note.cross.weights[1],pm=4*depth*note.cross.weights[2];
+      float fm=8*depth*v.cross.weights[1],pm=4*depth*v.cross.weights[2];
       float o1=0,o2=0;
       float balance=std::clamp(p[7]+note.mod[7],0.f,1.f);
       auto oscillators=[&](Voice &path,bool reversed,bool sync,float &a,float &b,int t){
@@ -722,7 +697,7 @@ class Engine : public LegacyEngine {
         case 3:return (1-b)*o1+b*o1*(o2+1)*.5f;
         case 4:return (1-b)*o1+b*((o1>=0)!=(o2>=0)?1.f:-1.f);
         default:return (1-b)*o1-b*o2;}};
-      if(!note.mix.remaining)input=mix(note.mix.target);else for(int kind=0;kind<6;++kind)input+=note.mix.weights[kind]*mix(kind);
+      if(!v.mix.remaining)input=mix(v.mix.target);else for(int kind=0;kind<6;++kind)input+=v.mix.weights[kind]*mix(kind);
       if(!shared){v.damping=std::clamp(v.damping+v.dampingStep,-.04f,2.f);
       v.resonanceStrength=std::clamp(v.resonanceStrength+v.resonanceStep,0.f,1.f);
       v.highG=std::max(0.f,v.highG+v.highStep);}
@@ -814,41 +789,11 @@ class Engine : public LegacyEngine {
       default:{float duty=wave==4?.5f:oscillator::pulseDuty(shape);if(renderer==2&&wave==5)duty=std::clamp(duty,1.f/32,31.f/32);raw=table::MemberTableBatch::select(_mm_cmplt_ps(phaseVector,_mm_set1_ps(duty)),one,_mm_set1_ps(-1.f));}
     }
     if(renderer==1)raw=memberClean<N>(phaseVector,delta,wave,shape,raw);
-    if(wave==5){
-      float duty=xs::oscillator::pulseDuty(shape);bool changing=false;
-      for(int i=0;i<N;++i)changing|=voices[i]->previousPulseDuty[path][oscillator]!=duty;
-      if(changing){
-        if(renderer==1){
-          alignas(16)float values[4]{},inc[4]{};_mm_store_ps(values,raw);_mm_store_ps(inc,delta);
-          for(int i=0;i<N;++i)values[i]=xs::oscillator::movingPulse(values[i],position[i],inc[i],duty,voices[i]->previousPulseDuty[path][oscillator]);
-          raw=_mm_load_ps(values);
-        }
-        // CLASSIC/RASTER also remember duty, matching scalar handoff into CLEAN.
-        for(int i=0;i<N;++i)voices[i]->previousPulseDuty[path][oscillator]=duty;
-      }
-    }else for(int i=0;i<N;++i){float&previous=voices[i]->previousPulseDuty[path][oscillator];if(previous>=0)previous=-1;}
     return raw;
-  }
-
-  static __m128 discreteMixValue(__m128 a,__m128 b,float balance,int kind){
-    auto one=_mm_set1_ps(1.f),zero=_mm_setzero_ps();
-    switch(kind){
-      case 0:return _mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));
-      case 1:return _mm_mul_ps(_mm_set1_ps(.5f),_mm_add_ps(_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*(1-balance))),a),_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*balance)),b)));
-      case 2:return _mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),b));
-      case 3:return _mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),_mm_add_ps(b,one)),_mm_set1_ps(.5f)));
-      case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,one,_mm_set1_ps(-1.f));return _mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));}
-      default:return _mm_sub_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));
-    }
   }
 
   bool fullBatchReady(int first,const Voice&note)const{
     if(!note.active||note.topology.target<0||note.types.target<0||note.slope.target<0||note.mix.target<0)return false;
-    // A removed Wave route can start its final signal crossfade on the next
-    // control evaluation. Keep the scalar leader for that sample and until
-    // its wave/engine blends settle, including after the route flag clears.
-    if(note.controlDestinations&((uint64_t(1)<<18)|(uint64_t(1)<<19)))return false;
-    for(int o=0;o<2;++o)if(note.waves[o].remaining||note.engines[o].remaining)return false;
     // Preserve the scalar leader's fault recovery if its histories are outside
     // a conservative, finite operating region. This never truncates a tail or
     // changes a sample: it selects the original scalar path in those cases.
@@ -930,9 +875,6 @@ class Engine : public LegacyEngine {
     for(int i=0;i<N;++i){std::copy_n(v[i]->topologyPhase[note.topology.target].data(),2,v[i]->phase);v[i]->masterWrapped=v[i]->topologyWrapped[note.topology.target];}
     a=_mm_mul_ps(a,_mm_set1_ps(std::clamp(1+note.mod[2],0.f,2.f)));b=_mm_mul_ps(b,_mm_set1_ps(std::clamp(1+note.mod[5],0.f,2.f)));
     __m128 input;
-    if(note.mix.remaining){input=zero;for(int kind=0;kind<6;++kind)
-      input=_mm_add_ps(input,_mm_mul_ps(_mm_set1_ps(note.mix.weights[kind]),discreteMixValue(a,b,balance,kind)));
-    }else{
     switch(note.mix.target){
       case 0:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));break;
       case 1:input=_mm_mul_ps(_mm_set1_ps(.5f),_mm_add_ps(_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*(1-balance))),a),_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*balance)),b)));break;
@@ -940,7 +882,6 @@ class Engine : public LegacyEngine {
       case 3:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),_mm_add_ps(b,one)),_mm_set1_ps(.5f)));break;
       case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,one,_mm_set1_ps(-1.f));input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));break;}
       default:input=_mm_sub_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));
-    }
     }
     alignas(16)float mixed[4];_mm_store_ps(mixed,input);
     for(int i=0;i<N;++i){v[i]->firstSample=false;prepared[i]={mixed[i],env1};}
@@ -999,9 +940,6 @@ class Engine : public LegacyEngine {
     for(int i=0;i<N;++i){std::copy_n(v[i]->topologyPhase[note.topology.target].data(),2,v[i]->phase);v[i]->masterWrapped=v[i]->topologyWrapped[note.topology.target];}
     a=_mm_mul_ps(a,_mm_set1_ps(std::clamp(1+note.mod[2],0.f,2.f)));b=_mm_mul_ps(b,_mm_set1_ps(std::clamp(1+note.mod[5],0.f,2.f)));
     __m128 input;
-    if(note.mix.remaining){input=zero;for(int kind=0;kind<6;++kind)
-      input=_mm_add_ps(input,_mm_mul_ps(_mm_set1_ps(note.mix.weights[kind]),discreteMixValue(a,b,balance,kind)));
-    }else{
     switch(note.mix.target){
       case 0:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));break;
       case 1:input=_mm_mul_ps(_mm_set1_ps(.5f),_mm_add_ps(_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*(1-balance))),a),_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*balance)),b)));break;
@@ -1009,7 +947,6 @@ class Engine : public LegacyEngine {
       case 3:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),_mm_add_ps(b,one)),_mm_set1_ps(.5f)));break;
       case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,one,_mm_set1_ps(-1.f));input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));break;}
       default:input=_mm_sub_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));
-    }
     }
     alignas(16)float mixed[4];_mm_store_ps(mixed,input);
     for(int i=0;i<N;++i){v[i]->firstSample=false;prepared[i]={mixed[i],env1};}
@@ -1061,9 +998,6 @@ class Engine : public LegacyEngine {
     a=_mm_add_ps(zero,a);b=_mm_add_ps(zero,b);
     a=_mm_mul_ps(a,_mm_set1_ps(std::clamp(1+note.mod[2],0.f,2.f)));b=_mm_mul_ps(b,_mm_set1_ps(std::clamp(1+note.mod[5],0.f,2.f)));
     __m128 input;
-    if(note.mix.remaining){input=zero;for(int kind=0;kind<6;++kind)
-      input=_mm_add_ps(input,_mm_mul_ps(_mm_set1_ps(note.mix.weights[kind]),discreteMixValue(a,b,balance,kind)));
-    }else{
     switch(note.mix.target){
       case 0:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));break;
       case 1:input=_mm_mul_ps(_mm_set1_ps(.5f),_mm_add_ps(_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*(1-balance))),a),_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*balance)),b)));break;
@@ -1071,7 +1005,6 @@ class Engine : public LegacyEngine {
       case 3:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),_mm_add_ps(b,one)),_mm_set1_ps(.5f)));break;
       case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,one,_mm_set1_ps(-1.f));input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));break;}
       default:input=_mm_sub_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));
-    }
     }
     alignas(16)float mixed[4];_mm_store_ps(mixed,input);
     for(int i=0;i<N;++i){auto&m=*v[i];for(int o=0;o<2;++o){if(sourceKind[o])m.phase[o]=float(head[o][i]->phase[path]);m.topologyPhase[path][o]=m.phase[o];}m.masterWrapped=m.topologyWrapped[path]=wa[i];m.firstSample=false;prepared[i]={mixed[i],env1};}
@@ -1082,10 +1015,6 @@ class Engine : public LegacyEngine {
   // Keep the previously accepted stable-mode kernel intact. The new
   // transition kernel is selected once per member batch, never per member.
   template<int N,bool Ready=false> bool renderBatch(int first,Voice&note,float*output){
-    XS_DISCRETE_COUNT(3,N);
-    // Wave crossfades retain their exact scalar signal accumulation order.
-    // The common control envelope is shared; oscillator phase/history stays local.
-    for(int o=0;o<2;++o)if(note.waves[o].remaining||note.engines[o].remaining)return false;
     if(!sharedDirectionControl)return renderStableBatch<N,Ready>(first,note,output);
     bool hold=sourceKind[0]&&sourceKind[1]&&note.tables[0].current.selection.sample==table::Sample::Hold&&note.tables[1].current.selection.sample==table::Sample::Hold;
     bool neutral=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f)==0||(note.cross.weights[1]==0&&note.cross.weights[2]==0);
@@ -1114,7 +1043,6 @@ public:
   void set(int id,double value) {
     if(id<0 || id>=Count || id==AllNotesOff || id==AllSoundsOff || !valid(value))return;
     value=stepped(id,value);
-    if(id==DriveExtension){if(state[id]!=value){state[id]=value;requestDistortion();classify();}return;}
     if(id==VoicesExtension){if(state[id]!=value){state[id]=value;changed=true;classify();}return;}
     if(id==Voices&&state[VoicesExtension]!=0){state[VoicesExtension]=0;changed=true;classify();}
     if(id>=PreDistortionCount&&id<PreVoicesCount){if(state[id]!=value){state[id]=value;requestDistortion();classify();}return;}
@@ -1206,7 +1134,7 @@ public:
         for(int e=0;e<2;++e){v.eg[e].value=v.eg[e].start=c.env[e];v.eg[e].stage=c.stage[e];v.eg[e].progress=0;}
         lfoPos=c.lfo;lfoPhaseAccumulator=c.lfo;
         v.cross.reset(0);v.mix.reset(0);v.types.reset(0);v.slope.reset(forceExpanded?previousSlope:state[28]>=.5);
-        int topology=forceExpanded?previousSync:state[27]>=.5;v.topology.reset(topology);v.topologyPhase[topology]={v.phase[0],v.phase[1]};v.previousPulseDuty[topology]={c.pulseDuty[0],c.pulseDuty[1]};v.topologyWrapped[topology]=v.masterWrapped;
+        int topology=forceExpanded?previousSync:state[27]>=.5;v.topology.reset(topology);v.topologyPhase[topology]={v.phase[0],v.phase[1]};v.topologyWrapped[topology]=v.masterWrapped;
         if(voiceMode==2)for(int n=21;n<=96;++n)if(held[n]&&n!=v.note){
           for(int i=1;i<voiceLimit;++i)if(!pool[i].active){trigger(pool[i],n,velocities[n],false,-1);pool[i].audibility=0;break;}
         }
@@ -1268,7 +1196,7 @@ public:
         for(int e=0;e<2;++e){v.eg[e].value=v.eg[e].start=c.env[e];v.eg[e].stage=c.stage[e];v.eg[e].progress=0;}
         lfoPos=c.lfo;lfoPhaseAccumulator=c.lfo;
         v.cross.reset(0);v.mix.reset(0);v.types.reset(0);v.slope.reset(forceExpanded?previousSlope:state[28]>=.5);
-        int topology=forceExpanded?previousSync:state[27]>=.5;v.topology.reset(topology);v.topologyPhase[topology]={v.phase[0],v.phase[1]};v.previousPulseDuty[topology]={c.pulseDuty[0],c.pulseDuty[1]};v.topologyWrapped[topology]=v.masterWrapped;
+        int topology=forceExpanded?previousSync:state[27]>=.5;v.topology.reset(topology);v.topologyPhase[topology]={v.phase[0],v.phase[1]};v.topologyWrapped[topology]=v.masterWrapped;
         if(voiceMode==2)for(int n=21;n<=96;++n)if(held[n]&&n!=v.note){
           for(int i=1;i<voiceLimit;++i)if(!pool[i].active){trigger(pool[i],n,velocities[n],false,-1);pool[i].audibility=0;break;}
         }
@@ -1299,7 +1227,7 @@ public:
     for(int i=0;i<end;++i) {
       auto &v=pool[i];if(!v.active)continue;
       int group=v.group,member=v.member,members=v.members;Voice*shared=group>=0&&member>0&&groups[group].noteShared?&pool[group*groupSize]:nullptr;
-      if(group>=0&&member==0&&groups[group].noteShared&&groupSize>=4&&!sharedWaveControls&&fullBatchReady(i,v)){
+      if(group>=0&&member==0&&groups[group].noteShared&&groupSize>=4&&fullBatchReady(i,v)){
         advanceSharedNote(v);
         renderBatch<4,true>(i,v,rendered.data()+i);
         if(groupSize==8)renderBatch<4,true>(i+4,v,rendered.data()+i+4);

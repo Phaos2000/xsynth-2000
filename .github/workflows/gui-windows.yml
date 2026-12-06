@@ -1,0 +1,18 @@
+name: GUI tests (Windows, MSVC)
+on:
+  push:
+    branches: [ 'claude/project-thread-0i2fwr' ]
+    paths: [ 'expansion/port/**', 'expansion/tests/**', 'expansion/ci/gui/**', '.github/workflows/gui-windows.yml' ]
+  workflow_dispatch:
+jobs:
+  gui:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S expansion/ci/gui -B build-gui -A x64
+      - name: Build (Release, one job)
+        run: cmake --build build-gui --config Release --parallel 1
+      - name: Test
+        run: ctest --test-dir build-gui -C Release --output-on-failure --timeout 300

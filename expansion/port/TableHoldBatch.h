@@ -8,9 +8,8 @@ namespace xs::table {
 struct HoldBatch {
  template<int N> struct Plan {Oscillator::Head**heads;const Table*table;FrameChoice frames;float position,gain;bool assigned=false;};
  template<int N> P8_INLINE static Plan<N> prepare(Oscillator::Head**heads,__m128 frequency,float position,double sr){
-  alignas(16)float inputHz[4];_mm_store_ps(inputHz,frequency);double hz[4]{};
+  alignas(16)float hz[4];_mm_store_ps(hz,frequency);
   const auto&selection=heads[0]->selection;const auto&t=*selection.data;double root=selection.root();
-  for(int i=0;i<N;++i)hz[i]=selection.positionFrequency(inputHz[i],position);
     // Two independent IEEE double divisions per pair, never a reciprocal.
     for(int i=0;i<N;i+=2){bool second=i+1<N;auto&a=*heads[i];
       bool change=hz[i]!=a.lastRootHz||sr!=a.lastClockSr;
@@ -41,7 +40,13 @@ struct HoldBatch {
    for(int i=0;i<N;++i){double advanced=h[i]->phase[path]+h[i]->increment;wrapped[i]=advanced>=1||advanced<0;h[i]->phase[path]=MemberTableBatch::wrapAdvanced(advanced);if(!silent)indices[i]=std::min(t.length-1,int(h[i]->phase[path]*t.length));}
    if(silent)return _mm_setzero_ps();
   }
-  if(!plan.assigned){for(int i=0;i<N;++i){h[i]->frames=plan.frames;h[i]->lastPosition=plan.position;}plan.assigned=true;}
+  // STEP: each member keeps its frame until its own cycle wraps (see Head).
+  if(plan.frames.blend==0&&plan.frames.a==plan.frames.b&&h[0]->selection.frame==Frame::Step){
+   alignas(16)float values[4]{};
+   for(int i=0;i<N;++i){auto&m=*h[i];m.wanted=plan.frames;if(!m.framed||wrapped[i])m.frames=plan.frames;m.framed=true;m.lastPosition=plan.position;values[i]=t.pcm[size_t(m.frames.a)*t.length+indices[i]];}
+   plan.assigned=true;return _mm_mul_ps(_mm_load_ps(values),_mm_set1_ps(plan.gain));
+  }
+  if(!plan.assigned){for(int i=0;i<N;++i){h[i]->frames=h[i]->wanted=plan.frames;h[i]->framed=true;h[i]->lastPosition=plan.position;}plan.assigned=true;}
   auto gather=[&](int frame){const float*p=t.pcm.data()+size_t(frame)*t.length;if constexpr(N==4)return _mm_set_ps(p[indices[3]],p[indices[2]],p[indices[1]],p[indices[0]]);else return _mm_set_ps(0,p[indices[2]],p[indices[1]],p[indices[0]]);};
   auto result=gather(plan.frames.a);
   if(plan.frames.blend!=0&&plan.frames.a!=plan.frames.b)result=_mm_add_ps(result,_mm_mul_ps(_mm_set1_ps(plan.frames.blend),_mm_sub_ps(gather(plan.frames.b),result)));

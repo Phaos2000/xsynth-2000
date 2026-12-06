@@ -1,0 +1,107 @@
+// GPL-2.0-or-later. Included inside WaveProgrammer: the EDIT tab (DRAW v1
+// authoring on the shared grid). UI-thread code; publication runs on the worker.
+  void drawBusy(bool busy){
+    if(busy){drawDisabled.clear();for(const auto&c:children){drawDisabled.push_back({c.window,IsWindowEnabled(c.window)!=FALSE});EnableWindow(c.window,FALSE);}}
+    else{for(const auto&c:drawDisabled)EnableWindow(c.first,c.second);drawDisabled.clear();}
+  }
+  void reloadDraw(bool keepHistory=false){
+    if(tab!=Edit||drawJob.valid())return;auto state=owner.read();table::Document doc;const table::Table*t=current(doc);
+    int index=int(SendMessageW(list,CB_GETCURSEL,0,0));
+    if(t!=drawContext){drawnIndex=t?positionFrame(*t):0;keepHistory=false;}
+    drawContext=t;drawReady=t!=nullptr;drawEditable=t&&selectedSource()==1&&t->length>=256;
+    // USER cycles have rootBin 1. Do not silently pitch-shift a calibrated,
+    // multi-cycle factory frame by copying it into that representation.
+    drawCopySupported=!t||t->rootBin==1;
+    drawnRevision=owner.readAssetsRevision?owner.readAssetsRevision():0;
+    SendMessageW(drawFrames,CB_RESETCONTENT,0,0);int count=t?t->frames:1;drawnIndex=std::clamp(drawnIndex,0,count-1);
+    for(int f=0;f<count;++f){auto label=L"FRAME: "+std::to_wstring(f+1)+L" / "+std::to_wstring(count);SendMessageW(drawFrames,CB_ADDSTRING,0,LPARAM(label.c_str()));}
+    SendMessageW(drawFrames,CB_SETCURSEL,drawnIndex,0);
+    if(!keepHistory){
+      drawn={};if(t)drawn=draw::fromSamples(t->pcm.data()+size_t(drawnIndex)*t->length,t->length,256);
+      if(drawEditable&&doc.draw){const auto&authored=doc.draw->slots[size_t(index)];
+        if(authored.hash==documentState::contentHash(t->length,t->frames,t->pcm))for(const auto&f:authored.frames)
+          if(f.index==drawnIndex&&documentState::validDrawFrame(f,*t)){drawn.length=f.length;drawn.points=f.points;break;}}
+      history.reset(drawn);}
+    SendMessageW(drawResolution,CB_SETCURSEL,drawn.length==32?0:drawn.length==64?1:drawn.length==128?2:3,0);
+    EnableWindow(GetDlgItem(window,IdUndo),drawEditable&&history.canUndo());EnableWindow(GetDlgItem(window,IdRedo),drawEditable&&history.canRedo());
+    for(int id=IdTransform;id<IdTransform+6;++id)EnableWindow(GetDlgItem(window,id),drawEditable);
+    EnableWindow(drawResolution,drawReady);EnableWindow(drawFrames,drawReady);EnableWindow(copyFrame,drawCopySupported);
+    EnableWindow(GetDlgItem(window,IdPreviousFrame),drawReady&&drawnIndex>0);EnableWindow(GetDlgItem(window,IdNextFrame),drawReady&&drawnIndex+1<count);
+    SetWindowTextW(copyFrame,t?L"COPY FRAME TO USER":L"NEW USER FRAME");
+    char text[256];std::snprintf(text,sizeof text,"%s | FRAME %d / %d | %d POINTS | %s",drawEditable?"DRAW USER":"READ ONLY",drawnIndex+1,count,drawn.length,drawEditable?"APPLIED WHEN THE STROKE ENDS":"COPY TO A USER SLOT TO DRAW");
+    setStatus(drawCopySupported?text:"MULTI-CYCLE ROM FRAME | COPY UNAVAILABLE");InvalidateRect(window,nullptr,FALSE);
+  }
+  // Returns true when a publication job was started.
+  bool publishDraw(bool copy,bool pushHistory=true){
+    if(preparing()||!drawReady&&!copy||(!copy&&!drawEditable)||(copy&&!drawCopySupported))return false;
+    auto doc=owner.readAssets?owner.readAssets():table::Document{};
+    int targetSlot=copy?importTarget():int(SendMessageW(list,CB_GETCURSEL,0,0));
+    if(targetSlot<0||targetSlot>=16)return false;
+    if(copy&&doc.slots[targetSlot]){wchar_t q[160];swprintf_s(q,L"PRESS COPY FRAME AGAIN TO REPLACE USER %d WITH ONE FRAME",targetSlot+1);if(!confirm(IdCopyFrame,q))return false;}
+    uint64_t revision=owner.readAssetsRevision?owner.readAssetsRevision():0;
+    if(!copy&&revision!=drawnRevision){reloadDraw();setStatus(L"DOCUMENT CHANGED | DRAW RELOADED",true);historyBefore=history;drawnBefore=drawn;return false;}
+    draw::Frame authored=drawn;int selectedFrame=copy?0:drawnIndex,oscillator=vco;pushDrawHistory=pushHistory;
+    drawJob=worker.submit([doc,authored,targetSlot,selectedFrame,oscillator,revision,copy]()mutable{
+      auto old=doc.slots[targetSlot];int length=copy?256:old->playback.length,count=copy?1:old->playback.frames;
+      std::vector<float>samples=copy?std::vector<float>(size_t(length)):old->playback.pcm;
+      auto changed=draw::playback(authored,length);std::copy(changed.begin(),changed.end(),samples.begin()+ptrdiff_t(size_t(selectedFrame)*length));
+      auto metadata=doc.draw?std::make_shared<table::DrawDocument>(*doc.draw):std::make_shared<table::DrawDocument>();
+      auto&entry=metadata->slots[size_t(targetSlot)];
+      if(copy||!old||entry.hash!=documentState::contentHash(old->playback.length,old->playback.frames,old->playback.pcm))entry.frames.clear();
+      entry.frames.erase(std::remove_if(entry.frames.begin(),entry.frames.end(),[&](const table::DrawFrame&f){return f.index==selectedFrame;}),entry.frames.end());
+      table::DrawFrame record;record.index=uint16_t(selectedFrame);record.length=authored.length;record.points=authored.points;entry.frames.push_back(record);
+      entry.hash=documentState::contentHash(length,count,samples);
+      doc.slots[targetSlot]=table::prepareUser(std::move(samples),length,count,copy?"DRAW FRAME":old->name,copy?0:old->sourceRate,copy?0:old->transforms);
+      doc.draw=metadata;return DrawPublication{std::move(doc),targetSlot,oscillator,revision,copy};
+    });
+    drawBusy(true);setStatus(L"PREPARING COMPLETED EDIT | AUDIO THREAD UNCHANGED");SetTimer(window,1,20,nullptr);
+    return true;
+  }
+  void drawFinished(){
+    if(!drawJob.valid()||drawJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+    try{auto publication=drawJob.get();drawBusy(false);
+      if(owner.readAssetsRevision&&owner.readAssetsRevision()!=publication.revision)throw std::runtime_error("Document changed while preparing DRAW; edit cancelled");
+      auto state=owner.read();if(state[oscParam(publication.vco,0)]!=0)state[oscParam(publication.vco,0)]=1;
+      state[oscParam(publication.vco,2)]=publication.slot/15.;auto validated=encodeDocument(state,publication.doc);(void)validated;
+      if(!owner.restoreDocument||!owner.restoreDocument(state,publication.doc))throw std::runtime_error("Document handoff busy; DRAW edit not applied");
+      owner.lastTableSource[publication.vco]=2;
+      // Undo history is committed only after a successful publication (§12.8).
+      if(pushDrawHistory)history.push(drawn);
+      if(publication.copy){drawnIndex=0;drawContext=nullptr;}
+      bool keep=publication.vco==vco&&!publication.copy;
+      if(publication.vco==vco){SendMessageW(bank,CB_SETCURSEL,std::size(table::FamilyNames),0);drawContext=&publication.doc.slots[publication.slot]->playback;}
+      auto saved=history;auto staged=drawn;populate();if(keep){history=saved;drawn=staged;reloadDraw(true);}
+    }catch(const std::exception&e){
+      // Keep Undo/Redo: return to the state before the refused command.
+      drawBusy(false);restoreBefore();reloadDraw(true);setStatus(e.what(),true);
+    }
+  }
+  bool inPlot(int x,int y)const{auto p=zr(programmerGrid::plot());return x>=p.x&&x<p.x+p.w&&y>=p.y&&y<p.y+p.h;}
+  int logical(int v)const{return int(std::lround(double(v)*96/dpi));}
+  void drawPoint(int x,int y){
+    int index=programmerGrid::pointAt(logical(x),drawn.length);double amplitude=programmerGrid::levelAt(logical(y));
+    draw::stroke(drawn,lastPoint,lastAmplitude,index,amplitude);lastPoint=index;lastAmplitude=amplitude;
+    RECT r=win(zr(programmerGrid::canvas()));InvalidateRect(window,&r,FALSE);
+  }
+  bool strokeStart(int x,int y){
+    if(!drawEditable||preparing()||!inPlot(x,y))return false;
+    if(owner.readAssetsRevision&&owner.readAssetsRevision()!=drawnRevision){reloadDraw();return true;}
+    beforeStroke=drawn;drawing=true;lastPoint=programmerGrid::pointAt(logical(x),drawn.length);lastAmplitude=programmerGrid::levelAt(logical(y));
+    drawPoint(x,y);SetCapture(window);return true;
+  }
+  void strokeEnd(int x,int y){
+    drawPoint(x,y);drawing=false;ReleaseCapture();
+    if(!(drawn==beforeStroke)){rememberBefore(beforeStroke);if(!publishDraw(false)){restoreBefore();InvalidateRect(window,nullptr,FALSE);}}
+  }
+  void drawCommand(int id,int code){
+    if(id==IdDrawFrames&&code==CBN_SELENDOK){drawnIndex=int(SendMessageW(drawFrames,CB_GETCURSEL,0,0));reloadDraw();return;}
+    if(id==IdPreviousFrame||id==IdNextFrame){drawnIndex+=id==IdNextFrame?1:-1;reloadDraw();return;}
+    if(id==IdPoints&&code==CBN_SELENDOK&&!preparing()){
+      int choice=int(SendMessageW(drawResolution,CB_GETCURSEL,0,0));
+      if(choice>=0&&choice<4){rememberBefore(drawn);drawn=draw::resized(drawn,32<<choice);if(drawEditable){if(!publishDraw(false))restoreBefore();}else reloadDraw(true);}return;}
+    if(id==IdCopyFrame){rememberBefore(drawn);publishDraw(true);return;}
+    if(id>=IdTransform&&id<=IdRedo&&!preparing()&&drawEditable){
+      rememberBefore(drawn);bool changed=true;
+      if(id==IdUndo)changed=history.undo(drawn);else if(id==IdRedo)changed=history.redo(drawn);else draw::transform(drawn,draw::Transform(id-IdTransform));
+      if(changed&&!publishDraw(false,id<IdUndo)){restoreBefore();InvalidateRect(window,nullptr,FALSE);}return;}
+  }

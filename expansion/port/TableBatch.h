@@ -28,9 +28,8 @@ struct MemberTableBatch {
     return select(_mm_load_ps(bits),left,value);
   }
   template<int N> static __m128 XS_MEMBER_VECTORCALL read(Oscillator::Head**heads,int path,__m128 frequency,__m128 phaseMod,float position,double sr,bool*wrapped,const Oscillator::Head*prepared,bool silent=false){
-    alignas(16)float inputHz[4]{},pm[4]{};_mm_store_ps(inputHz,frequency);_mm_store_ps(pm,phaseMod);double hz[4]{};
+    alignas(16)float hz[4]{},pm[4]{};_mm_store_ps(hz,frequency);_mm_store_ps(pm,phaseMod);
     const auto&selection=heads[0]->selection;const auto&t=*selection.data;
-    for(int i=0;i<N;++i)hz[i]=selection.positionFrequency(inputHz[i],position);
     double root=selection.root();
     // Two independent IEEE double divisions per pair, never a reciprocal.
     for(int i=0;i<N;i+=2){bool second=i+1<N;auto&a=*heads[i];
@@ -47,15 +46,20 @@ struct MemberTableBatch {
     if(silent)return _mm_setzero_ps();
     // A frame choice depends on note position and table metadata, not phase.
     FrameChoice frames=chooseFrames(t,position,selection.frame);
-    for(int i=0;i<N;++i){auto&h=*heads[i];h.frames=frames;h.lastPosition=position;addressed[i]=wrapAdvanced(addressed[i]);
+    // STEP: each member keeps its frame until its own cycle wraps (see Head).
+    bool step=selection.frame==Frame::Step,mixed=false;int lane[N];
+    for(int i=0;i<N;++i){auto&h=*heads[i];h.wanted=frames;if(!step||!h.framed||wrapped[i])h.frames=frames;h.framed=true;lane[i]=h.frames.a;mixed|=lane[i]!=lane[0];h.lastPosition=position;addressed[i]=wrapAdvanced(addressed[i]);
       if(selection.sample==Sample::Band&&(h.cycleHz!=h.lastHz||sr!=h.lastSr)){
         if(prepared&&prepared->lastHz==h.cycleHz&&prepared->lastSr==sr&&prepared->selection.data==&t)h.band=prepared->band;
         else h.band=chooseBand(t,h.cycleHz,sr);
         h.lastHz=h.cycleHz;h.lastSr=sr;
       }
     }
+    if(step&&!mixed)frames=heads[0]->frames;
     __m128 result;
-    if(selection.sample!=Sample::Band){
+    if(mixed){
+      alignas(16)float values[4]{};for(int i=0;i<N;++i)values[i]=planned(t,FrameChoice{lane[i],lane[i],0},plan(t,addressed[i],selection.sample,heads[i]->band));result=_mm_load_ps(values);
+    }else if(selection.sample!=Sample::Band){
       Address a[N];for(int i=0;i<N;++i)a[i]=address(addressed[i],t.length);
       if(selection.sample==Sample::Hold){result=gather<N>(t.pcm.data()+size_t(frames.a)*t.length,a);if(frames.blend!=0&&frames.a!=frames.b)result=_mm_add_ps(result,_mm_mul_ps(_mm_set1_ps(frames.blend),_mm_sub_ps(gather<N>(t.pcm.data()+size_t(frames.b)*t.length,a),result)));}
       else {auto f=fractions<N>(a);result=linearFrame<N>(t.pcm.data(),t.length,frames.a,a,f);if(frames.blend!=0&&frames.a!=frames.b)result=_mm_add_ps(result,_mm_mul_ps(_mm_set1_ps(frames.blend),_mm_sub_ps(linearFrame<N>(t.pcm.data(),t.length,frames.b,a,f),result)));}
