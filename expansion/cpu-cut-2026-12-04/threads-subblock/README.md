@@ -46,3 +46,13 @@ the span at 1 sample, exactly as the per-sample loop applies it.
 
 ## Checks (cloud, Linux g++ 13 -O2, 2026-12-06)
 See `../cloud/RESULTS-2026-12-06.md`.
+
+## Integration line (2026-12-06, 22:40 UTC)
+`port/` and `threads-subblock.patch` are now regenerated from the integration
+engine (claude/project-thread-xdqoub 18dd07b: matrix line, MORPH, cuts 6-8).
+`apply-subblock.py` is CRLF-safe and, when the plugin loop has the MORPH tick,
+ends each span at the next tick (16 samples) and runs the tick first.
+Checks (cloud, g++ 13): CpuCutGoldenInteg 476 cases at drive 0/2/6 identical to
+serial with 1 and 3 helpers; ThreadSanitizer clean (3 helpers, shard 1/40).
+Timing at max unison (drive 6), busiest core: serial 16-18% -> 2 threads
+10-11% -> 4 threads 8-11%; 12 mixed routes still fall back (22.7%).
