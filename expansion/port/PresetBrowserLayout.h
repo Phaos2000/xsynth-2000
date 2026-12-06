@@ -63,27 +63,44 @@ inline constexpr Rect Keep{ColumnSave, FooterY, HeaderButtonW, Button};
 inline constexpr Rect Mutate{ContentLeft, FooterY, HeaderButtonW, Button}; // left edge = filter column / search box
 inline constexpr int FooterHintX = Mutate.r() + Pad;
 
-// ---- Save sheet (modal, centred over the dimmed face) ----
-inline constexpr int SheetW = 576, SheetLabelW = 80, SheetHalf = 188, SheetChips = 7, SheetChipRows = 3;
-inline constexpr int SheetX = (992 - SheetW) / 2, SheetY = 160;
-inline constexpr int SheetLabelX = SheetX + Pad, SheetFieldX = SheetLabelX + SheetLabelW + Pad, SheetFieldW = SheetX + SheetW - Pad - SheetFieldX;
-inline constexpr int SheetRightLabelX = SheetFieldX + SheetHalf + Pad, SheetRightFieldX = SheetRightLabelX + SheetLabelW + Pad;
-inline constexpr int SheetRowPitch = Button + Pad;
-inline constexpr int SheetNameY = SheetY + 4 + Bar + Pad, SheetAuthorY = SheetNameY + SheetRowPitch, SheetFolderY = SheetAuthorY + SheetRowPitch;
-inline constexpr int SheetTagsY = SheetFolderY + SheetRowPitch, SheetNotesY = SheetTagsY + SheetChipRows * Row - Gap + Pad;
-inline constexpr int SheetNotesH = 40, SheetBasedY = SheetNotesY + SheetNotesH + Pad, SheetButtonsY = SheetBasedY + Bar + Pad;
+// ---- Modal sheets (save, MUTATE): one shared grid, centred over the dimmed face ----
+// 9 columns of 64 on the 68 chip pitch. Column 0 is the label column (one label per row,
+// left aligned); columns 1..8 hold the controls. Every control spans whole columns:
+// sheetSpan(n) = n chips + (n - 1) gaps. Single-line fields span 4, chip groups 1 per chip,
+// notes/tags/readouts 8, sheet buttons 2. Sheet width = 2 pads + 9 columns = 624.
+// Declared exceptions: NAME field 195 px (= header name field, phaos rule); sheet buttons
+// are 2 columns (132) because they sit on the sheet grid, while the browser footer keeps
+// the header's 104 px buttons because it mirrors the frozen header.
+inline constexpr int SheetCols = 9, SheetW = 2 * Pad + SheetCols * ChipPitchX - Gap, SheetLabelW = ChipW;
+inline constexpr int SheetX = (992 - SheetW) / 2;
+inline constexpr int sheetCol(int c) { return SheetX + Pad + c * ChipPitchX; }
+inline constexpr int sheetSpan(int n) { return n * ChipPitchX - Gap; }
+inline constexpr int SheetLabelX = sheetCol(0), SheetFieldX = sheetCol(1), SheetFieldW = sheetSpan(SheetCols - 1);
+inline constexpr int SheetRowPitch = Button + Pad, SheetTopY = Pad + Bar + Pad; // first row under the title bar
+inline constexpr int SheetChips = SheetCols - 1, SheetChipRows = 3, SheetNotesH = 40;
+inline constexpr Rect sheetTitle(int y) { return {sheetCol(0), y + Pad, sheetSpan(SheetCols), Bar}; } // title bar, full inner width
+inline constexpr int sheetTopFor(int h) { return (48 + 568 - h) / 2 / Module * Module; } // centred in the face
+// Save sheet rows: NAME, AUTHOR, CATEGORY, FOLDER, MOD WHEEL, TAGS (3 chip rows), NOTES, BASED ON, buttons.
+inline constexpr int SheetBodyH = SheetTopY + 5 * SheetRowPitch + (SheetChipRows * Row - Gap + Pad) + (SheetNotesH + Pad) + (Bar + Pad) + Button + Pad;
+inline constexpr int SheetY = sheetTopFor(SheetBodyH);
+inline constexpr int SheetNameY = SheetY + SheetTopY, SheetAuthorY = SheetNameY + SheetRowPitch, SheetCategoryY = SheetAuthorY + SheetRowPitch;
+inline constexpr int SheetFolderY = SheetCategoryY + SheetRowPitch, SheetModWheelY = SheetFolderY + SheetRowPitch, SheetTagsY = SheetModWheelY + SheetRowPitch;
+inline constexpr int SheetNotesY = SheetTagsY + SheetChipRows * Row - Gap + Pad;
+inline constexpr int SheetBasedY = SheetNotesY + SheetNotesH + Pad, SheetButtonsY = SheetBasedY + Bar + Pad;
 inline constexpr int SheetH = SheetButtonsY + Button + Pad - SheetY;
 inline constexpr Rect Sheet{SheetX, SheetY, SheetW, SheetH};
 inline constexpr Rect SheetName{SheetFieldX, SheetNameY, HeaderField, Button};
-inline constexpr Rect SheetAuthor{SheetFieldX, SheetAuthorY, SheetHalf, Button};
-inline constexpr Rect SheetCategory{SheetRightFieldX, SheetAuthorY, SheetHalf, Button};
-inline constexpr Rect SheetFolder{SheetFieldX, SheetFolderY, SheetHalf - Button - Gap, Button};
-inline constexpr Rect SheetNewFolder{SheetFieldX + SheetHalf - Button, SheetFolderY, Button, Button};
-inline constexpr Rect SheetModWheel{SheetRightFieldX, SheetFolderY, SheetHalf, Button};
-inline constexpr Rect sheetChip(int i) { return {SheetFieldX + (i % SheetChips) * ChipPitchX, SheetTagsY + (i / SheetChips) * ChipPitchY, ChipW, ChipH}; }
-// Custom tag entry spans the last two chip slots (one chip pitch + one chip): 132 x 16.
-inline constexpr Rect SheetTagField{sheetChip(SheetChips * SheetChipRows - 2).x, sheetChip(SheetChips * SheetChipRows - 2).y, ChipPitchX + ChipW, ChipH};
+inline constexpr int SheetCounterX = sheetCol(4); // "n / 24" after the NAME field, on the next column
+inline constexpr Rect SheetAuthor{SheetFieldX, SheetAuthorY, sheetSpan(4), Button};
+inline constexpr Rect SheetCategory{SheetFieldX, SheetCategoryY, sheetSpan(4), Button};
+inline constexpr Rect SheetFolder{SheetFieldX, SheetFolderY, sheetSpan(3), Button};
+inline constexpr Rect SheetNewFolder{sheetCol(4), SheetFolderY, ChipW, Button};
+inline constexpr Rect SheetModWheel{SheetFieldX, SheetModWheelY, sheetSpan(4), Button};
+inline constexpr Rect sheetChip(int i) { return {sheetCol(1 + i % SheetChips), SheetTagsY + (i / SheetChips) * ChipPitchY, ChipW, ChipH}; }
+// Custom tag entry spans the last two chip slots: 132 x 16.
+inline constexpr Rect SheetTagField{sheetChip(SheetChips * SheetChipRows - 2).x, sheetChip(SheetChips * SheetChipRows - 2).y, sheetSpan(2), ChipH};
 inline constexpr Rect SheetNotes{SheetFieldX, SheetNotesY, SheetFieldW, SheetNotesH};
-inline constexpr Rect sheetButton(int fromRight) { return {Sheet.r() - Pad - HeaderButtonW - fromRight * (HeaderButtonW + Pad), SheetButtonsY, HeaderButtonW, Button}; }
+inline constexpr Rect sheetButton(int fromRight) { return {sheetCol(SheetCols - 2 - 2 * fromRight), SheetButtonsY, sheetSpan(2), Button}; }
 inline constexpr Rect SheetSave = sheetButton(0), SheetExport = sheetButton(1), SheetCancel = sheetButton(2);
+inline constexpr Rect SheetError{SheetLabelX, SheetButtonsY, sheetSpan(3), Button}; // left of CANCEL
 } // namespace xs::presets::layout

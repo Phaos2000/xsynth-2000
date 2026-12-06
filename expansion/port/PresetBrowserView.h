@@ -221,16 +221,16 @@ inline std::vector<std::string> sheetTags(const Meta &m, bool editingTag = false
 inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s) {
   using namespace layout;
   p.dim({0, 0, 992, 568}, 0.55);
-  region(p, c, Sheet); sectionBar(p, c, {Sheet.x + Pad, Sheet.y + 4, Sheet.w - 2 * Pad, Bar}, "SAVE PRESET");
+  region(p, c, Sheet); sectionBar(p, c, sheetTitle(Sheet.y), "SAVE PRESET");
   auto label = [&](int x, Rect f, const char *t) { p.text(x, f.y + f.h / 2, t, Text11, false, c.dim, Align::Left); };
   label(SheetLabelX, SheetName, "NAME"); textField(p, c, SheetName, s.meta.name, "", s.focus == SheetField::Name);
-  p.text(SheetName.r() + Pad, SheetName.y + Button / 2, std::to_string(utf8Length(s.meta.name)) + " / " + std::to_string(MaxNameChars), Text9, false, c.dim, Align::Left);
+  p.text(SheetCounterX, SheetName.y + Button / 2, std::to_string(utf8Length(s.meta.name)) + " / " + std::to_string(MaxNameChars), Text9, false, c.dim, Align::Left);
   label(SheetLabelX, SheetAuthor, "AUTHOR"); textField(p, c, SheetAuthor, s.meta.author, "", s.focus == SheetField::Author);
-  label(SheetRightLabelX, SheetCategory, "CATEGORY"); dropdown(p, c, SheetCategory, CategoryNames[int(s.meta.category)]);
+  label(SheetLabelX, SheetCategory, "CATEGORY"); dropdown(p, c, SheetCategory, CategoryNames[int(s.meta.category)]);
   label(SheetLabelX, SheetFolder, "FOLDER");
   dropdown(p, c, SheetFolder, s.folder > 0 && s.folder < int(s.folders.size()) ? s.folders[size_t(s.folder)] : std::string(UserPack));
-  button(p, c, SheetNewFolder, "+");
-  label(SheetRightLabelX, SheetModWheel, "MOD WHEEL"); textField(p, c, SheetModWheel, s.meta.hints.modWheel, "", s.focus == SheetField::ModWheel);
+  button(p, c, SheetNewFolder, "NEW...");
+  label(SheetLabelX, SheetModWheel, "MOD WHEEL"); textField(p, c, SheetModWheel, s.meta.hints.modWheel, "", s.focus == SheetField::ModWheel);
   p.text(SheetLabelX, SheetTagsY + ChipH / 2, "TAGS", Text11, false, c.dim, Align::Left);
   bool editing = s.focus == SheetField::Tag;
   auto tags = sheetTags(s.meta, editing);
@@ -260,7 +260,7 @@ inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s)
   }
   p.text(SheetLabelX, SheetBasedY + Bar / 2, "BASED ON", Text11, false, c.dim, Align::Left);
   p.text(SheetFieldX, SheetBasedY + Bar / 2, s.meta.basedOn.empty() ? std::string("-") : s.meta.basedOn.name + " by " + s.meta.basedOn.author + ", kept automatically", Text11, false, c.readout, Align::Left, SheetFieldW);
-  if (!s.error.empty()) p.text(SheetFieldX, SheetButtonsY + Button / 2, s.error, Text11, false, c.star, Align::Left, SheetCancel.x - Pad - SheetFieldX);
+  if (!s.error.empty()) p.text(SheetError.x, SheetError.y + Button / 2, s.error, Text11, false, c.star, Align::Left, SheetError.w);
   button(p, c, SheetCancel, "CANCEL"); button(p, c, SheetExport, "EXPORT FILE..."); button(p, c, SheetSave, s.canOverwrite ? "SAVE" : "SAVE NEW", true);
 }
 
