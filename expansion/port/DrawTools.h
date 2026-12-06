@@ -69,4 +69,27 @@ inline Frame stamp(Stamp shape,int length){
     f.points[size_t(i)]=quantize(v*peak);}
   return f;
 }
+// Frame transforms beyond DrawFrame's six (design §4.4). Each press applies a
+// fixed step, so pressing again goes further; UNDO steps back.
+enum class Shape {Mirror,Fold,Quantize,Crush,LowPass};
+inline void shape(Frame&f,Shape op){
+  const int n=f.length;std::vector<double>v(static_cast<size_t>(n));
+  for(int i=0;i<n;++i)v[size_t(i)]=f.points[size_t(i)]/128.;
+  switch(op){
+  case Shape::Mirror:                                                // second half = first half, inverted and reversed (odd symmetry)
+    for(int i=0;i<n/2;++i)v[size_t(n-1-i)]=-v[size_t(i)];break;
+  case Shape::Fold:                                                  // double the gain, reflect at +-1
+    for(auto&x:v){x*=2;while(x>1||x<-1)x=x>1?2-x:-2-x;}break;
+  case Shape::Quantize:                                              // 8 levels per polarity
+    for(auto&x:v)x=std::round(x*8)/8;break;
+  case Shape::Crush:{int hold=std::max(2,n/32);                       // sample-and-hold in groups
+    for(int i=0;i<n;++i)v[size_t(i)]=v[size_t(i-i%hold)];break;}
+  case Shape::LowPass:{                                              // gentle 1st-order roll-off at n/16 harmonics, so each press darkens further
+    const double tau=6.283185307179586476925286766559,kc=std::max(2.,n/16.);std::vector<double>out(static_cast<size_t>(n));
+    for(int k=0;k<=n/2;++k){double re=0,im=0;for(int i=0;i<n;++i){re+=v[size_t(i)]*std::cos(tau*k*i/n);im-=v[size_t(i)]*std::sin(tau*k*i/n);}
+      double g=(k==0?1.:(2*k==n?1.:2.))/(1+(k/kc)*(k/kc))/n;
+      for(int i=0;i<n;++i)out[size_t(i)]+=g*(re*std::cos(tau*k*i/n)-im*std::sin(tau*k*i/n));}
+    v=out;break;}}
+  for(int i=0;i<n;++i)f.points[size_t(i)]=quantize(v[size_t(i)]);
+}
 } // namespace xs::draw

@@ -28,4 +28,13 @@ int main(){
   auto sq=stamp(Stamp::Square,64);CHECK(sq.points[0]==127&&sq.points[40]==-127,"square");
   auto sn=stamp(Stamp::Sine,64);CHECK(sn.points[0]==0&&sn.points[16]==127,"sine");
   CHECK(stamp(Stamp::Noise,128)==stamp(Stamp::Noise,128),"noise deterministic");
+  // Transforms.
+  {auto saw=stamp(Stamp::Saw,64);auto m=saw;shape(m,Shape::Mirror);bool odd=true;for(int i=0;i<32;++i)odd&=m.points[size_t(63-i)]==-saw.points[size_t(i)]||saw.points[size_t(i)]==-128;CHECK(odd,"mirror odd symmetry");
+   auto s=stamp(Stamp::Sine,64);auto fo=s;shape(fo,Shape::Fold);CHECK(fo.points[16]<s.points[16]-100&&std::abs(int(fo.points[2])-2*int(s.points[2]))<=2,"fold reflects peaks, doubles small values");
+   auto q=s;shape(q,Shape::Quantize);bool lv8=true;for(int i=0;i<64;++i)lv8&=q.points[size_t(i)]%16==0||q.points[size_t(i)]==127;CHECK(lv8,"quantize 8 levels");
+   auto c=s;shape(c,Shape::Crush);CHECK(c.points[1]==c.points[0]&&c.points[2]!=c.points[1],"crush holds pairs at 64 points");
+   auto sq=stamp(Stamp::Square,256);auto lp=sq;shape(lp,Shape::LowPass);int jumps=0;for(int i=1;i<256;++i)jumps=std::max(jumps,std::abs(int(lp.points[size_t(i)])-int(lp.points[size_t(i-1)])));
+   auto lp2=lp;shape(lp2,Shape::LowPass);int j2=0;for(int i=1;i<256;++i)j2=std::max(j2,std::abs(int(lp2.points[size_t(i)])-int(lp2.points[size_t(i-1)])));
+   CHECK(jumps<60&&j2<jumps&&lp.points[64]>80,"low-pass softens edges, again further "<<jumps<<" "<<j2<<" body "<<int(lp.points[64]));
+   auto lps=s;shape(lps,Shape::LowPass);int diff=0;for(int i=0;i<64;++i)diff=std::max(diff,int(std::abs(lps.points[size_t(i)]-s.points[size_t(i)]*(1/(1+1/16.)))+.5));CHECK(diff<=1,"low-pass keeps a sine shape (fundamental 6% down) "<<diff);}
   std::cout<<"PASS DrawTools "<<passes<<" passed, "<<fails<<" failed\n";return fails;}

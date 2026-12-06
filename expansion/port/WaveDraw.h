@@ -24,10 +24,10 @@
       history.reset(drawn);}
     SendMessageW(drawResolution,CB_SETCURSEL,drawn.length==32?0:drawn.length==64?1:drawn.length==128?2:3,0);
     EnableWindow(GetDlgItem(window,IdUndo),drawEditable&&history.canUndo());EnableWindow(GetDlgItem(window,IdRedo),drawEditable&&history.canRedo());
-    for(int id=IdTransform;id<IdTransform+6;++id)EnableWindow(GetDlgItem(window,id),drawEditable);EnableWindow(drawTool,drawEditable);EnableWindow(drawStamp,drawEditable);
+    for(int id=IdTransform;id<IdTransform+6;++id)EnableWindow(GetDlgItem(window,id),drawEditable);EnableWindow(drawTool,drawEditable);for(int id=IdShape;id<IdShape+5;++id)EnableWindow(GetDlgItem(window,id),drawEditable);EnableWindow(drawStamp,drawEditable);
     EnableWindow(drawResolution,drawReady);EnableWindow(drawFrames,drawReady);EnableWindow(copyFrame,drawCopySupported);
     EnableWindow(GetDlgItem(window,IdPreviousFrame),drawReady&&drawnIndex>0);EnableWindow(GetDlgItem(window,IdNextFrame),drawReady&&drawnIndex+1<count);
-    SetWindowTextW(copyFrame,t?L"COPY FRAME TO USER":L"NEW USER FRAME");
+    SetWindowTextW(copyFrame,t?L"COPY TO USER":L"NEW FRAME");
     char text[256];std::snprintf(text,sizeof text,"%s | FRAME %d / %d | %d POINTS | %s",drawEditable?"DRAW USER":"READ ONLY",drawnIndex+1,count,drawn.length,drawEditable?"APPLIED WHEN THE STROKE ENDS":"COPY TO A USER SLOT TO DRAW");
     setStatus(drawCopySupported?text:"MULTI-CYCLE ROM FRAME | COPY UNAVAILABLE");InvalidateRect(window,nullptr,FALSE);
   }
@@ -37,7 +37,7 @@
     auto doc=owner.readAssets?owner.readAssets():table::Document{};
     int targetSlot=copy?importTarget():int(SendMessageW(list,CB_GETCURSEL,0,0));
     if(targetSlot<0||targetSlot>=16)return false;
-    if(copy&&doc.slots[targetSlot]){wchar_t q[160];swprintf_s(q,L"PRESS COPY FRAME AGAIN TO REPLACE USER %d WITH ONE FRAME",targetSlot+1);if(!confirm(IdCopyFrame,q))return false;}
+    if(copy&&doc.slots[targetSlot]){wchar_t q[160];swprintf_s(q,L"PRESS COPY TO USER AGAIN TO REPLACE USER %d WITH ONE FRAME",targetSlot+1);if(!confirm(IdCopyFrame,q))return false;}
     uint64_t revision=owner.readAssetsRevision?owner.readAssetsRevision():0;
     if(!copy&&revision!=drawnRevision){reloadDraw();setStatus(L"DOCUMENT CHANGED | DRAW RELOADED",true);historyBefore=history;drawnBefore=drawn;return false;}
     draw::Frame authored=drawn;int selectedFrame=copy?0:drawnIndex,oscillator=vco;pushDrawHistory=pushHistory;
@@ -105,6 +105,8 @@
       int choice=int(SendMessageW(drawResolution,CB_GETCURSEL,0,0));
       if(choice>=0&&choice<4){rememberBefore(drawn);drawn=draw::resized(drawn,32<<choice);if(drawEditable){if(!publishDraw(false))restoreBefore();}else reloadDraw(true);}return;}
     if(id==IdCopyFrame){rememberBefore(drawn);publishDraw(true);return;}
+    if(id>=IdShape&&id<IdShape+5&&!preparing()&&drawEditable){rememberBefore(drawn);draw::shape(drawn,draw::Shape(id-IdShape));
+      if(!publishDraw(false)){restoreBefore();InvalidateRect(window,nullptr,FALSE);}return;}
     if(id==IdTool&&code==CBN_SELENDOK){tool=draw::Tool(std::clamp(int(SendMessageW(drawTool,CB_GETCURSEL,0,0)),0,3));return;}
     if(id==IdStamp&&code==CBN_SELENDOK){int k=int(SendMessageW(drawStamp,CB_GETCURSEL,0,0));SendMessageW(drawStamp,CB_SETCURSEL,0,0);
       if(k<1||k>6||preparing()||!drawEditable)return;
