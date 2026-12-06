@@ -36,6 +36,9 @@ jobs:
       - name: Build failures
         shell: bash
         run: grep -E ' error (C|LNK)[0-9]+' build.log | sort -u | head -200 || true
+      - name: Self-made DSSI test bank (licensed banks are not redistributable)
+        shell: bash
+        run: python expansion/ci/gui/make-test-bank.py expansion/tests/dssi/banks/XsynthBank1
       - name: Test
         shell: bash
         run: |
