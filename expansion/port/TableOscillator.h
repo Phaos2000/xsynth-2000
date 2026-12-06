@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Two bounded heads with four existing topology phase histories.
 #pragma once
 #include "TableReader.h"
+#include "DigitalOscillator.h"
 namespace xs { namespace table {
 struct Selection {
   const Table* data=nullptr;
@@ -8,6 +9,7 @@ struct Selection {
   float gain=1;
   Sample sample=Sample::Hold; Frame frame=Frame::Step;
   int root()const{return source&&data?data->rootBin:1;}
+  double positionFrequency(double hz,float position)const{return source==1&&data?positionTuning::frequency(data->id,hz,position):hz;}
   bool operator==(const Selection&b)const{return data==b.data&&source==b.source&&wave==b.wave&&renderer==b.renderer&&owner==b.owner&&gain==b.gain&&sample==b.sample&&frame==b.frame;}
   bool operator!=(const Selection&b)const{return !(*this==b);}
 };
@@ -21,8 +23,10 @@ struct Oscillator {
     // and an unchanged position are unaffected and stay bit-exact.
     BandChoice band{};FrameChoice frames{},wanted{};bool framed=false; // frames valid since assign()
     double lastHz=-1,lastSr=-1,lastRootHz=-1,lastClockSr=-1,cycleHz=0,increment=0;float lastPosition=-1;
-    void assign(Selection c){selection=c;lastHz=lastSr=lastRootHz=lastClockSr=-1;lastPosition=-1;framed=false;}
+    std::array<float,4> previousPulseDuty{{-1,-1,-1,-1}};
+    void assign(Selection c){selection=c;previousPulseDuty.fill(-1);lastHz=lastSr=lastRootHz=lastClockSr=-1;lastPosition=-1;framed=false;}
     template<class Analytic> float read(int path,double hz,float pm,float position,float shape,double sr,bool&wrapped,Analytic analytic,bool silent=false){
+      hz=selection.positionFrequency(hz,position);
       if(hz!=lastRootHz||sr!=lastClockSr){cycleHz=hz/selection.root();increment=cycleHz/sr;lastRootHz=hz;lastClockSr=sr;}
       double frequency=cycleHz,advanced=phase[path]+increment;
       // tableWrapped: the stored table cycle restarts (STEP frame changes wait for it).
@@ -33,7 +37,10 @@ struct Oscillator {
       const int root=selection.root();wrapped=tableWrapped||(root>1&&std::floor(before*root)!=std::floor(phase[path]*root));
       if(silent)return 0;
       double addressed=phase[path]+pm;addressed=addressed>=0&&addressed<1?addressed:wrap(addressed);
-      if(!selection.source)return analytic(float(addressed),float(frequency/sr),selection.wave,shape,selection.renderer);
+      if(!selection.source){float sample=analytic(float(addressed),float(frequency/sr),selection.wave,shape,selection.renderer);
+        if(selection.wave==5&&selection.renderer==1){float duty=oscillator::pulseDuty(shape);sample=oscillator::movingPulse(sample,float(addressed),float(frequency/sr),duty,previousPulseDuty[path]);previousPulseDuty[path]=duty;}else previousPulseDuty[path]=-1;
+        return sample;
+      }
       if(!selection.data)return 0;
       const auto&t=*selection.data;
       if(position!=lastPosition){wanted=chooseFrames(t,position,selection.frame);if(!framed||selection.frame!=Frame::Step||tableWrapped)frames=wanted;framed=true;lastPosition=position;}

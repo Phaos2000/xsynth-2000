@@ -38,4 +38,15 @@ inline float clean(float phase,float increment,int kind,float shape,float raw) {
   }
   return raw;
 }
+// Correct the moving falling edge using its velocity relative to phase.
+// A fixed duty takes the old branch exactly. No control lag or phase reset.
+inline float foldedWidth(float increment) {
+  float shifted=increment+.5f;
+  return shifted>=0&&shifted<1?std::abs(increment):std::abs(increment-std::floor(shifted));
+}
+inline float movingPulse(float sample,float phase,float increment,float duty,float previousDuty) {
+  if(previousDuty<0||duty==previousDuty)return sample;
+  float edge=wrap(phase-duty);
+  return sample+blep(edge,foldedWidth(increment))-blep(edge,foldedWidth(increment-(duty-previousDuty)));
+}
 } // namespace xs::oscillator

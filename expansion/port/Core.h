@@ -193,6 +193,7 @@ class LegacyEngine {
   uint32_t dirtyMask = (1u<<24)-1;
   float p[24]{}, rates[2][3]{}, glide = 1,lastFilterCoefficient=0;
   SignalBlend<6> waveform[2];SignalBlend<2> engines[2];
+  float previousPulseDuty[2]{-1,-1};
   float evaluatedWave(float phase,int kind,float pw) const {
     float w=phase*100;int i=std::min(99,int(w));float f=w-i;
     switch(kind){case 0:return tables.sine[i]+(tables.sine[i+1]-tables.sine[i])*f;
@@ -206,19 +207,22 @@ class LegacyEngine {
       pos[osc] -= std::floor(pos[osc]);
       sync[osc] = true;
     }
+    float previousDuty=-1,duty=oscillator::pulseDuty(pw);
+    if(osc<2){previousDuty=previousPulseDuty[osc];previousPulseDuty[osc]=kind==5?duty:-1;}
+    auto correction=[&](float value,int wave){return wave==5?oscillator::movingPulse(value,pos[osc],dt*frequency,duty,previousDuty):value;};
     float p = pos[osc], w = p * 100;
     int i = std::min(99, int(w));
     float f = w - i;
     if(osc<2 && (waveform[osc].remaining || engines[osc].remaining)) {
       float sample=0;
       for(int k=0;k<6;++k)if(waveform[osc].weights[k]!=0) {
-        float raw=evaluatedWave(p,k,pw),clean=oscillator::clean(p,dt*frequency,k,pw,raw);
+        float raw=evaluatedWave(p,k,pw),clean=correction(oscillator::clean(p,dt*frequency,k,pw,raw),k);
         sample+=waveform[osc].weights[k]*(engines[osc].weights[0]*raw+engines[osc].weights[1]*clean);
       }
       return sample;
     }
     if(osc<2 && state[Engine1+osc]>=.5)
-      return oscillator::clean(p,dt*frequency,kind,pw,evaluatedWave(p,kind,pw));
+      return correction(oscillator::clean(p,dt*frequency,kind,pw,evaluatedWave(p,kind,pw)),kind);
 
     switch (kind) {
     case 0:
@@ -237,12 +241,12 @@ class LegacyEngine {
   }
 
 protected:
-  struct Continuity {float oscillator[2],highFilter[4],env[2],hz,lfo,coefficient,highHz,damping,strength;int stage[2];bool active;};
+  struct Continuity {float oscillator[2],highFilter[4],env[2],pulseDuty[2],hz,lfo,coefficient,highHz,damping,strength;int stage[2];bool active;};
   Continuity continuity() const {
     Continuity c{};std::copy_n(pos,2,c.oscillator);
     std::copy_n(eg,2,c.env);std::copy_n(phase,2,c.stage);
     std::copy_n(highFilter,4,c.highFilter);c.highHz=lastFilterHz;
-    c.hz=pitch;c.lfo=pos[2];c.coefficient=lastFilterCoefficient;c.damping=filterSignedDamping;c.strength=filterStrength;c.active=active;return c;
+    std::copy_n(previousPulseDuty,2,c.pulseDuty);c.hz=pitch;c.lfo=pos[2];c.coefficient=lastFilterCoefficient;c.damping=filterSignedDamping;c.strength=filterStrength;c.active=active;return c;
   }
 
 public:
@@ -257,6 +261,7 @@ public:
   void reset(double rate) {
     sr = rate;
     dirtyMask = (1u<<24)-1;
+    previousPulseDuty[0]=previousPulseDuty[1]=-1;
     notes.fill(false);
     std::fill_n(pos, 3, 0.f);
     std::fill_n(eg, 2, 0.f);

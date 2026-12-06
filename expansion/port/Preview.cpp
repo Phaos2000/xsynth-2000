@@ -52,6 +52,14 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR, int) {
       }
     }
   }
+  // Deterministic documentation capture: select a verified factory identity.
+  for(int i=1;i+1<argc;++i)if(!std::wcscmp(argv[i],L"--rom-id")||!std::wcscmp(argv[i],L"--rom2-id")){
+    int o=!std::wcscmp(argv[i],L"--rom2-id"),id=_wtoi(argv[++i]);bool found=false;
+    for(const auto&t:xs::table::factoryBank().tables)found|=t.id==id;
+    if(!found){LocalFree(argv);return 2;}
+    state[xs::oscParam(o,0)]=.5;state[xs::oscParam(o,1)]=id/65535.;
+    state[xs::oscParam(o,3)]=.35;state[xs::oscParam(o,4)]=1;state[xs::oscParam(o,5)]=1;
+  }
   if (argc >= 3 && std::wcscmp(argv[1], L"--snapshot") == 0) {
     bool dither = true, about = false;
     for (int i = 4; i < argc; ++i) {
