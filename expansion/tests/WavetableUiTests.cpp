@@ -82,6 +82,7 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
   HWND bakeFrames=GetDlgItem(programmer,72);SendMessageW(bakeFrames,CB_SETCURSEL,1,0);
   SendMessageW(programmer,WM_COMMAND,79,0);check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"bake not ready");
   check(state==patchBefore&&assets.slots[0]==before,"bake changed the patch or assets before STORE");
+  check(IsWindowEnabled(GetDlgItem(programmer,83))!=FALSE,"COMPARE not offered after a timeline bake");SendMessageW(programmer,WM_COMMAND,83,0);UpdateWindow(programmer);SendMessageW(programmer,WM_COMMAND,83,0);
   SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=before;}),"bake not stored");
   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"bake became 16 x 2048");
   // A TO B (WAVE): SET A from the panel, change the wave, SET B, BAKE, STORE.

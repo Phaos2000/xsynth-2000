@@ -7,7 +7,7 @@
   void reloadDraw(bool keepHistory=false){
     if(tab!=Edit||drawJob.valid())return;auto state=owner.read();table::Document doc;const table::Table*t=current(doc);
     int index=int(SendMessageW(list,CB_GETCURSEL,0,0));
-    if(t!=drawContext){drawnIndex=t?positionFrame(*t):0;keepHistory=false;}
+    if(t!=drawContext){drawnIndex=t?positionFrame(*t):0;keepHistory=false;keys.clear();}
     drawContext=t;drawReady=t!=nullptr;drawEditable=t&&selectedSource()==1&&t->length>=256;
     // USER cycles have rootBin 1. Do not silently pitch-shift a calibrated,
     // multi-cycle factory frame by copying it into that representation.
@@ -24,7 +24,7 @@
       history.reset(drawn);}
     SendMessageW(drawResolution,CB_SETCURSEL,drawn.length==32?0:drawn.length==64?1:drawn.length==128?2:3,0);
     EnableWindow(GetDlgItem(window,IdUndo),drawEditable&&history.canUndo());EnableWindow(GetDlgItem(window,IdRedo),drawEditable&&history.canRedo());
-    for(int id=IdTransform;id<IdTransform+6;++id)EnableWindow(GetDlgItem(window,id),drawEditable);EnableWindow(drawTool,drawEditable);for(int id=IdShape;id<IdShape+5;++id)EnableWindow(GetDlgItem(window,id),drawEditable);EnableWindow(drawStamp,drawEditable);
+    for(int id=IdTransform;id<IdTransform+5;++id)EnableWindow(GetDlgItem(window,id),drawEditable);EnableWindow(tableOps,drawEditable);EnableWindow(drawTool,drawEditable);for(int id=IdShape;id<IdShape+5;++id)EnableWindow(GetDlgItem(window,id),drawEditable);EnableWindow(drawStamp,drawEditable);
     EnableWindow(drawResolution,drawReady);EnableWindow(drawFrames,drawReady);EnableWindow(copyFrame,drawCopySupported);
     EnableWindow(GetDlgItem(window,IdPreviousFrame),drawReady&&drawnIndex>0);EnableWindow(GetDlgItem(window,IdNextFrame),drawReady&&drawnIndex+1<count);
     SetWindowTextW(copyFrame,t?L"COPY TO USER":L"NEW FRAME");
@@ -69,13 +69,47 @@
       // Undo history is committed only after a successful publication (§12.8).
       if(pushDrawHistory)history.push(drawn);
       if(publication.copy){drawnIndex=0;drawContext=nullptr;}
-      bool keep=publication.vco==vco&&!publication.copy;
+      bool keep=publication.vco==vco&&!publication.copy&&!publication.table;
       if(publication.vco==vco){SendMessageW(bank,CB_SETCURSEL,std::size(table::FamilyNames),0);drawContext=&publication.doc.slots[publication.slot]->playback;}
       auto saved=history;auto staged=drawn;populate();if(keep){history=saved;drawn=staged;reloadDraw(true);}
+      if(publication.table&&publication.vco==vco){drawnIndex=pendingIndex;reloadDraw();setStatus(publication.done);}
     }catch(const std::exception&e){
       // Keep Undo/Redo: return to the state before the refused command.
       drawBusy(false);restoreBefore();reloadDraw(true);setStatus(e.what(),true);
     }
+  }
+  // TABLE... commands change the whole USER table (frame count or many frames) on the worker.
+  void tableCommand(int k){
+    if(k<1||k>4||preparing()||!drawEditable||drawJob.valid())return;
+    if(k==3){if(!keys.erase(drawnIndex))keys.insert(drawnIndex);InvalidateRect(window,nullptr,FALSE);
+      wchar_t t[96];swprintf_s(t,L"FRAME %d %s  |  %d KEYFRAMES",drawnIndex+1,keys.count(drawnIndex)?L"IS A KEYFRAME":L"IS NO LONGER A KEYFRAME",int(keys.size()));setStatus(t);return;}
+    if(k==2&&!confirm(IdTableOps,L"CHOOSE DELETE FRAME AGAIN TO DELETE FRAME "+std::to_wstring(drawnIndex+1)))return;
+    if(k==4){if(keys.size()<2){setStatus(L"MORPH FILL: MARK AT LEAST TWO KEYFRAMES WITH KEY ON/OFF",true);return;}
+      if(!confirm(IdTableOps,L"CHOOSE MORPH FILL AGAIN TO REPLACE THE FRAMES BETWEEN THE KEYFRAMES"))return;}
+    auto doc=owner.readAssets?owner.readAssets():table::Document{};int targetSlot=int(SendMessageW(list,CB_GETCURSEL,0,0));
+    if(targetSlot<0||targetSlot>=16||!doc.slots[targetSlot])return;
+    uint64_t revision=owner.readAssetsRevision?owner.readAssetsRevision():0;
+    if(revision!=drawnRevision){reloadDraw();setStatus(L"DOCUMENT CHANGED | DRAW RELOADED",true);return;}
+    int frame=drawnIndex,oscillator=vco;auto keySet=keys;
+    pendingIndex=k==1?frame+1:k==2?std::max(0,frame-1):frame;
+    if(k==1)keys=table::edit::shiftKeys(keys,frame,true);else if(k==2)keys=table::edit::shiftKeys(keys,frame,false);
+    pushDrawHistory=false;
+    drawJob=worker.submit([doc,targetSlot,frame,oscillator,revision,k,keySet]()mutable{
+      auto old=doc.slots[targetSlot];table::edit::TableData t{old->playback.length,old->playback.frames,old->playback.pcm};int filled=0;
+      if(k==1)table::edit::duplicateFrame(t,frame);else if(k==2)table::edit::deleteFrame(t,frame);else filled=table::edit::morphFill(t,keySet);
+      auto metadata=doc.draw?std::make_shared<table::DrawDocument>(*doc.draw):std::make_shared<table::DrawDocument>();auto&entry=metadata->slots[size_t(targetSlot)];
+      if(entry.hash!=documentState::contentHash(old->playback.length,old->playback.frames,old->playback.pcm))entry.frames.clear();
+      std::vector<table::DrawFrame>kept;for(auto f:entry.frames){int i=f.index;
+        if(k==1&&i>frame)++i;
+        if(k==2){if(i==frame)continue;if(i>frame)--i;}
+        if(k==4){bool inside=false;for(auto it=keySet.begin();std::next(it)!=keySet.end();++it)inside|=i>*it&&i<*std::next(it);if(inside)continue;}
+        f.index=uint16_t(i);kept.push_back(f);}
+      entry.frames=kept;entry.hash=documentState::contentHash(t.length,t.frames,t.pcm);
+      doc.slots[targetSlot]=table::prepareUser(std::move(t.pcm),t.length,t.frames,old->name,old->sourceRate,old->transforms);doc.draw=metadata;
+      std::wstring done=k==1?L"FRAME DUPLICATED":k==2?L"FRAME DELETED":L"MORPH FILL: "+std::to_wstring(filled)+L" FRAMES";
+      return DrawPublication{std::move(doc),targetSlot,oscillator,revision,false,true,done};
+    });
+    drawBusy(true);setStatus(L"PREPARING TABLE COMMAND | AUDIO THREAD UNCHANGED");SetTimer(window,1,20,nullptr);
   }
   bool inPlot(int x,int y)const{auto p=zr(programmerGrid::plot());return x>=p.x&&x<p.x+p.w&&y>=p.y&&y<p.y+p.h;}
   int logical(int v)const{return int(std::lround(double(v)*96/dpi));}
@@ -116,10 +150,11 @@
     if(id==IdCopyFrame){rememberBefore(drawn);publishDraw(true);return;}
     if(id>=IdShape&&id<IdShape+5&&!preparing()&&drawEditable){rememberBefore(drawn);draw::shape(drawn,draw::Shape(id-IdShape));
       if(!publishDraw(false)){restoreBefore();InvalidateRect(window,nullptr,FALSE);}return;}
+    if(id==IdTableOps&&code==CBN_SELENDOK){int k=int(SendMessageW(tableOps,CB_GETCURSEL,0,0));SendMessageW(tableOps,CB_SETCURSEL,0,0);tableCommand(k);return;}
     if(id==IdTool&&code==CBN_SELENDOK){tool=draw::Tool(std::clamp(int(SendMessageW(drawTool,CB_GETCURSEL,0,0)),0,4));reloadDraw(true);return;}
     if(id==IdStamp&&code==CBN_SELENDOK){int k=int(SendMessageW(drawStamp,CB_GETCURSEL,0,0));SendMessageW(drawStamp,CB_SETCURSEL,0,0);
-      if(k<1||k>6||preparing()||!drawEditable)return;
-      rememberBefore(drawn);drawn=draw::stamp(draw::Stamp(k-1),drawn.length);
+      if(k<1||k>7||preparing()||!drawEditable)return;
+      rememberBefore(drawn);if(k==7)draw::transform(drawn,draw::Transform::Clear);else drawn=draw::stamp(draw::Stamp(k-1),drawn.length);
       if(!publishDraw(false)){restoreBefore();InvalidateRect(window,nullptr,FALSE);}return;}
     if(id>=IdTransform&&id<=IdRedo&&!preparing()&&drawEditable){
       rememberBefore(drawn);bool changed=true;

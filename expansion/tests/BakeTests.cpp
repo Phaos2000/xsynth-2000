@@ -13,6 +13,14 @@ int main(){
   double c=1200*std::log2(b.medianHz/130.8128);CHECK(std::abs(std::remainder(c,1200))<50,"init patch pitch is a C: "<<b.medianHz);
   float pk=0;for(float v:b.samples)pk=std::max(pk,std::abs(v));CHECK(pk>.01f&&pk<=1.f,"level "<<pk);
   CHECK(sec<10,"bake time "<<sec);
+  // COMPARE: the table matches the live render (low log-spectral distance); a brighter wave too.
+  std::cout<<"COMPARE init: mean "<<b.meanDifferenceDb<<" dB, worst "<<b.worstDifferenceDb<<" dB at frame "<<b.worstFrame+1<<"\n";
+  CHECK(b.differenceDb.size()==16&&b.meanDifferenceDb<1.5&&b.worstDifferenceDb<3,"bake matches live "<<b.meanDifferenceDb);
+  {auto bright=s;bright[24]=.4;auto w=bakePatch(bright,users,o);std::cout<<"COMPARE saw-ish: mean "<<w.meanDifferenceDb<<" worst "<<w.worstDifferenceDb<<"\n";CHECK(w.meanDifferenceDb<1.5,"bright bake matches live");
+   // A doctored table reads as different: zero the upper half of frame 5's harmonics and recompare.
+   auto d=w;std::vector<convert::Complex>X(d.samples.begin()+5*2048,d.samples.begin()+6*2048);convert::fft(X,false);for(int k=6;k<2048-5;++k)X[size_t(k)]=0;convert::fft(X,true);for(int i=0;i<2048;++i)d.samples[size_t(5*2048+i)]=float(X[size_t(i)].real());
+   auto mono=renderPatch(bright,users,o.note,o.velocity,o.seconds,o.rate,o.capture,{});bake::compare(d,mono,o.rate);
+   CHECK(d.worstFrame==5&&d.worstDifferenceDb>10,"doctored frame flagged "<<d.worstFrame<<" "<<d.worstDifferenceDb);}
   // A different note changes the detected pitch by the interval.
   o.note=60;auto h=bakePatch(s,users,o);double iv=1200*std::log2(h.medianHz/b.medianHz);CHECK(std::abs(iv-1200)<10,"octave up "<<iv);
   // Errors.

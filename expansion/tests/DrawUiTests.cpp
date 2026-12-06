@@ -83,7 +83,18 @@ int main(int argc,char**argv){try{
    pumpUntil([&]{return IsWindowEnabled(GetDlgItem(window,13))!=FALSE;});check(publications==before+1,"HARMONICS did not publish");
    {const auto&h=assets.slots[1]->playback.pcm;int L=assets.slots[1]->playback.length;double re=0,im=0;for(int i=0;i<L;++i){re+=h[size_t(i)]*std::cos(2*Pi*2*i/L);im+=h[size_t(i)]*std::sin(2*Pi*2*i/L);}
     double a2=2*std::hypot(re,im)/L;static char m2[64];snprintf(m2,64,"HARMONICS 2nd partial %.3f pubs %d",a2,publications-before);check(a2>.4&&a2<.55,m2);}
-   SendMessageW(toolBox,CB_SETCURSEL,0,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(28,CBN_SELENDOK),LPARAM(toolBox));}
+   SendMessageW(toolBox,CB_SETCURSEL,0,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(28,CBN_SELENDOK),LPARAM(toolBox));
+   // TABLE...: duplicate twice, key the ends (frame 3 stamped square), MORPH FILL (asks twice).
+   HWND ops=GetDlgItem(window,95),framesBox=GetDlgItem(window,22);check(ops!=nullptr,"TABLE selector exists");
+   auto op=[&](int k){SendMessageW(ops,CB_SETCURSEL,k,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(95,CBN_SELENDOK),LPARAM(ops));};
+   auto settle=[&]{pumpUntil([&]{return IsWindowEnabled(GetDlgItem(window,13))!=FALSE;});};
+   auto pick=[&](int f){SendMessageW(framesBox,CB_SETCURSEL,f,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(22,CBN_SELENDOK),LPARAM(framesBox));};
+   int frames0=assets.slots[1]->playback.frames;op(1);settle();op(1);settle();check(assets.slots[1]->playback.frames==frames0+2,"DUPLICATE FRAME");
+   int last=assets.slots[1]->playback.frames-1;pick(last);SendMessageW(stampBox,CB_SETCURSEL,4,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(29,CBN_SELENDOK),LPARAM(stampBox));settle();
+   op(3);pick(last-2);op(3);before=publications;op(4);check(publications==before,"MORPH FILL ran without confirmation");op(4);settle();check(publications==before+1,"MORPH FILL did not publish");
+   {const auto&pb=assets.slots[1]->playback;int L=pb.length;auto r=[&](int f){double e=0;for(int i=0;i<L;++i)e+=double(pb.pcm[size_t(f*L+i)])*pb.pcm[size_t(f*L+i)];return std::sqrt(e/L);};
+    double a=r(last-2),c=r(last),m=r(last-1),expect=std::sqrt(.5*(a*a+c*c));check(std::abs(20*std::log10(m/expect))<.5,"MORPH FILL midpoint power");}
+   before=publications;op(2);check(publications==before,"DELETE ran without confirmation");op(2);settle();check(assets.slots[1]->playback.frames==frames0+1,"DELETE FRAME");}
   // A project/import arriving during preparation wins; no stale edit publishes.
   state[oscParam(0,0)]=1;SendMessageW(bank,CB_SETCURSEL,std::size(table::FamilyNames),0);
   SendMessageW(window,WM_COMMAND,MAKEWPARAM(2,CBN_SELCHANGE),LPARAM(bank));
@@ -94,7 +105,7 @@ int main(int argc,char**argv){try{
   for(int dpi:{96,120,144,192,96}){RECT outer{100,100,100+MulDiv(704,dpi,96),100+MulDiv(531,dpi,96)};SendMessageW(window,WM_DPICHANGED,MAKEWPARAM(dpi,dpi),LPARAM(&outer));
     RECT a,b;GetWindowRect(GetDlgItem(window,22),&a);GetWindowRect(GetDlgItem(window,23),&b);check(a.top==b.top&&a.bottom==b.bottom&&a.right-a.left==b.right-b.left,"DRAW paired selectors not flush at DPI");
     auto at=[&](int id){RECT r;GetWindowRect(GetDlgItem(window,id),&r);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&r),2);return r;};
-    for(int i=0;i<6;++i){RECT r=at(30+i);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::Command1Y),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&r.bottom-r.top==g.h,"DRAW transform button grid");}
+    for(int i=0;i<6;++i){RECT r=at(i<5?30+i:95);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::Command1Y),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&(i==5||r.bottom-r.top==g.h),"DRAW transform button grid");}
     for(int i=0;i<6;++i){RECT r=at(i<5?90+i:24);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::Command2Y),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w,"EDIT transform row 2 grid");}
     {const int ids[]={28,29,23,22};for(int i=0;i<4;++i){RECT r=at(ids[i]);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::ToolsY),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w,"EDIT tools row grid");}}
     for(int i=0;i<2;++i){RECT r=at(36+i);auto g=programmerGrid::scaled(programmerGrid::cell(8+2*i,2,programmerGrid::ToolsY),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&r.bottom-r.top==g.h,"UNDO/REDO grid");}
