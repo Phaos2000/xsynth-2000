@@ -133,7 +133,10 @@ inline Baked bakeFrozen(const State&patch,const Document&users,const BakeOptions
   // The engine is not copyable (voice pointers), so each frame replays the note up to its time.
   auto start=[&]{auto e=std::make_unique<Engine>();e->state=patch;e->setAssets(&factoryBank(),&users,0);e->reset(rate);bake::expandedPath(*e);
     for(int i=0;i<Count;++i)if(!bake::performance(i))e->set(i,patch[i]);
-    for(size_t i=0,n=size_t(.05*rate);i<n;++i)e->next();e->note(o.note,true,o.velocity);return e;};
+    for(size_t i=0,n=size_t(.05*rate);i<n;++i){
+      if(o.automate&&(i&15)==0)o.automate(*e,(double(i)-double(n))/rate);
+      e->next();
+    }e->note(o.note,true,o.velocity);return e;};
   const size_t settle=size_t(std::max(.03,8/hz)*rate),take=size_t(std::max(.4*rate,std::ceil(16*rate/hz)+8));double span=(o.seconds-o.start)/F;
   std::vector<std::vector<Complex>>frames;frames.reserve(size_t(F));Baked b;double peak=0;int rough=0;
   [[maybe_unused]] bake::TapType<Engine>::type tap{};
