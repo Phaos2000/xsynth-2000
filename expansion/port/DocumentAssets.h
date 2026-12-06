@@ -23,6 +23,9 @@ struct DrawDocument {std::array<DrawSlot,UserSlots> slots{};};
 struct Document {
   std::array<std::shared_ptr<const UserTable>,UserSlots> slots{};
   std::shared_ptr<const DrawDocument> draw;
+  // Preset metadata (PresetMeta.h): UTF-8 JSON saved as the EDT "META" sub-chunk.
+  // Editor-only, never read by the audio path; null when the document has none.
+  std::shared_ptr<const std::string> meta;
 };
 const Bank& factoryBank(); // Constructed before audio starts; never lazy-called by render.
 std::shared_ptr<const UserTable> prepareUser(std::vector<float> samples,int length,int frames,std::string name,uint32_t sourceRate=0,uint32_t transforms=0);

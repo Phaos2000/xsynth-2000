@@ -1,0 +1,31 @@
+name: Preset manager tests (Windows, MSVC)
+on:
+  push:
+    branches: [ 'claude/project-thread-kovp30' ]
+    paths: [ 'expansion/port/Preset*.h', 'expansion/port/ThemedMenu.h', 'expansion/port/PresetMenus.h', 'expansion/tests/ThemedMenuTests.cpp', 'expansion/tests/Preset*.cpp', 'expansion/ci/presets/**', 'expansion/port/EditorData.h', 'expansion/port/DocumentAssets.h', 'expansion/port/DocumentState.h', '.github/workflows/preset-library-windows.yml' ]
+  workflow_dispatch:
+jobs:
+  presets:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S expansion/ci/presets -B build-presets -A x64
+      - name: Build
+        run: cmake --build build-presets --config Release --parallel 1
+      - name: Test
+        run: ctest --test-dir build-presets -C Release --output-on-failure --timeout 300
+      - name: Snapshot (GDI render of browser and save sheet)
+        run: |
+          mkdir snapshots
+          build-presets\Release\xsynth_preset_browser_snapshot.exe snapshots
+      - name: Print snapshots as base64 PNG (artifact downloads are blocked for the reviewer)
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pillow
+          python -c "import glob,base64,io;from PIL import Image;[print('PNG64', f.split('\\')[-1].split('/')[-1], base64.b64encode((lambda b:(Image.open(f).convert('RGB').save(b,'PNG',optimize=True),b.getvalue())[1])(io.BytesIO())).decode()) for f in sorted(glob.glob('snapshots/*.bmp'))]"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preset-snapshots
+          path: snapshots/*.bmp
