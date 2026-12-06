@@ -35,7 +35,7 @@ BOOL WINAPI popup(HMENU menu, UINT flags, int, int, int, HWND, const RECT *) {
   int count = GetMenuItemCount(menu);
   if (expectedSection >= 4) {
     // VCF / DISTORTION panels: settings-only menus (no copy/paste/mutate).
-    check(count == (expectedSection == 4 ? 2 : 3), "Wrong settings menu model");
+    check(count == (expectedSection == 4 ? 1 : 2), "Wrong settings menu model");
     for (int i = 0; i < count; ++i) check(GetSubMenu(menu, i) != nullptr, "Settings entry is not a submenu");
     return command;
   }

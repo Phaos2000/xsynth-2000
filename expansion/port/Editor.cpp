@@ -858,14 +858,14 @@ struct Editor::Impl {
   void settingsMenu(int section){
     auto s=owner->read();HMENU menu=CreatePopupMenu();
     if(section==4){
-      static const wchar_t*law[]={L"Classic (x note, linear)",L"Hz (log, 20 Hz - 22 kHz)"},*follow[]={L"Off",L"Env + LFO",L"Env + LFO + wheel"};
-      choices(menu,L"Cutoff law",law,2,100,discrete(CutoffLaw,s[CutoffLaw]));
+      static const wchar_t*follow[]={L"Off",L"Env + LFO",L"Env + LFO + wheel"};
+      // Cutoff law switch removed (phaos 12-06): new patches always use the Hz law.
       choices(menu,L"Filter B follows A modulation",follow,3,110,discrete(VcfBFollow,s[VcfBFollow]));
     }else{
-      static const wchar_t*law[]={L"Classic",L"New (level-matched)"},*quality[]={L"Raw",L"Anti-aliased (ADAA)",L"ADAA + 2x oversampling"};
+      static const wchar_t*quality[]={L"Raw",L"Anti-aliased (ADAA)",L"ADAA + 2x oversampling"};
       static const wchar_t*trim[]={L"-12 dB",L"-6 dB",L"-3 dB",L"0 dB",L"+3 dB",L"+6 dB"};static const int trimDb[]={-12,-6,-3,0,3,6};
       int currentTrim=-1;for(int i=0;i<6;++i)if(std::abs(s[DistOutput]*24-12-trimDb[i])<.05)currentTrim=i;
-      choices(menu,L"Distortion law",law,2,120,discrete(DistLaw,s[DistLaw]));
+      // Distortion law switch removed (phaos 12-06): new patches always use the new law.
       choices(menu,L"Quality",quality,3,130,discrete(DistQuality,s[DistQuality]));
       choices(menu,L"Output trim",trim,6,140,currentTrim);
     }
@@ -1027,9 +1027,10 @@ struct Editor::Impl {
       const wchar_t *extension=wcsrchr(path,L'.');
       if(extension&&_wcsicmp(extension,L".Xpatch")==0){auto s=owner->read();// Like other expansion features, appendix settings are dropped on export,
           // except the two that change what the classic knobs mean.
-          if(s[CutoffLaw]>=.5||s[Eg1Range]>=.5||s[Eg2Range]>=.5){MessageBoxW(window,L"This patch uses the Hz cutoff law or a x3 envelope time range, which change what the classic knobs mean. Switch them back (right-click the VCF / EG panels) or save a native preset.",L"Xsynth 2000",MB_ICONERROR);return;}
+          if(s[Eg1Range]>=.5||s[Eg2Range]>=.5){MessageBoxW(window,L"This patch uses a x3 envelope time range, which the original Xpatch format cannot hold. Set Time range to x1 (right-click the EG panels) or save a native preset.",L"Xsynth 2000",MB_ICONERROR);return;}
           if(s[oscParam(0,0)]||s[oscParam(1,0)]||s[RasterFirst]||s[RasterFirst+1]){MessageBoxW(window,L"ROM/USER/RASTER cannot be exported as an original Xpatch. Save a native preset.",L"Xsynth 2000",MB_ICONERROR);return;}}
-      auto b = extension && _wcsicmp(extension,L".Xpatch")==0 ? exportPatch(owner->read()) : encodeDocument(owner->read(),owner->readAssets?owner->readAssets():table::Document{});
+      auto exported=owner->read();if(exported[CutoffLaw]>=.5){exported[21]=cutoffFromHzLaw(exported[21]);exported[CutoffLaw]=0;} // Xpatch holds the classic cutoff
+      auto b = extension && _wcsicmp(extension,L".Xpatch")==0 ? exportPatch(exported) : encodeDocument(owner->read(),owner->readAssets?owner->readAssets():table::Document{});
       // Complete a sibling temporary file before replacing an existing preset.
       wchar_t temporary[MAX_PATH]{};
       auto directory=std::filesystem::path(path).parent_path().wstring();
