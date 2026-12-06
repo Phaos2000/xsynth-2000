@@ -27,7 +27,7 @@ inline constexpr Spec specs[24] = {
     {"pulsewidth", 35, 170, 0, 1, 0, false, .5},
     {"pitch", 35, 270, .25, 2, 4, true, .5},
     {"pulsewidth", 35, 410, 0, 1, 0, false, .5},
-    {"lfo frequency", 135, 30, .1, 10, 2, true, 0},
+    {"lfo frequency", 135, 30, .01, 10, 4, true, 0}, // 0.01..100 Hz (audit 12-06; was 0.1..10)
     {"pitch depth", 135, 170, 0, 1, 0, false, 0},
     {"filter depth", 135, 240, 0, 1, 0, false, 0},
     {"balance", 135, 340, 0, 1, 0, false, .5},

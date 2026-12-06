@@ -398,7 +398,7 @@ class Engine : public LegacyEngine {
       if(phaseEdit){previousLfoPhase=lfoPhaseAccumulator;phaseMix.reset(0);phaseMix.select(1,transitionSamples);}
       double cycles=valueFor(4)>=.5?beat/duration:beat*60/tempo*rateValue;
       lfoPhaseAccumulator=cycles;hostAnchor=false;
-    } else if(!host||playing)lfoPhaseAccumulator+=rate*lfoFactor/sr;
+    } else if(!host||playing)lfoPhaseAccumulator+=std::min(rate*lfoFactor,1000.)/sr;
     // Accumulate frequency, never multiply absolute song position by changing
     // modulation. Double precision prevents slow-rate phase quantization.
     double cycles=lfoPhaseAccumulator;
@@ -410,7 +410,7 @@ class Engine : public LegacyEngine {
     } else if(lfoPos<previous){randomA=randomB;randomSeed^=randomSeed<<13;randomSeed^=randomSeed>>17;randomSeed^=randomSeed<<5;randomB=float(randomSeed>>8)*(2.f/16777216.f)-1.f;}
     float value=randomKind==1?randomA:randomKind==2?randomA+(randomB-randomA)*lfoPos*lfoPos*(3-2*lfoPos):raw(lfoPos,lfoKind,.25f);
     if(phaseMix.remaining){
-      previousLfoPhase+=rate*lfoFactor/sr;
+      previousLfoPhase+=std::min(rate*lfoFactor,1000.)/sr;
       // Only phase-mode edits crossfade signals; ordinary continuous modulation
       // remains sample-clocked without added smoothing/timing lag.
       float previousValue=randomKind?value:raw(float(previousLfoPhase-std::floor(previousLfoPhase)),lfoKind,.25f);
