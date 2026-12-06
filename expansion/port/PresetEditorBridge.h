@@ -116,7 +116,7 @@ private:
     } else {
       std::ifstream in(path, std::ios::binary | std::ios::ate); if (!in) return false;
       auto size = in.tellg(); if (size < 8 || uint64_t(size) > table::MaxStateBytes) return false;
-      std::vector<uint8_t> b(size_t(size)); in.seekg(0);
+      std::vector<uint8_t> b(static_cast<size_t>(size)); in.seekg(0);
       if (!in.read(reinterpret_cast<char *>(b.data()), std::streamsize(b.size())) || !decodeDocument(b.data(), b.size(), s, doc)) return false;
     }
     if (!apply(s, doc)) return false;
