@@ -1204,7 +1204,7 @@ struct Editor::Impl {
         if(self->vcoAction(x,y,0,true)){
           self->pressedParam=-1;if(GetCapture()==w)ReleaseCapture();InvalidateRect(w,nullptr,FALSE);return 0;
         }
-        if(self->lfoTab(x,y)>=0)return 0;
+        if(self->lfoTab(x,y)>=0||self->filterTab(x,y)>=0)return 0; // tabs never open the panel menu
         const auto *c=self->controlAt(x,y);
         if(c&&(c->kind==ControlKind::Selector||c->kind==ControlKind::Toggle)) {
           self->select(*c,-1);InvalidateRect(w,nullptr,FALSE);return 0;
