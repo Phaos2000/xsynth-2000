@@ -46,6 +46,14 @@ namespace xs {struct DspValidationProbe {
   }
   std::cout<<"PASS "<<cases<<" stage/rate/curve/retrigger/legato cases and 28 EG route cadence cases\n";
  }
+ // EXP follows an LFO->Sustain route once decay arrives (phaos 2026-12-06); before, a slow decay
+ // filtered the route away (4 Hz LFO, 4.2 s decay: swing 0.009 instead of 0.2).
+ static double sustainSwing(int curve){
+  auto e=std::make_unique<Engine>();e->state=defaults();e->state[VoiceMode]=1;e->state[Curve1]=curve/2.;e->state[9]=0;e->state[10]=.9;e->state[11]=.5;e->state[4]=.65;
+  e->state[matrixId(0)]=.1;e->state[matrixId(0,2)]=.55;e->state[SustainRouteFirst]=.5;e->reset(48000);e->prepare();e->note(60,true);
+  double lo=2,hi=-2;for(int n=0;n<48000*40;++n){e->next();if(n>=48000*38){double x=e->pool[0].eg[0].value;lo=std::min(lo,x);hi=std::max(hi,x);}}return hi-lo;}
+ static void sustainFollow(){double linear=sustainSwing(0),exp=sustainSwing(1);std::cout<<"Sustain route swing LINEAR "<<linear<<" EXP "<<exp<<'\n';
+  check(linear>.02&&exp>.9*linear,"EXP envelope does not follow the sustain route");}
  static void lifecycle(){
   size_t frames=0,cases=0;
   for(int sr:{44100,48000,96000})for(int mode=0;mode<3;++mode)for(int u:{0,3})for(int curve=0;curve<3;++curve)for(int loop=0;loop<3;++loop){
@@ -66,4 +74,4 @@ namespace xs {struct DspValidationProbe {
   std::cout<<"PASS "<<cases<<" lifecycle scenarios, "<<frames<<" stereo frames; dense full-pool release/pedal/steal; no render allocations/frees\n";
  }
 };}
-int main(){try{_mm_setcsr(_mm_getcsr()|0x8040);xs::DspValidationProbe::compatibility();xs::DspValidationProbe::transitions();xs::DspValidationProbe::lifecycle();return 0;}catch(const std::exception&e){watching=false;std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}}
+int main(){try{_mm_setcsr(_mm_getcsr()|0x8040);xs::DspValidationProbe::compatibility();xs::DspValidationProbe::transitions();xs::DspValidationProbe::lifecycle();xs::DspValidationProbe::sustainFollow();return 0;}catch(const std::exception&e){watching=false;std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}}

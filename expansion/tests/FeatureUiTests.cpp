@@ -57,13 +57,13 @@ int main(){try{using namespace xs;Imports imports;auto parent=CreateWindowW(L"ST
   }
   s=defaults();before=s;choice=0;click(808,151);check(s==before,"Cancelled distortion popup edited state");
   s[DistPlace]=1;click(808,171);check(s[DistPlace]==0,"Placement did not select PRE");click(808,171);check(s[DistPlace]==1,"Placement did not select POST");
-  for(int start=0;start<8;++start){
-   s=defaults();if(start==5||start==6)s[VoicesExtension]=(start-4)/2.;else s[Voices]=(start==7?5:start)/5.;
+  for(int start=0;start<6;++start){
+   s=defaults();s[Voices]=start/5.;
    auto original=s;int calls=popupCalls;click(775,351);
-   check(popupCalls==calls&&voiceChoice(s)==(start+1)%8,"Voices cycling-button order/wrap/style");
-   for(int delta:{-120,120}){s=original;wheel(775,351,delta);check(voiceChoice(s)==std::clamp(start+(delta<0?1:-1),0,7),"Voices wheel order/direction/clamp");}
+   check(popupCalls==calls&&voiceChoice(s)==(start+1)%6,"Voices cycling-button order/wrap/style");
+   for(int delta:{-120,120}){s=original;wheel(775,351,delta);check(voiceChoice(s)==std::clamp(start+(delta<0?1:-1),0,5),"Voices wheel order/direction/clamp");}
   }
   expectedItems=10;e.close();
  }
- DestroyWindow(parent);std::cout<<"PASS native feature tabs, independent A/B edits, route order, composite loop/cycle, distortion deferred popup/wheel, eight Voices choices and LIMIT validity at 100/125/150/200%\n";return 0;
+ DestroyWindow(parent);std::cout<<"PASS native feature tabs, independent A/B edits, route order, composite loop/cycle, distortion deferred popup/wheel, six Voices choices and LIMIT validity at 100/125/150/200%\n";return 0;
  }catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

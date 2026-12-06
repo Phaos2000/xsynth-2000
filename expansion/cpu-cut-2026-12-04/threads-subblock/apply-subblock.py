@@ -5,12 +5,12 @@
 import sys,re,os
 P=sys.argv[1]
 def edit(name,pairs):
-    f=os.path.join(P,name);s=open(f,newline='').read()
+    f=os.path.join(P,name);raw=open(f,newline='').read();crlf='\r\n' in raw;s=raw.replace('\r\n','\n')
     for old,new,count in pairs:
         n=s.count(old)
         if n!=count: sys.exit(f"{name}: expected {count} of {old[:70]!r}, found {n}")
         s=s.replace(old,new)
-    open(f,'w',newline='').write(s)
+    open(f,'w',newline='').write(s.replace('\n','\r\n') if crlf else s)
 E='ExpandedEngine.h'
 MACROS='''#include "GroupRunner.h"
 #ifdef XSYNTH_WORKER_THREADS
@@ -74,9 +74,17 @@ def once(old,new):
 lines=s.split('\n');lines.insert(2,'#ifdef XSYNTH_WORKER_THREADS\n#include "GroupWorkers.h"\n#include <memory>\n#include <vector>\n#include <algorithm>\n#endif');s='\n'.join(lines)
 ACT='  tresult PLUGIN_API setActive(TBool on) override {\n    wasPlaying = false;\n    protection.reset();\n    engine.reset(processSetup.sampleRate > 0 ? processSetup.sampleRate : 44100);\n'
 once(ACT,open(os.path.join(HERE,'PluginWorkers.inc')).read()+ACT+'#ifdef XSYNTH_WORKER_THREADS\n    engine.attachWorkers(nullptr);workers.reset();\n    if(on){if(int helpers=workerHelpers()){workers=std::make_unique<xs::GroupWorkers>(helpers);engine.attachWorkers(workers.get());}}\n#endif\n')
-a=s.index('    for(int i=0;i<data.numSamples;++i) {\n      if(active||eventReady)apply(i); engine.next();')
+a=s.index('    for(int i=0;i<data.numSamples;++i) {\n      if(active||eventReady)apply(i);')
 b=s.index('    if(data.numOutputs>0 && data.outputs)data.outputs[0].silenceFlags',a)
-s=s[:a]+open(os.path.join(HERE,'PluginLoop.inc')).read()+s[a:b]+'#endif\n'+s[b:]
+LOOP=open(os.path.join(HERE,'PluginLoop.inc')).read()
+# MORPH (integration line): its control tick runs every TickSamples samples inside
+# the per-sample loop; a span then ends at the next tick and the tick runs first.
+m=re.search(r'\n(      if\(morph\.isActive\(\)&&i%xs::morph::TickSamples==0\)\{[^\n]*)\n',s[a:b])
+if m:
+    L='      if(active||eventReady)apply(i);\n      int span=std::min(data.numSamples-i,64);\n'
+    assert LOOP.count(L)==1
+    LOOP=LOOP.replace(L,'      if(active||eventReady)apply(i);\n'+m.group(1)+'\n      int span=std::min(data.numSamples-i,64);\n      if(morph.isActive())span=std::min(span,xs::morph::TickSamples-i%xs::morph::TickSamples);\n')
+s=s[:a]+LOOP+s[a:b]+'#endif\n'+s[b:]
 if crlf:s=s.replace('\n','\r\n')
 open(f,'w',newline='').write(s)
 print('plugin applied')

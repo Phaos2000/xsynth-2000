@@ -192,7 +192,7 @@ private:
   void populate(){
     auto s=owner.read();auto users=owner.readAssets?owner.readAssets():table::Document{};
     SendMessageW(list,CB_RESETCONTENT,0,0);listIds.clear();int family=int(SendMessageW(bank,CB_GETCURSEL,0,0));
-    if(selectedSource()==0){for(int i:romMenu::order(table::factoryBank())){const auto&t=table::factoryBank().tables[i];if(t.familyId==family){listIds.push_back(i);SendMessageA(list,CB_ADDSTRING,0,LPARAM(t.name.data()));}}}
+    if(selectedSource()==0){for(int i:romMenu::adjacency(table::factoryBank())){const auto&t=table::factoryBank().tables[i];if(t.familyId==family){listIds.push_back(i);SendMessageA(list,CB_ADDSTRING,0,LPARAM(t.name.data()));}}}
     else for(int i=0;i<16;++i){listIds.push_back(i);auto name=wide(std::to_string(i+1)+"  "+(users.slots[i]?users.slots[i]->name:"EMPTY"));SendMessageW(list,CB_ADDSTRING,0,LPARAM(name.c_str()));}
     int selection=0,which=selectedSource();for(size_t i=0;i<listIds.size();++i){int identity=which==0?table::factoryBank().tables[listIds[i]].id:listIds[i];if(identity==discrete(oscParam(vco,which==0?1:2),s[oscParam(vco,which==0?1:2)]))selection=int(i);}
     SendMessageW(list,CB_SETCURSEL,selection,0);SendMessageW(slot,CB_SETCURSEL,discrete(oscParam(vco,2),s[oscParam(vco,2)]),0);
