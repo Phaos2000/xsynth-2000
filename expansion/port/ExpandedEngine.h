@@ -1597,7 +1597,8 @@ public:
   struct alignas(64) GroupBlock{std::array<GroupSample,MaxBlock> samples{};};
   std::array<GroupBlock,MemberCapacity> blockGroups{};
   GroupRunner*workers=nullptr;
-  unsigned long long parallelSamples=0,serialSamples=0,blockHazards=0;
+  unsigned long long parallelSamples=0,serialSamples=0;
+  std::array<unsigned long long,MemberCapacity> blockHazards{};
   struct BlockJob{Engine*engine;int count;int groupCount;int shares;std::array<int,MemberCapacity> group,order;std::atomic<int> next{0};};
   // Notes do not cost the same (pitch, routes, sharing), so groups are handed
   // out costliest first (last sub-block's time) to whichever share is free.
@@ -1611,7 +1612,12 @@ public:
   // Every condition is decided from the state at the start of the sub-block and
   // cannot change inside it without a host event (which ends the sub-block).
   bool blockEligible(BlockJob&job)const{
-    if(!workers||!groupLive||groupSize<4||!expandedLive||changed)return false;
+#ifdef XSYNTH_DISCRETE_DIAGNOSTICS
+    // Global diagnostic counters are not concurrent accumulators.
+    return false;
+#endif
+    // A capture tap is a single global accumulator, so keep offline capture serial.
+    if(capture||!workers||!groupLive||groupSize<4||!expandedLive||changed)return false;
     if(topologyRemaining||topologyTailRemaining||topologyPending)return false;
     if((routeDestinations&(LfoModifierMask|LfoFeedbackMask))||lfoRouteCount||lfoModifierFeedbackMayExist||lfoFeedbackMayExist)return false; // LFO2-4 target routes read every voice
     if(!distortionSteady(distortionControl))return false;
@@ -1642,7 +1648,7 @@ public:
       return;
     }
     if(g>=std::min(groupLimit,renderGroups()))return;
-    if(group.noteShared&&!leader.active){++blockHazards;return;}
+    if(group.noteShared&&!leader.active){++blockHazards[g];return;}
     if(group.sharingDelay){--group.sharingDelay;return;}
     if(!group.active||group.noteShared||!group.noteCoherent)return;
     bool ready=leader.active&&leader.control!=0&&!leader.firstSample;
@@ -1702,7 +1708,7 @@ public:
   void attachWorkers(GroupRunner*w){workers=w;}
   unsigned long long parallelSampleCount()const{return parallelSamples;}
   unsigned long long serialSampleCount()const{return serialSamples;}
-  unsigned long long blockHazardCount()const{return blockHazards;}
+  unsigned long long blockHazardCount()const{unsigned long long count=0;for(auto n:blockHazards)count+=n;return count;}
   // Renders up to n (<=64) samples that contain no host event and returns how
   // many it rendered: all n on the parallel path, otherwise 1 through next().
   int nextBlock(float*left,float*right,int n){

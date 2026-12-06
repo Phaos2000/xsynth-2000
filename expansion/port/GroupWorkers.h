@@ -29,9 +29,12 @@ public:
     // started after an immediate destructor would otherwise wait for a generation
     // that never comes (seen in the validator state-transition test).
     const unsigned initial=generation.load();
-    for(int h=0;h<helpers;++h)threads.emplace_back([this,h,proAudio,initial]{loop(h+1,proAudio,initial);});
+    // Join already-created helpers if OS thread creation fails partway through.
+    threads.reserve(helpers);
+    try{for(int h=0;h<helpers;++h)threads.emplace_back([this,h,proAudio,initial]{loop(h+1,proAudio,initial);});}
+    catch(...){shutdown();throw;}
   }
-  ~GroupWorkers()override{stop.store(true);generation.fetch_add(1);WakeByAddressAll(&generation);for(auto&t:threads)t.join();}
+  ~GroupWorkers()override{shutdown();}
   GroupWorkers(const GroupWorkers&)=delete;GroupWorkers&operator=(const GroupWorkers&)=delete;
   int shares()const override{return helpers+1;}
   // Runs job(context,0..shares-1); returns when every share has finished.
@@ -45,11 +48,12 @@ public:
   // Faults counted by helpers since the last call.
   unsigned takeFaults()override{unsigned sum=0;for(int h=1;h<=helpers;++h){sum+=faults[h].value;faults[h].value=0;}return sum;}
 private:
+  void shutdown(){stop.store(true);generation.fetch_add(1);WakeByAddressAll(&generation);for(auto&t:threads)t.join();}
   struct alignas(64) Counter{unsigned value=0;};
   void loop(int share,bool proAudio,unsigned initial){
     HANDLE task=nullptr;DWORD index=0;
     if(proAudio)task=AvSetMmThreadCharacteristicsW(L"Pro Audio",&index);
-    SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_TIME_CRITICAL);
+    if(proAudio)SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_TIME_CRITICAL);
     workerFaultSink=&faults[share].value;
     unsigned seen=initial;
     for(;;){

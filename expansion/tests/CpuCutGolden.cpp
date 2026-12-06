@@ -1,13 +1,17 @@
 // GPL-2.0-or-later. Integration-tree variant. Offline exactness oracle, never in plugin (cloud work 2026-12-06).
-// Renders every case of the cpu_cut_routes matrix (66 destinations x 3 sources x
-// 2 amounts from LFO 1/EG2/Note Random, 13 sources -> VCF Cutoff, 24 mixed
-// 12-route patches with sharing on and off) through the same note script as
+// Renders every destination x 3 sources x
+// 2 signed amounts (LFO 1/EG2/Note Random), 13 sources -> VCF Cutoff, 24 mixed
+// 12-route patches) through the same note script as
 // CpuCutRoutes check, and prints one 64-bit FNV hash of the stereo output per case.
 // Two builds are bit-identical on a case when their hashes match.
 // Usage: cpu_cut_golden <distortion 0..10> [shard] [shards]
 #include "Core.h"
 #ifdef XSYNTH_WORKER_THREADS
+#ifdef _WIN32
+#include "GroupWorkers.h"
+#else
 #include "PortableWorkers.h"
+#endif
 #endif
 #include <iostream>
 #include <iomanip>
@@ -16,6 +20,7 @@
 #include <memory>
 #include <cstring>
 #include <cstdlib>
+#include <stdexcept>
 #include <xmmintrin.h>
 namespace{
 xs::State baseState(int distortion){
@@ -29,36 +34,53 @@ xs::State baseState(int distortion){
  for(int l=0;l<4;++l){s[xs::lfoParam(l,0)]=.55+.1*l;s[xs::lfoParam(l,1)]=.03;s[xs::lfoParam(l,2)]=.2;}
  return s;
 }
-// Integration route encoding (audit appendix): LFO targets, sustain, B filter,
-// position, detune, expanded and new-matrix destinations.
-void route(xs::State&s,int slot,int source,int destination,double amount){
+struct Case{
+ std::string name;xs::State s;xs::table::Document doc{};
+ std::array<int,xs::MatrixSlots> sources{},destinations{};
+ bool requiresSerial=false;
+};
+// Integration route encoding: document-owned LFO modifiers, extra LFO
+// targets, sustain, B filter, position, detune, expanded/new-matrix routes.
+void route(Case&k,int slot,int source,int destination,double amount){
+ auto&s=k.s;
+ k.sources[slot]=source;k.destinations[slot]=destination;
+ k.requiresSerial|=destination==10||destination==26||destination==27||destination>=xs::LfoModifierDestinationFirst;
  if(source>10)s[xs::SourceExtensionFirst+slot]=(source-10)/3.;else s[xs::matrixId(slot)]=source/10.;
  int d=destination;
  if(d>=xs::DestinationCount){s[xs::LfoTargetFirst+slot]=xs::lfoTargetIndex(d)/3.;d=xs::lfoTargetBase(d);}
- if(d==46||d==47)s[xs::SustainRouteFirst+slot]=(d-45)/2.;
+ if(d>=xs::LfoModifierDestinationFirst)k.doc.matrixTargets[slot]=uint8_t(d);
+ else if(d==46||d==47)s[xs::SustainRouteFirst+slot]=(d-45)/2.;
  else if(d==44||d==45)s[xs::BFilterRouteFirst+slot]=(d-43)/2.;
  else if(d==42||d==43)s[xs::PositionRouteFirst+slot]=(d-41)/2.;
  else if(slot<6){if(d==41)s[xs::DetuneRouteFirst+slot]=1;else s[xs::ExpandedDestinationFirst+slot]=(d+1)/41.;}
  else s[xs::matrixId(slot,1)]=d/41.;
- s[xs::matrixId(slot,2)]=amount;
+ // Matrix amounts are normalized host values; a negative signed amount
+ // cannot be passed directly to Engine::set (it rejects invalid values).
+ s[xs::matrixId(slot,2)]=(amount+1.)*.5;
 }
 std::string destName(int d){return d<xs::DestinationCount?std::string(xs::Destinations[d]):"LFO"+std::to_string(xs::lfoTargetIndex(d)+1)+" target "+std::to_string(d);}
-struct Case{std::string name;xs::State s;};
 std::vector<Case> cases(int distortion){
  std::vector<Case> c;const int sources[3]={1,3,9};const double amounts[2]={.7,-.45};
  for(int d=0;d<xs::RouteDestinationCount;++d)for(int src:sources)for(double amount:amounts){
-  Case k{std::string(xs::Sources[src])+" -> "+destName(d)+(amount<0?" (neg)":""),baseState(distortion)};route(k.s,0,src,d,amount);c.push_back(std::move(k));}
- for(int src=1;src<xs::SourceCount;++src){Case k{std::string(xs::Sources[src])+" -> VCF Cutoff",baseState(distortion)};route(k.s,0,src,8,.7);c.push_back(std::move(k));}
+  Case k{std::string(xs::Sources[src])+" -> "+destName(d)+(amount<0?" (neg)":""),baseState(distortion)};route(k,0,src,d,amount);c.push_back(std::move(k));}
+ for(int src=1;src<xs::SourceCount;++src){Case k{std::string(xs::Sources[src])+" -> VCF Cutoff",baseState(distortion)};route(k,0,src,8,.7);c.push_back(std::move(k));}
  for(int seed=0;seed<24;++seed){Case k{"12 mixed routes, seed "+std::to_string(seed),baseState(distortion)};
-  for(int slot=0;slot<12;++slot)route(k.s,slot,1+(slot*7+seed*3)%13,(slot*11+seed*5)%xs::RouteDestinationCount,((slot+seed)%5-2)*.3+.1);c.push_back(std::move(k));}
+  for(int slot=0;slot<12;++slot)route(k,slot,1+(slot*7+seed*3)%13,(slot*11+seed*5)%xs::RouteDestinationCount,((slot+seed)%5-2)*.3+.1);c.push_back(std::move(k));}
  {Case k{"no route",baseState(distortion)};c.push_back(std::move(k));}
  return c;
 }
 // Notes start, some release, new notes arrive (6 notes x unison 8 > 32 members,
 // so voices are stolen), all release. Same script as CpuCutRoutes/CpuThreadsCheck.
 uint64_t render(const Case&k,void*workers,unsigned&parallel){
- auto engine=std::make_unique<xs::Engine>();auto&e=*engine;e.setAssets(&xs::table::factoryBank());e.reset(48000);e.transport(125,true,0,true);
+ auto engine=std::make_unique<xs::Engine>();auto&e=*engine;e.setAssets(&xs::table::factoryBank(),&k.doc);e.reset(48000);e.transport(125,true,0,true);
  for(int i=0;i<xs::Count;++i)e.set(i,k.s[i]);
+ // Assert that each label really corresponds to its requested, nonzero route
+ // after the production setter's normalization and document target override.
+ for(int slot=0;slot<xs::MatrixSlots;++slot)if(k.sources[slot]){
+  const int destination=xs::effectiveRouteDestination(xs::routeDestination(e.state,slot),k.doc.matrixTargets[slot]);
+  if(xs::effectiveSource(e.state,slot)!=k.sources[slot]||destination!=k.destinations[slot]||e.state[xs::matrixId(slot,2)]!=k.s[xs::matrixId(slot,2)]||e.state[xs::matrixId(slot,2)]==.5)
+   throw std::runtime_error("Golden route not applied: "+k.name);
+ }
 #ifdef XSYNTH_WORKER_THREADS
  e.attachWorkers(static_cast<xs::GroupRunner*>(workers));
 #else
@@ -82,6 +104,8 @@ uint64_t render(const Case&k,void*workers,unsigned&parallel){
  }
 #ifdef XSYNTH_WORKER_THREADS
  parallel=e.parallelSampleCount();
+ if(k.requiresSerial&&parallel)throw std::runtime_error("Feedback-coupled route used the parallel engine: "+k.name);
+ if(e.blockHazardCount())throw std::runtime_error("Unexpected shared-group dependency inside a parallel block: "+k.name);
 #else
  parallel=0;
 #endif
@@ -94,7 +118,17 @@ int main(int argc,char**argv){
  void*workers=nullptr;
 #ifdef XSYNTH_WORKER_THREADS
  int helpers=std::getenv("XSYNTH_WORKERS")?std::atoi(std::getenv("XSYNTH_WORKERS")):1;
- std::unique_ptr<xs::PortableWorkers> pool;if(helpers>0){pool=std::make_unique<xs::PortableWorkers>(helpers);workers=pool.get();}
+ std::unique_ptr<xs::GroupRunner> pool;
+ if(helpers>0){
+ #ifdef _WIN32
+  // Exercise the actual WaitOnAddress worker pool in Windows CI, without
+  // elevating the test thread priority.
+  pool=std::make_unique<xs::GroupWorkers>(helpers,false);
+ #else
+  pool=std::make_unique<xs::PortableWorkers>(helpers);
+ #endif
+  workers=pool.get();
+ }
 #endif
  auto list=cases(distortion);
  for(size_t i=0;i<list.size();++i)if(int(i%shards)==shard){unsigned parallel=0;uint64_t h=render(list[i],workers,parallel);

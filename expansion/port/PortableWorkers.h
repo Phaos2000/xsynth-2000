@@ -17,9 +17,13 @@ public:
   static constexpr int MaxHelpers=7;
   explicit PortableWorkers(int helperCount):helpers(helperCount<0?0:helperCount>MaxHelpers?MaxHelpers:helperCount){
     const unsigned initial=generation.load();
-    for(int h=0;h<helpers;++h)threads.emplace_back([this,h,initial]{loop(h+1,initial);});
+    // If creation of a later helper fails, join those already created.
+    // Destroying a joinable std::thread during constructor unwinding terminates.
+    threads.reserve(helpers);
+    try{for(int h=0;h<helpers;++h)threads.emplace_back([this,h,initial]{loop(h+1,initial);});}
+    catch(...){shutdown();throw;}
   }
-  ~PortableWorkers()override{{std::lock_guard<std::mutex> l(m);stop.store(true);generation.fetch_add(1);}cv.notify_all();for(auto&t:threads)t.join();}
+  ~PortableWorkers()override{shutdown();}
   int shares()const override{return helpers+1;}
   void run(Job f,void*context)override{
     job=f;argument=context;csr=_mm_getcsr();remaining.store(helpers,std::memory_order_relaxed);
@@ -32,6 +36,7 @@ public:
   }
   unsigned takeFaults()override{unsigned sum=0;for(int h=1;h<=helpers;++h){sum+=faults[h].value;faults[h].value=0;}return sum;}
 private:
+  void shutdown(){{std::lock_guard<std::mutex> l(m);stop.store(true);generation.fetch_add(1);}cv.notify_all();for(auto&t:threads)t.join();}
   struct alignas(64) Counter{unsigned value=0;};
   void loop(int share,unsigned initial){
     workerFaultSink=&faults[share].value;unsigned seen=initial;

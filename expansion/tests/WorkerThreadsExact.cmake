@@ -1,15 +1,20 @@
-# Runs one shard of the golden cases serially and with 1 and 3 helper threads
-# (drive settings 0 and 6) and requires identical per-case hashes.
+# Runs one shard serially and with 1 and 3 helpers, requiring identical hashes.
+# Shard 0/3 covers one positive and one negative amount per destination; 0/4
+# would accidentally omit every negative amount. Drive 0 and 6 use separate
+# CTest jobs so each stays within the ordinary 300-second test limit.
+if(NOT DEFINED DRIVE)
+  set(DRIVE 0 6)
+endif()
 file(MAKE_DIRECTORY "${OUT}")
-foreach(drive 0 6)
+foreach(drive ${DRIVE})
   set(ENV{XSYNTH_WORKERS} 0)
-  execute_process(COMMAND "${SERIAL}" ${drive} 0 4 OUTPUT_FILE "${OUT}/serial-${drive}.txt" RESULT_VARIABLE r)
+  execute_process(COMMAND "${SERIAL}" ${drive} 0 3 OUTPUT_FILE "${OUT}/serial-${drive}.txt" RESULT_VARIABLE r)
   if(r)
     message(FATAL_ERROR "serial golden failed (${r})")
   endif()
   foreach(helpers 1 3)
     set(ENV{XSYNTH_WORKERS} ${helpers})
-    execute_process(COMMAND "${THREADS}" ${drive} 0 4 OUTPUT_FILE "${OUT}/threads${helpers}-${drive}.txt" RESULT_VARIABLE r)
+    execute_process(COMMAND "${THREADS}" ${drive} 0 3 OUTPUT_FILE "${OUT}/threads${helpers}-${drive}.txt" RESULT_VARIABLE r)
     if(r)
       message(FATAL_ERROR "threaded golden failed (${r})")
     endif()
@@ -28,4 +33,4 @@ foreach(drive 0 6)
     endif()
   endforeach()
 endforeach()
-message(STATUS "worker threads identical to serial: drive 0/6, 1 and 3 helpers")
+message(STATUS "worker threads identical to serial: drive ${DRIVE}, 1 and 3 helpers")

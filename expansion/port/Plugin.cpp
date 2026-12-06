@@ -129,7 +129,12 @@ public:
     engine.reset(processSetup.sampleRate > 0 ? processSetup.sampleRate : 44100);
 #ifdef XSYNTH_WORKER_THREADS
     engine.attachWorkers(nullptr);workers.reset();
-    if(on){if(int helpers=workerHelpers()){workers=std::make_unique<xs::GroupWorkers>(helpers);engine.attachWorkers(workers.get());}}
+    // Resource exhaustion must leave a usable serial processor, not an exception
+    // crossing the VST3 ABI or a partially created, joinable worker pool.
+    if(on){
+      try{if(int helpers=workerHelpers()){workers=std::make_unique<xs::GroupWorkers>(helpers);engine.attachWorkers(workers.get());}}
+      catch(...){engine.attachWorkers(nullptr);workers.reset();}
+    }
 #endif
     return AudioEffect::setActive(on);
   }
