@@ -1,0 +1,12 @@
+# Standalone build of the Windows-free preset library tests (no VST3 SDK needed).
+cmake_minimum_required(VERSION 3.20)
+project(xsynth_preset_ci CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(MSVC)
+  add_compile_options(/W4 /WX /permissive- /utf-8)
+endif()
+enable_testing()
+add_executable(xsynth_preset_library_tests ../../tests/PresetLibraryTests.cpp)
+target_include_directories(xsynth_preset_library_tests PRIVATE ../../port)
+add_test(NAME preset_library COMMAND xsynth_preset_library_tests)
