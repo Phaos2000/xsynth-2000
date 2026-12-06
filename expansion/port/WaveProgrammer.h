@@ -266,6 +266,7 @@ private:
     wchar_t path[32768]{};OPENFILENAMEW d{sizeof d};d.hwndOwner=window;d.lpstrFilter=L"WAVE files\0*.wav\0\0";d.lpstrFile=path;d.nMaxFile=32768;d.Flags=OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST;
     if(!GetOpenFileNameW(&d))return;openFile(path);}
 public:
+  void addKeyFile(const std::filesystem::path&file){if(keyList.size()>=16)return;UiKey k;k.panel=false;k.file=file;keyList.push_back(k);describeBake(false);InvalidateRect(window,nullptr,FALSE);}
   void openFile(const std::filesystem::path&file){if(tab!=Import)selectTab(Import);Session s;s.file=file;s.channel=2;
     readRecordingOptions(s.resynth);s.flatten=SendMessageW(level,CB_GETCURSEL,0,0)==1;s.removeDC=session.removeDC;startAnalysis(std::move(s));}
   bool importReady()const{return session.ready&&!analysis.valid()&&!preparation.valid();}
@@ -359,7 +360,7 @@ private:
     SelectObject(dc,wavePen);Polyline(dc,pts.data(),int(pts.size()));SelectObject(dc,old);}
   // --------------------------------------------------------------- bake
   struct BakeResult{table::Converted converted;std::string played,details;double peakDb=-120,start=0,end=0,meanDiff=0,worstDiff=0;std::vector<double>diff;int rough=0,point=0,worstFrame=0;bool keyframes=false,waveMorph=false;bool ready=false;std::string error;} baked;
-  std::future<BakeResult> baking;bool bakeDc=true,bakeCompare=false;std::optional<State>keyA,keyB;std::vector<State>keyList;
+  std::future<BakeResult> baking;bool bakeDc=true,bakeCompare=false;std::optional<State>keyA,keyB;struct UiKey{bool panel=true;State state{};std::filesystem::path file;};std::vector<UiKey>keyList;
   int bakeModeIndex()const{return std::clamp(int(SendMessageW(bakeMode,CB_GETCURSEL,0,0)),0,XS_MORPH_SWEEP?4:3);}
   bool listMode()const{return bakeModeIndex()==3;}
   bool abMode()const{int m=bakeModeIndex();return m==1||m==2;}
@@ -375,7 +376,12 @@ private:
     if(mode==3){if(keyList.size()<2){setStatus(L"KEYFRAMES: ADD AT LEAST TWO PANELS FIRST",true);return;}
       table::KeyframeOptions k;k.frames=o.frames;k.note=o.note;k.capture=table::CapturePoint(std::clamp(int(SendMessageW(bakeCapture,CB_GETCURSEL,0,0)),0,3));k.removeDC=o.removeDC;
       auto list=keyList;auto users=owner.readAssets?owner.readAssets():table::Document{};
-      baking=worker.submit([list,users,k]{BakeResult r;try{auto x=table::bakeKeyframeList(list,users,k);r.played=std::to_string(list.size())+" KEYFRAMES AT "+table::resynth::noteName(440*std::exp2((k.note-69)/12.));r.details=x.details;r.point=int(k.capture);r.keyframes=true;r.waveMorph=true;
+      baking=worker.submit([list,users,k]{BakeResult r;try{std::vector<table::KeySource>sources;
+          for(const auto&u:list){table::KeySource x;x.panel=u.panel;x.state=u.state;
+            if(!u.panel){std::ifstream in(u.file,std::ios::binary);std::vector<uint8_t>bytes{std::istreambuf_iterator<char>(in),{}};if(bytes.empty())throw std::runtime_error("Cannot read "+u.file.filename().string());
+              std::vector<std::string>notes;auto w=table::decodeWave(bytes,0,&notes);x.mono=std::move(w.mono);x.rate=w.rate;}
+            sources.push_back(std::move(x));}
+          auto x=table::bakeKeySources(sources,users,k);r.played=std::to_string(list.size())+" KEYFRAMES AT "+table::resynth::noteName(440*std::exp2((k.note-69)/12.));r.details=x.details;r.point=int(k.capture);r.keyframes=true;r.waveMorph=true;
           r.converted=std::move(static_cast<table::Converted&>(x));r.ready=true;}catch(const std::exception&e){r.error=e.what();}return r;});
       baked={};describeBake(false);setStatus(L"RENDERING THE KEYFRAMES OFFLINE (PRIVATE ENGINE, LIVE SOUND UNTOUCHED)...");SetTimer(window,1,40,nullptr);return;}
     if((mode==1||mode==2)&&(!keyA||!keyB)){setStatus(L"A TO B: SET A AND SET B FROM THE PANEL FIRST",true);return;}o.capture=table::CapturePoint(std::clamp(int(SendMessageW(bakeCapture,CB_GETCURSEL,0,0)),0,3));State patch=owner.read();auto users=owner.readAssets?owner.readAssets():table::Document{};
@@ -405,9 +411,9 @@ private:
     bool ab=abMode();
     for(HWND c:{bakeNote,bakeFrames,bakeLevel,bakePhase,bakeMode})EnableWindow(c,!busy);EnableWindow(bakeTime,!busy&&!ab);
     bool list=listMode();
-    for(int id:{IdBakeSetA,IdBakeSetB}){HWND h=GetDlgItem(window,id);EnableWindow(h,!busy&&(ab||(list&&(id==IdBakeSetA?keyList.size()<16:!keyList.empty()))));bool set=id==IdBakeSetA?keyA.has_value():keyB.has_value();
-      if(list)SetWindowTextW(h,id==IdBakeSetA?L"ADD PANEL":L"CLEAR");else SetWindowTextW(h,id==IdBakeSetA?(set?L"A: SET":L"SET A"):(set?L"B: SET":L"SET B"));InvalidateRect(h,nullptr,FALSE);}EnableWindow(bakeCapture,!busy&&table::bake::tapAvailable);EnableWindow(GetDlgItem(window,IdBakeDc),!busy);EnableWindow(GetDlgItem(window,IdBake),!busy);
-    EnableWindow(GetDlgItem(window,IdBakeCancel),!busy&&(baked.ready||!baked.error.empty()));EnableWindow(GetDlgItem(window,IdBakeCompare),!busy&&baked.ready&&!baked.diff.empty());
+    for(int id:{IdBakeSetA,IdBakeSetB}){HWND h=GetDlgItem(window,id);EnableWindow(h,!busy&&(ab||(list&&keyList.size()<16)));bool set=id==IdBakeSetA?keyA.has_value():keyB.has_value();
+      if(list)SetWindowTextW(h,id==IdBakeSetA?L"ADD PANEL":L"ADD FILE...");else SetWindowTextW(h,id==IdBakeSetA?(set?L"A: SET":L"SET A"):(set?L"B: SET":L"SET B"));InvalidateRect(h,nullptr,FALSE);}EnableWindow(bakeCapture,!busy&&table::bake::tapAvailable);EnableWindow(GetDlgItem(window,IdBakeDc),!busy);EnableWindow(GetDlgItem(window,IdBake),!busy);
+    EnableWindow(GetDlgItem(window,IdBakeCancel),!busy&&(baked.ready||!baked.error.empty()||(list&&!keyList.empty())));SetWindowTextW(GetDlgItem(window,IdBakeCancel),list?L"CLEAR":L"CANCEL");EnableWindow(GetDlgItem(window,IdBakeCompare),!busy&&baked.ready&&!baked.diff.empty());
     wchar_t label[64];swprintf_s(label,L"STORE IN USER %d",target+1);HWND go=GetDlgItem(window,IdBakeStore);SetWindowTextW(go,label);EnableWindow(go,bakeReady());
     for(int id:{IdBakeDc,IdBake,IdBakeCancel,IdBakeCompare,IdBakeStore})InvalidateRect(GetDlgItem(window,id),nullptr,FALSE);
     if(status){auto users=owner.readAssets?owner.readAssets():table::Document{};
@@ -464,9 +470,12 @@ private:
   void paintBake(HDC dc){
     const auto&s=style();auto lines=bakeReport();
     if(lines.empty()&&listMode()){text(dc,programmerGrid::canvasLine(0),L"KEYFRAMES  -  ONE TABLE THAT MORPHS THROUGH SEVERAL PANELS",s.primaryText,DT_LEFT,0);
-      if(keyList.empty())text(dc,programmerGrid::canvasLine(1),L"LOAD A PRESET, PRESS ADD PANEL; REPEAT FOR EACH KEYFRAME, THEN BAKE.",s.readoutText,DT_LEFT,0);
-      for(size_t i=0;i<keyList.size()&&i<7;++i){int differs=0;if(i)for(int k=0;k<Count;++k)differs+=keyList[i][k]!=keyList[i-1][k];
-        wchar_t t[128];if(i)swprintf_s(t,L"KEY %d   PANEL %d   -  %d CONTROLS DIFFER FROM KEY %d",int(i+1),int(i+1),differs,int(i));else swprintf_s(t,L"KEY 1   PANEL 1");
+      if(keyList.empty())text(dc,programmerGrid::canvasLine(1),L"ADD PANEL TAKES THE CURRENT PANEL (LOAD A PRESET FIRST); ADD FILE... TAKES A RECORDING. THEN BAKE.",s.readoutText,DT_LEFT,0);
+      for(size_t i=0;i<keyList.size()&&i<7;++i){const auto&key=keyList[i];wchar_t t[160];
+        if(!key.panel)swprintf_s(t,L"KEY %d   RECORDING   %s",int(i+1),upper(key.file.filename().wstring()).c_str());
+        else{int differs=0,prev=-1;for(int j=int(i)-1;j>=0;--j)if(keyList[size_t(j)].panel){prev=j;break;}
+          if(prev>=0){for(int k=0;k<Count;++k)differs+=key.state[k]!=keyList[size_t(prev)].state[k];swprintf_s(t,L"KEY %d   PANEL   -  %d CONTROLS DIFFER FROM KEY %d",int(i+1),differs,prev+1);}
+          else swprintf_s(t,L"KEY %d   PANEL",int(i+1));}
         text(dc,programmerGrid::canvasLine(int(i)+1),i==6&&keyList.size()>7?std::wstring(L"... ")+std::to_wstring(keyList.size()-6)+L" MORE":std::wstring(t),s.readoutText,DT_LEFT,0);}
       if(baking.valid())text(dc,programmerGrid::canvasLine(std::min<int>(8,int(keyList.size())+2)),L"RENDERING...",s.readoutText,DT_LEFT,0);return;}
     if(lines.empty()){text(dc,programmerGrid::canvasLine(0),L"PATCH TO TABLE",s.primaryText,DT_LEFT,0);
@@ -571,11 +580,15 @@ private:
         s.layoutChoice=(recordingRow&&i==2?1:i)+1;startAnalysis(std::move(s));}return;
       case IdCancel:session={};describeImport();return;
       case IdImport:startImport();return;
-      case IdBake:startBake();return;case IdBakeStore:storeBake();return;case IdBakeCancel:baked={};bakeCompare=false;describeBake();return;case IdBakeCompare:bakeCompare=!bakeCompare;describeBake();InvalidateRect(window,nullptr,FALSE);return;
+      case IdBake:startBake();return;case IdBakeStore:storeBake();return;case IdBakeCancel:if(listMode()&&!baked.ready&&baked.error.empty())keyList.clear();baked={};bakeCompare=false;describeBake();InvalidateRect(window,nullptr,FALSE);return;case IdBakeCompare:bakeCompare=!bakeCompare;describeBake();InvalidateRect(window,nullptr,FALSE);return;
       case IdBakeDc:bakeDc=!bakeDc;InvalidateRect(from,nullptr,FALSE);return;
       case IdBakeMode:if(code==CBN_SELCHANGE){describeBake();InvalidateRect(window,nullptr,FALSE);}return;
-      case IdBakeSetA:case IdBakeSetB:if(listMode()){if(id==IdBakeSetA)keyList.push_back(owner.read());else keyList.clear();describeBake(false);InvalidateRect(window,nullptr,FALSE);
-          setStatus(L"KEYFRAMES: "+std::to_wstring(keyList.size())+(id==IdBakeSetA?L" PANELS  |  LOAD THE NEXT PRESET, THEN ADD PANEL AGAIN":L" PANELS"));return;}
+      case IdBakeSetA:case IdBakeSetB:if(listMode()){
+          if(id==IdBakeSetA){UiKey k;k.state=owner.read();keyList.push_back(k);}
+          else{wchar_t path[32768]{};OPENFILENAMEW d{sizeof d};d.hwndOwner=window;d.lpstrFilter=L"WAVE files\0*.wav\0\0";d.lpstrFile=path;d.nMaxFile=32768;d.Flags=OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST;
+            if(!GetOpenFileNameW(&d))return;addKeyFile(path);}
+          describeBake(false);InvalidateRect(window,nullptr,FALSE);
+          setStatus(L"KEYFRAMES: "+std::to_wstring(keyList.size())+L"  |  ADD A PANEL (LOAD A PRESET FIRST) OR A RECORDING, THEN BAKE");return;}
         (id==IdBakeSetA?keyA:keyB)=owner.read();describeBake(false);
         setStatus(id==IdBakeSetA?L"A SET FROM THE CURRENT PANEL  |  CHANGE THE PANEL, THEN SET B":L"B SET FROM THE CURRENT PANEL  |  PRESS BAKE");return;
     }

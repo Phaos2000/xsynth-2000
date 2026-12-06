@@ -104,12 +104,15 @@ inline KeyframeResult bakeKeyframes(const State&a,const State&b,const Document&u
   return r;
 }
 
-// Preset keyframes (design §13.4, §14 items 1-2, 6): one table that morphs
-// through several patches. Each patch gives one cycle at its amp-envelope peak;
-// each is aligned to the previous one (whole-table alignment), keyframes sit at
-// even frame positions, and the frames between neighbours are the waveform
-// morph. Fewer than 5 frames per segment is refused, fewer than 9 noted.
-inline KeyframeResult bakeKeyframeList(const std::vector<State>&keys,const Document&users,const KeyframeOptions&o,const ResynthControl&control={}){
+// Keyframe lists (design §13.4, §13.5, §14 items 1-2, 6, 8): one table that
+// morphs through several sources. A source is a panel (one cycle at its
+// amp-envelope peak) or a recording (resynthesized to one cycle, averaging 16
+// cycles of its voiced part, harmonics only). Recordings are matched in level
+// to the panels (or to each other). Each key is aligned to the previous one,
+// keys sit at even frame positions, and the frames between neighbours are the
+// waveform morph. Fewer than 5 frames per segment is refused, under 9 noted.
+struct KeySource {bool panel=true;State state{};std::vector<float>mono;double rate=48000;};
+inline KeyframeResult bakeKeySources(const std::vector<KeySource>&keys,const Document&users,const KeyframeOptions&o,const ResynthControl&control={}){
   using namespace resynth;
   const int K=int(keys.size()),F=std::clamp(o.frames,2,analyze::MaxFrames),M=o.length,H=M/2-1;
   if(K<2)throw std::runtime_error("Add at least two keyframes");
@@ -117,19 +120,33 @@ inline KeyframeResult bakeKeyframeList(const std::vector<State>&keys,const Docum
   int shortest=F;for(int i=1;i<K;++i)shortest=std::min(shortest,at[size_t(i)]-at[size_t(i-1)]+1);
   if(shortest<5)throw std::runtime_error("Too few frames for this many keyframes: each segment needs at least 5");
   std::vector<std::vector<Complex>>cycles;cycles.reserve(size_t(K));
-  for(int i=0;i<K;++i){check(control,float(i)/float(K));cycles.push_back(keyframe::peakCycle(keys[size_t(i)],users,o,control));
-    if(i)rotate(cycles.back(),M,H,alignment(cycles.back(),cycles[size_t(i-1)],M,H));}
+  auto power=[&](const std::vector<Complex>&X){double e=0;for(int k=1;k<=H;++k)e+=std::norm(X[size_t(k)]);return e;};
+  double panelPower=0;int panels=0,sounds=0;
+  for(int i=0;i<K;++i){check(control,float(i)/float(K));const auto&k=keys[size_t(i)];
+    if(k.panel){cycles.push_back(keyframe::peakCycle(k.state,users,o,control));panelPower+=power(cycles.back());++panels;}
+    else{ResynthOptions r;r.frames=1;r.length=M;r.average=8;r.removeDC=true;auto c=resynthesize(k.mono,k.rate,r,control);
+      std::vector<Complex>X(c.samples.begin(),c.samples.end());convert::fft(X,false);cycles.push_back(std::move(X));++sounds;}}
+  // Level: recordings take the panels' mean power, or the first recording's.
+  double target=panels?panelPower/panels:0;
+  for(int i=0;i<K;++i)if(!keys[size_t(i)].panel){double p=power(cycles[size_t(i)]);if(!(p>0))throw std::runtime_error("A recording has no tonal part");
+    if(!(target>0))target=p;double g=std::sqrt(target/p);for(auto&z:cycles[size_t(i)])z*=g;}
+  for(int i=1;i<K;++i)rotate(cycles[size_t(i)],M,H,alignment(cycles[size_t(i)],cycles[size_t(i-1)],M,H));
   std::vector<float>out(size_t(F)*size_t(M));float peak=0;
   for(int f=0;f<F;++f){int seg=0;while(seg<K-2&&f>at[size_t(seg+1)])++seg;
     double t=double(f-at[size_t(seg)])/std::max(1,at[size_t(seg+1)]-at[size_t(seg)]);auto X=morphSpectrum(cycles[size_t(seg)],cycles[size_t(seg+1)],t);
-    X[size_t(M/2)]=0;X[0]=X[0].real();for(int k=1;k<M/2;++k)X[size_t(M-k)]=std::conj(X[size_t(k)]);convert::fft(X,true);
+    X[size_t(M/2)]=0;X[0]=0;for(int k=1;k<M/2;++k)X[size_t(M-k)]=std::conj(X[size_t(k)]);convert::fft(X,true);
     for(int i=0;i<M;++i){float v=float(X[size_t(i)].real());out[size_t(f)*M+size_t(i)]=v;peak=std::max(peak,std::abs(v));}}
   if(!(peak>0))throw std::runtime_error("Keyframes are silent");
   KeyframeResult r;if(peak>1){r.gain=1/peak;r.peakFitted=true;for(auto&v:out)v*=r.gain;}
   r.samples=std::move(out);r.length=M;r.frames=F;r.resampled=true;
-  r.summary=std::to_string(K)+" keyframes at their amp-envelope peaks, waveform morph between neighbours";
+  auto count=[](int n,const char*one,const char*many){return std::to_string(n)+" "+(n==1?one:many);};
+  r.summary=std::to_string(K)+" keyframes ("+count(panels,"panel","panels")+", "+count(sounds,"recording","recordings")+"), waveform morph between neighbours";
+  if(sounds)r.summary+="; recordings level-matched";
   r.details=std::to_string(F)+" frames x "+std::to_string(M)+" samples; "+r.summary;
   if(shortest<9)r.details+="; fewer than 9 frames per segment can sound stepped";
   return r;
+}
+inline KeyframeResult bakeKeyframeList(const std::vector<State>&keys,const Document&users,const KeyframeOptions&o,const ResynthControl&control={}){
+  std::vector<KeySource>k;for(const auto&s:keys){KeySource x;x.state=s;k.push_back(std::move(x));}return bakeKeySources(k,users,o,control);
 }
 }} // namespace xs::table
