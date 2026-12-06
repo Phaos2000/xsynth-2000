@@ -620,7 +620,7 @@ struct Editor::Impl {
       if(destination&&result==destinationMenu::OffCommand){
         // Disconnect through the existing OFF source representation. Preserve
         // the last target/amount for re-enabling; no new saved destination ID.
-        for(int sourceId:{SourceExtensionFirst+slot,matrixId(slot)}){owner->begin(sourceId);edit(sourceId,0);owner->end(sourceId);}return;
+        writeSource([&](int p,double v){owner->begin(p);edit(p,v);owner->end(p);},slot,0);return;
       }
       chosen=int(result)-1;
     }
@@ -1352,7 +1352,7 @@ struct Editor::Impl {
     }
     for(int i=0;i<Count;++i) {
       if(i==30||i==31||i==AllNotesOff||i==AllSoundsOff||i==Pressure)continue;
-      if(transaction && (legacyDestination(i)||expandedDestination(i)||(i>=DetuneRouteFirst&&i<PreFourLfoCount)||matrixSource(i)||sourceExtension(i)))continue;
+      if(transaction && (legacyDestination(i)||expandedDestination(i)||(i>=DetuneRouteFirst&&i<PreFourLfoCount)||matrixSource(i)||sourceExtension(i)||arpSourceExtension(i)))continue;
       owner->begin(i);edit(i,patch[i]);owner->end(i);
     }
     // Only the active representation becomes a host automation edit. Inactive
@@ -1362,7 +1362,7 @@ struct Editor::Impl {
         patch[ExpandedDestinationFirst+slot]>0?ExpandedDestinationFirst+slot:legacyDestinationId(slot);
       owner->begin(id);edit(id,patch[id]);owner->end(id);
     }
-    if(transaction)for(int slot=0;slot<MatrixSlots;++slot){int id=patch[SourceExtensionFirst+slot]>0?SourceExtensionFirst+slot:matrixId(slot);owner->begin(id);edit(id,patch[id]);owner->end(id);}
+    if(transaction)for(int slot=0;slot<MatrixSlots;++slot){int id=patch[ArpSourceFirst+slot]>0?ArpSourceFirst+slot:patch[SourceExtensionFirst+slot]>0?SourceExtensionFirst+slot:matrixId(slot);owner->begin(id);edit(id,patch[id]);owner->end(id);}
     return true;
   }
   void importDssi() {

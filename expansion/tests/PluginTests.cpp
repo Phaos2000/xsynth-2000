@@ -322,10 +322,10 @@ int main(int argc, char **argv) {
       auto legacy=[&]{changes.addParameterData(xs::hostId(sourceId),point)->addPoint(0,source<11?source/10.:.1,point);};
       auto ext=[&]{changes.addParameterData(xs::hostId(extension),point)->addPoint(0,source<11?1.:(source-10)/3.,point);};
       auto arp=[&]{changes.addParameterData(xs::hostId(xs::ArpSourceFirst+slot),point)->addPoint(0,(source-13)/2.,point);};
-      if(source<11){if(order){legacy();ext();}else{ext();legacy();}}else if(source<14)ext();else arp();
+      if(source<11){if(order){legacy();ext();}else{ext();legacy();}}else if(source<14)ext();else {auto clearExt=[&]{changes.addParameterData(xs::hostId(extension),point)->addPoint(0,0.,point);};if(order){arp();clearExt();}else{clearExt();arp();}}
       float l[32]{},r[32]{};float *channels[]={l,r};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;ProcessData data{};data.numSamples=32;data.symbolicSampleSize=kSample32;data.numOutputs=1;data.outputs=&bus;data.inputParameterChanges=&changes;check(processor->process(data)==kResultOk,"Source queue processing");
       MemoryStream saved;component->getState(&saved);xs::State actual{};check(xs::decode(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),actual),"Source queue state");check(xs::effectiveSource(actual,slot)==source,"Historical source /10 or extension precedence changed");
-      controller->setParamNormalized(xs::hostId(extension),1);controller->setParamNormalized(xs::hostId(sourceId),.1);check(controller->getParamNormalized(xs::hostId(extension))==0,"Controller source takeover");processor->setProcessing(false);component->setActive(false);
+      controller->setParamNormalized(xs::hostId(extension),1);controller->setParamNormalized(xs::hostId(xs::ArpSourceFirst+slot),1);controller->setParamNormalized(xs::hostId(sourceId),.1);check(controller->getParamNormalized(xs::hostId(extension))==0&&controller->getParamNormalized(xs::hostId(xs::ArpSourceFirst+slot))==0,"Controller source takeover");processor->setProcessing(false);component->setActive(false);
     }
     std::cout<<"PASS public source queues: 12 slots x 16 sources, both insertion orders, historical /10 writes take precedence including repeats\n";
     {

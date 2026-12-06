@@ -527,7 +527,7 @@ foreach(xsynth_wave_test edit_data:EditorDataTests themed_menu:ThemedMenuTests r
 endforeach()
 # ARP: arpeggiator engine (arp) and chord memory (arp_chords) share this loop.
 # MORPH: snapshot morph engine/MRPH (morph), editor page (morph_ui), MORPH -> TABLE bake (morph_bake); preset mutation laws (mutate) and its render guard (mutate_guard).
-foreach(xsynth_morph_test morph:MorphTests morph_bake:MorphBakeTests mutate:MutateTests mutate_guard:MutateGuardTests arp:ArpTests arp_chords:ArpChordTests)
+foreach(xsynth_morph_test morph:MorphTests morph_bake:MorphBakeTests mutate:MutateTests mutate_guard:MutateGuardTests arp:ArpTests arp_chords:ArpChordTests arp_sources:ArpSourceTests)
  string(REPLACE ":" ";" xsynth_morph_pair ${xsynth_morph_test})
  list(GET xsynth_morph_pair 0 xsynth_morph_name)
  list(GET xsynth_morph_pair 1 xsynth_morph_source)

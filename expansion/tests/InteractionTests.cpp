@@ -225,7 +225,7 @@ int main(int argc, char **argv) {
           pump();
           check(popupCalls == calls + 1, "Popup open required extra click");
           check(state[18] == before[18], "EG2 Release click-through");
-          auto related=[&](int id){return id==c.id || (lfoBase(c.id)==LfoPhase&&id==lfoFeature(lfoOwner(c.id),4)) || (legacyDestination(c.id)&&(id==ExpandedDestinationFirst+matrixSlot(c.id)||id==DetuneRouteFirst+matrixSlot(c.id))) || (matrixDestination(c.id)&&(id==PositionRouteFirst+matrixSlot(c.id)||id==BFilterRouteFirst+matrixSlot(c.id)||id==SustainRouteFirst+matrixSlot(c.id)||id==LfoTargetFirst+matrixSlot(c.id))) || (c.id==26&&id==LfoRandom) || (matrixSource(c.id)&&id==SourceExtensionFirst+matrixSlot(c.id));};
+          auto related=[&](int id){return id==c.id || (lfoBase(c.id)==LfoPhase&&id==lfoFeature(lfoOwner(c.id),4)) || (legacyDestination(c.id)&&(id==ExpandedDestinationFirst+matrixSlot(c.id)||id==DetuneRouteFirst+matrixSlot(c.id))) || (matrixDestination(c.id)&&(id==PositionRouteFirst+matrixSlot(c.id)||id==BFilterRouteFirst+matrixSlot(c.id)||id==SustainRouteFirst+matrixSlot(c.id)||id==LfoTargetFirst+matrixSlot(c.id))) || (c.id==26&&id==LfoRandom) || (matrixSource(c.id)&&(id==SourceExtensionFirst+matrixSlot(c.id)||id==ArpSourceFirst+matrixSlot(c.id)));};
           for (int id = 0; id < Count; ++id)
             if (!related(id))check(state[id] == before[id], "Popup affected unrelated control");
           for (int p : changed)
@@ -275,44 +275,46 @@ int main(int argc, char **argv) {
         }
       }
       {auto tab=lfoTabs::bounds(0);scaledClick(tab.x+tab.w/2,tab.y+48+tab.h/2);}
-      const int identities[]={0,1,11,12,13,2,3,4,5,6,7,8,9,10};
-      for(int slot=0;slot<12;++slot)for(int display=0;display<14;++display){
-        auto c=matrixControls()[slot*3];int id=c.id,extension=SourceExtensionFirst+slot;
+      const int identities[]={0,1,11,12,13,2,3,4,5,6,7,8,9,10,14,15};
+      static_assert(sizeof identities/sizeof *identities==SourceCount);
+      for(int slot=0;slot<12;++slot)for(int display=0;display<SourceCount;++display){
+        auto c=matrixControls()[slot*3];int id=c.id,extension=SourceExtensionFirst+slot,arpExtension=ArpSourceFirst+slot;
         int current=effectiveSource(state,slot);expectedSourcePosition=0;
         while(identities[expectedSourcePosition]!=current)++expectedSourcePosition;
         auto before=state;popupChoice=display+1;injectPointer=true;
         scaledClick(c.x+c.w/2,c.y+48+8,display%2);pump();injectPointer=false;popupChoice=-999;expectedSourcePosition=-1;
         int source=identities[display];check(effectiveSource(state,slot)==source,"Displayed source selected wrong internal identity");
-        if(source<11)check(state[id]==source/10.&&state[extension]==0,"Historical source encoding changed");
-        else check(state[extension]==(source-10)/3.,"Extended LFO source encoding changed");
-        for(int p=0;p<Count;++p)if(p!=id&&p!=extension)check(state[p]==before[p],"Source menu edited unrelated state");
+        if(source<11)check(state[id]==source/10.&&state[extension]==0&&state[arpExtension]==0,"Historical source encoding changed");
+        else if(source<14)check(state[extension]==(source-10)/3.&&state[arpExtension]==0,"Extended LFO source encoding changed");
+        else check(state[arpExtension]==(source-13)/2.&&state[extension]==0,"Arp source encoding changed");
+        for(int p=0;p<Count;++p)if(p!=id&&p!=extension&&p!=arpExtension)check(state[p]==before[p],"Source menu edited unrelated state");
         auto wheel=[&](int delta){POINT point{int((c.x+c.w/2)*scale),int((c.y+48+8)*scale)};ClientToScreen(w,&point);SendMessageW(w,WM_MOUSEWHEEL,MAKEWPARAM(0,short(delta)),MAKELPARAM(point.x,point.y));};
-        wheel(-120);check(effectiveSource(state,slot)==identities[std::min(13,display+1)],"Source wheel does not follow displayed order");
-        if(display<13){wheel(120);check(effectiveSource(state,slot)==source,"Source wheel reverse mapping");}
+        wheel(-120);check(effectiveSource(state,slot)==identities[std::min(SourceCount-1,display+1)],"Source wheel does not follow displayed order");
+        if(display<SourceCount-1){wheel(120);check(effectiveSource(state,slot)==source,"Source wheel reverse mapping");}
       }
     }
 
     int clearChecks=0;
     for(int percent:{100,125,150,200}){double scale=percent/100.;editor.resize(xs::NativeWidth*percent/100,568*percent/100);
       for(int slot=0;slot<12;++slot)for(int source=0;source<SourceCount;++source){
-        state=defaults();document.matrixTargets[slot]=0;if(source<LegacySourceCount)state[matrixId(slot)]=source/10.;else state[SourceExtensionFirst+slot]=(source-10)/3.;state[matrixId(slot,2)]=.91;
-        auto c=matrixControls()[slot*3+1];auto before=state;auto expected=state;expected[matrixId(slot)]=0;expected[SourceExtensionFirst+slot]=0;
-        expectedDestination=displayedDestination(slot);expectedDestinationOff=false;popupChoice=DestinationCount+1;
+        state=defaults();document.matrixTargets[slot]=0;if(source<LegacySourceCount)state[matrixId(slot)]=source/10.;else if(source<14)state[SourceExtensionFirst+slot]=(source-10)/3.;else state[ArpSourceFirst+slot]=(source-13)/2.;state[matrixId(slot,2)]=.91;
+        auto c=matrixControls()[slot*3+1];auto before=state;auto expected=state;expected[matrixId(slot)]=0;expected[SourceExtensionFirst+slot]=0;expected[ArpSourceFirst+slot]=0;
+        expectedDestination=displayedDestination(slot);expectedDestinationOff=false;popupChoice=destinationMenu::OffCommand;
         click(w,int((c.x+c.w/2)*scale),int((c.y+48+8)*scale));pump();check(state==expected&&effectiveSource(state,slot)==0,"Destination Off must disable only its source and extension");
         expectedDestinationOff=false;popupChoice=0;click(w,int((c.x+c.w/2)*scale),int((c.y+48+8)*scale));pump();check(state==expected,"Cancelled Off menu changed route");
         expectedDestination=-1;expectedDestinationOff=false;popupChoice=-999;++clearChecks;
       }
     }
     check(clearChecks==12*SourceCount*4,"Missing destination Off clear coverage");
-    std::cout<<"PASS "<<clearChecks<<" destination Off clears/cancel/labels across12 routes,14 sources,4 scales; target/amount/state encoding preserved\n";
+    std::cout<<"PASS "<<clearChecks<<" destination Off clears/cancel/labels across12 routes,16 sources,4 scales; target/amount/state encoding preserved\n";
     pointerScale=1;editor.resize(xs::NativeWidth,568);
     int preservedModifierOffChecks=0;
-    for(int slot=0;slot<MatrixSlots;++slot)for(int target=LfoModifierDestinationFirst;target<DestinationCount;++target){state=defaults();document.matrixTargets[slot]=uint8_t(target);state[matrixId(slot)]=.1;state[matrixId(slot,2)]=.91;auto before=state;auto c=matrixControls()[slot*3+1];expectedDestinationOff=false;expectedDestination=target;popupChoice=DestinationCount+1;click(w,c.x+c.w/2,c.y+48+8);pump();popupChoice=-999;expectedDestination=-1;if(!(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target))std::cerr<<"preserve-off slot="<<slot<<" target="<<target<<" source="<<effectiveSource(state,slot)<<" amount="<<state[matrixId(slot,2)]<<" saved="<<int(document.matrixTargets[slot])<<" shown="<<displayedDestination(slot)<<"\\n";check(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target,"Destination Off erased a new modifier target or amount");++preservedModifierOffChecks;}
+    for(int slot=0;slot<MatrixSlots;++slot)for(int target=LfoModifierDestinationFirst;target<DestinationCount;++target){state=defaults();document.matrixTargets[slot]=uint8_t(target);state[matrixId(slot)]=.1;state[matrixId(slot,2)]=.91;auto before=state;auto c=matrixControls()[slot*3+1];expectedDestinationOff=false;expectedDestination=target;popupChoice=destinationMenu::OffCommand;click(w,c.x+c.w/2,c.y+48+8);pump();popupChoice=-999;expectedDestination=-1;if(!(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target))std::cerr<<"preserve-off slot="<<slot<<" target="<<target<<" source="<<effectiveSource(state,slot)<<" amount="<<state[matrixId(slot,2)]<<" saved="<<int(document.matrixTargets[slot])<<" shown="<<displayedDestination(slot)<<"\\n";check(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target,"Destination Off erased a new modifier target or amount");++preservedModifierOffChecks;}
     std::cout<<"PASS "<<preservedModifierOffChecks<<" destination Off operations preserve all 16 modifier targets across all 12 routes\n";
-    check(sourceMenuChecks==12*14*4,"Not all source choices/slots/scales inspected");
+    check(sourceMenuChecks==12*SourceCount*4,"Not all source choices/slots/scales inspected");
     check(lfoShapeMenuChecks==4*8*4*4,"Not all LFO shapes/tabs/scales inspected");
     std::cout<<"PASS all 8 LFO shapes: every starting shape, forward/backward clamping, menu/wheel coherence, 4 LFOs x 4 scales; unrelated state preserved\n";
-    std::cout<<"PASS exact Source menu order/checkmarks and all 14 identities on 12 slots at 4 scales; stable /10 and LFO extension encoding; forward/reverse wheel mapping\n";
+    std::cout<<"PASS exact Source menu order/checkmarks and all 16 identities on 12 slots at 4 scales; stable /10, LFO and arp extension encoding; forward/reverse wheel mapping\n";
     // Exhaust every ordinary discrete field and every matrix destination, using
     // the actual editor event path. Painted border pixels are valid targets too.
     long long directionChecks=0;

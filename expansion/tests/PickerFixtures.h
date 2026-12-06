@@ -101,9 +101,10 @@ inline BOOL WINAPI fixtureMenu(HMENU menu, UINT flags, int, int, int, HWND owner
       ++lfoShapeMenuChecks;
     }
     if(expectedSourcePosition>=0){
-      const char*labels[]={"Off","LFO 1","LFO 2","LFO 3","LFO 4","EG1","EG2","Velocity","Key","Mod Wheel","Pressure","Pitch Bend","Note Random","Constant"};
-      check(GetMenuItemCount(menu)==14,"Source menu count");
-      for(int i=0;i<14;++i){char label[96]{};GetMenuStringA(menu,i,label,sizeof(label),MF_BYPOSITION);
+      const char*labels[]={"Off","LFO 1","LFO 2","LFO 3","LFO 4","EG1","EG2","Velocity","Key","Mod Wheel","Pressure","Pitch Bend","Note Random","Constant","Arp Mod A","Arp Mod B"};
+      static_assert(sizeof(labels)/sizeof(*labels)==xs::SourceCount);
+      check(GetMenuItemCount(menu)==xs::SourceCount,"Source menu count");
+      for(int i=0;i<xs::SourceCount;++i){char label[96]{};GetMenuStringA(menu,i,label,sizeof(label),MF_BYPOSITION);
         check(std::string(label)==labels[i]&&GetMenuItemID(menu,i)==UINT(i+1),"Source menu displayed order/command");
         check(bool(GetMenuState(menu,i,MF_BYPOSITION)&MF_CHECKED)==(i==expectedSourcePosition),"Source menu checked item mapping");}
       ++sourceMenuChecks;
