@@ -469,7 +469,7 @@ private:
     for(int x:{a,b}){RECT m{x-z(1),r.y,x+z(1)+1,r.y+r.h};FillRect(dc,&m,h);}
     SelectObject(dc,old);
     wchar_t t[96];swprintf_s(t,L"REGION %.2f - %.2f S",session.regionStart,session.regionEnd);
-    text(dc,{overviewRect().x,overviewRect().y-programmerGrid::LineH,overviewRect().w,programmerGrid::LineH},t,mix(s.fieldFace,s.readoutText,.6),DT_RIGHT,0);}
+    text(dc,{overviewRect().x,overviewRect().y-programmerGrid::LineH,overviewRect().w-z(8),programmerGrid::LineH},t,mix(s.fieldFace,s.readoutText,.6),DT_RIGHT|DT_NOCLIP,0);}
   void paintStack(HDC dc,const table::Converted&c,size_t lineCount,int reserve=0){
     int shown=std::min(c.frames,24);Rect p=zr(programmerGrid::plot());
     int top=p.y+z(programmerGrid::LineH)*int(std::min<size_t>(lineCount,8))+z(8),bottom=p.y+p.h-z(4)-z(reserve);if(bottom-top<z(40))return;
@@ -683,16 +683,16 @@ public:
       channel=child(L"COMBOBOX",L"",IdChannel,cell(0,2,ToolsY),I);add(channel,{L"CH: AVERAGE",L"CH: LEFT",L"CH: RIGHT"});
       child(L"BUTTON",L"DC: REMOVE",IdDc,cell(2,2,ToolsY),I);level=child(L"COMBOBOX",L"",IdLevel,cell(4,2,ToolsY),I);add(level,{L"LEVEL: SOURCE",L"LEVEL: FLATTEN"});
       pitch=child(L"COMBOBOX",L"",IdPitch,cell(6,2,ToolsY),I);add(pitch,{L"PITCH: FOLLOW",L"PITCH: LOCK",L"PITCH: OCT -1",L"PITCH: OCT +1"});phase=child(L"COMBOBOX",L"",IdPhase,cell(8,2,ToolsY),I);add(phase,{L"PHASE: ALIGN",L"PHASE: KEEP",L"PHASE: OFF"});
-      frames=child(L"COMBOBOX",L"",IdFrames,cell(10,2,ToolsY),I);add(frames,{L"FRAMES: 8",L"FRAMES: 16",L"FRAMES: 32",L"FRAMES: 64",L"FRAMES: 128",L"FRAMES: 256",L"FRAMES: AUTO 64",L"FRAMES: AUTO 256"});SendMessageW(frames,CB_SETCURSEL,3,0);
+      frames=child(L"COMBOBOX",L"",IdFrames,cell(10,2,ToolsY),I);add(frames,{L"FRAMES: 8",L"FRAMES: 16",L"FRAMES: 32",L"FRAMES: 64",L"FRAMES: 128",L"FRAMES: 256",L"AUTO: 64 MAX",L"AUTO: 256 MAX"});SendMessageW(frames,CB_SETCURSEL,3,0);
       for(int i=0;i<3;++i)child(L"BUTTON",L"",IdLayout+i,cell(4*i,4,Command1Y),I);
       const unsigned K=bit(Bake);
       bakeNote=child(L"COMBOBOX",L"",IdBakeNote,cell(0,2,ToolsY),K);add(bakeNote,{L"NOTE: C1",L"NOTE: C2",L"NOTE: C3",L"NOTE: C4",L"NOTE: C5",L"NOTE: C6"},2);
       bakeTime=child(L"COMBOBOX",L"",IdBakeTime,cell(2,2,ToolsY),K);add(bakeTime,{L"TIME: 0.25 S",L"TIME: 0.5 S",L"TIME: 1 S",L"TIME: 2 S",L"TIME: 4 S",L"TIME: 8 S"},3);
-      bakeFrames=child(L"COMBOBOX",L"",IdBakeFrames,cell(4,2,ToolsY),K);add(bakeFrames,{L"FRAMES: 8",L"FRAMES: 16",L"FRAMES: 32",L"FRAMES: 64",L"FRAMES: 128",L"FRAMES: 256",L"FRAMES: AUTO 64",L"FRAMES: AUTO 256"},3);
+      bakeFrames=child(L"COMBOBOX",L"",IdBakeFrames,cell(4,2,ToolsY),K);add(bakeFrames,{L"FRAMES: 8",L"FRAMES: 16",L"FRAMES: 32",L"FRAMES: 64",L"FRAMES: 128",L"FRAMES: 256",L"AUTO: 64 MAX",L"AUTO: 256 MAX"},3);
       child(L"BUTTON",L"DC: REMOVE",IdBakeDc,cell(6,2,ToolsY),K);bakeLevel=child(L"COMBOBOX",L"",IdBakeLevel,cell(8,2,ToolsY),K);add(bakeLevel,{L"LEVEL: SOURCE",L"LEVEL: FLATTEN"});
       bakePhase=child(L"COMBOBOX",L"",IdBakePhase,cell(10,2,ToolsY),K);add(bakePhase,{L"PHASE: ALIGN",L"PHASE: KEEP",L"PHASE: OFF"});
       bakeCapture=child(L"COMBOBOX",L"",IdBakeCapture,cell(0,2,Command1Y),K);child(L"BUTTON",L"FREEZE",IdBakeFreeze,cell(2,2,Command1Y),K);
-      if(table::bake::tapAvailable)add(bakeCapture,{L"CAPTURE: OUTPUT",L"CAPTURE: OSC",L"CAPTURE: FILTER",L"CAPTURE: AMP"});else add(bakeCapture,{L"CAPTURE: OUTPUT"});bakeMode=child(L"COMBOBOX",L"",IdBakeMode,cell(4,4,Command1Y),K);add(bakeMode,{L"MODE: TIMELINE",L"MODE: A>B WAVE",L"MODE: A>B PARAM",L"MODE: KEYFRAMES"});if(XS_MORPH_SWEEP)add(bakeMode,{L"MODE: MORPH SWEEP"});
+      if(table::bake::tapAvailable)add(bakeCapture,{L"TAP: OUTPUT",L"TAP: OSC",L"TAP: FILTER",L"TAP: AMP"});else add(bakeCapture,{L"TAP: OUTPUT"});bakeMode=child(L"COMBOBOX",L"",IdBakeMode,cell(4,4,Command1Y),K);add(bakeMode,{L"MODE: TIMELINE",L"MODE: A>B WAVE",L"MODE: A>B PARAM",L"MODE: KEYFRAMES"});if(XS_MORPH_SWEEP)add(bakeMode,{L"MODE: MORPH SWEEP"});
       child(L"BUTTON",L"SET A",IdBakeSetA,cell(8,2,Command1Y),K);child(L"BUTTON",L"SET B",IdBakeSetB,cell(10,2,Command1Y),K);
       child(L"BUTTON",L"BAKE",IdBake,cell(0,4,Command2Y),K);child(L"BUTTON",L"CANCEL",IdBakeCancel,cell(4,2,Command2Y),K);child(L"BUTTON",L"COMPARE",IdBakeCompare,cell(6,2,Command2Y),K);child(L"BUTTON",L"STORE IN USER",IdBakeStore,cell(8,4,Command2Y),K);
       child(L"BUTTON",L"CHOOSE FILE...",IdChoose,cell(0,4,Command2Y),I);child(L"BUTTON",L"CANCEL",IdCancel,cell(4,2,Command2Y),I);child(L"BUTTON",L"IMPORT NOISE",IdImportNoise,cell(6,2,Command2Y),I);child(L"BUTTON",L"IMPORT",IdImport,cell(8,4,Command2Y),I);
