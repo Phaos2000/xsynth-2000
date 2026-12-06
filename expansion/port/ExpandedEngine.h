@@ -648,13 +648,13 @@ class Engine : public LegacyEngine {
     float cutoff;
     if(!hzLaw){
       cutoff=tracked*(p[21]+v.egFilter[0]*envSource1+v.egFilter[1]*envSource2)*
-      std::max(0.f,1+filterLfo)*(destinations[8]!=0?std::exp2(destinations[8]*4):1.f)*wheelClose(state[31]);
+      std::max(0.f,1+filterLfo)*(destinations[8]!=0?std::exp2(destinations[8]*4):1.f);
       if(bFollow){v.followAdd=v.egFilter[0]*envSource1+v.egFilter[1]*envSource2;v.followMul=std::max(0.f,1+filterLfo);}
     }else{
       // HZ law: envelope and LFO move the cutoff in octaves (EG depth 50 = +8 oct,
-      // LFO depth 1 = +/-4 oct, same scale as the matrix route). The wheel still closes it.
+      // LFO depth 1 = +/-4 oct, same scale as the matrix route). The mod wheel no longer closes the filter by itself (phaos 2026-12-06): it only does what the matrix or MORPH routes.
       v.followAdd=0;v.followMul=std::exp2(.16f*(v.egFilter[0]*envSource1+v.egFilter[1]*envSource2)+4*filterLfo);
-      cutoff=tracked*cutoffBaseA*v.followMul*(destinations[8]!=0?std::exp2(destinations[8]*4):1.f)*wheelClose(state[31]);
+      cutoff=tracked*cutoffBaseA*v.followMul*(destinations[8]!=0?std::exp2(destinations[8]*4):1.f);
     }
     cutoff=std::clamp(cutoff,0.f,.49f*sr);
     updateFilterSteps(v,cutoff,destinations[9]);
