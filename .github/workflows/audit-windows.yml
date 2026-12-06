@@ -38,7 +38,8 @@ jobs:
         run: grep -E ' error (C|LNK)[0-9]+' build.log | sort -u | head -200 || true
       - name: Test
         shell: bash
-        run: ctest --test-dir build -C Release --output-on-failure --timeout 300 > ctest.log 2>&1 || true
+        run: |
+          ctest --test-dir build -C Release --output-on-failure --timeout 300 > ctest.log 2>&1 || true
           grep -E 'tests passed|\*\*\*|Failed|Not Run' ctest.log || true
       - uses: actions/upload-artifact@v4
         if: always()
