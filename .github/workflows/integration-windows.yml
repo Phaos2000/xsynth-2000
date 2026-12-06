@@ -32,8 +32,10 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          ctest --test-dir build -C Release --output-on-failure --timeout 300 > ctest.log 2>&1 || true
+          ctest --test-dir build -C Release -LE pc-only --output-on-failure --timeout 300 > ctest.log 2>&1 || true
           grep -E 'tests passed|\*\*\*|Failed|Not Run' ctest.log || true
+          echo '==== failure output ===='
+          ctest --test-dir build -C Release -LE pc-only --rerun-failed --output-on-failure --timeout 300 2>&1 | grep -vE '^\s*$' | tail -200 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

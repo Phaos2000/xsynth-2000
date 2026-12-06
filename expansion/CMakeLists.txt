@@ -1065,3 +1065,12 @@ if(WIN32 AND XSYNTH_PLUGIN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/artifacts/fli
   target_link_libraries(xsynth_flight_pilot_${flight_enabled} PRIVATE xs_cpu_control_sdk gdiplus comdlg32 shell32 advapi32 xs_cpu_control_assets)
  endforeach()
 endif()
+
+# Tests that need files kept only on the developer PC: licensed DSSI banks, candidate
+# plugin DLLs, and research oracles under artifacts/ and tools/prototype/. CI runs
+# "ctest -LE pc-only"; on the PC they run as usual.
+foreach(pc_only_test dssi_import production_wavetable maximum_user_state sparse_control matrix_edit_sharing eg2_tempo_sync distortion_actual_dll draw_actual_dll)
+  if(TEST ${pc_only_test})
+    set_tests_properties(${pc_only_test} PROPERTIES LABELS pc-only)
+  endif()
+endforeach()
