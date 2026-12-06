@@ -16,6 +16,7 @@
 using namespace xs;
 using namespace xs::presets;
 #ifdef XS_PRESET_PORTABLE_STUBS
+#include "Morph.h"
 // Linux-only stand-ins for DocumentAssets.cpp (Windows SHA-256). CI links the real one.
 namespace xs { namespace documentState {
 std::array<uint8_t, 32> contentHash(int n, int frames, const std::vector<float> &samples) {
@@ -26,9 +27,16 @@ std::array<uint8_t, 32> contentHash(int n, int frames, const std::vector<float> 
 }
 }}
 namespace xs { namespace table {
-std::shared_ptr<const UserTable> prepareUser(std::vector<float> samples, int length, int frames, std::string name, uint32_t sourceRate, uint32_t transforms) {
-  auto t = std::make_shared<UserTable>(); t->playback.length = length; t->playback.frames = frames; t->playback.pcm = std::move(samples);
+std::shared_ptr<const UserTable> prepareUser(std::vector<float> samples, int length, int frames, std::string name, uint32_t sourceRate, uint32_t transforms, std::vector<float> positions) {
+  auto t = std::make_shared<UserTable>(); t->playback.length = length; t->playback.frames = frames; t->playback.pcm = std::move(samples); t->playback.positions = std::move(positions);
   t->name = std::move(name); t->sourceRate = sourceRate; t->transforms = transforms; return t;
+}
+}}
+namespace xs { namespace morph {
+std::vector<uint8_t> encodePayload(const Set &s) { return s.empty() ? std::vector<uint8_t>{} : encode(s); }
+bool decodePayload(const uint8_t *p, size_t n, uint16_t version, std::shared_ptr<const Set> &out) {
+  Set s; if (!decode(p, n, version, s)) { out.reset(); return false; }
+  out = s.empty() ? nullptr : std::make_shared<const Set>(s); return true;
 }
 }}
 #endif
@@ -40,8 +48,8 @@ static Meta sample() {
   m.tags = {"evolving", "dark"}; m.notes = "Wheel opens the swarm. Ünïcode ok."; m.created = "2026-12-06"; m.modified = "2026-12-06"; return m;
 }
 static table::Document withTable(float level) {
-  table::Document doc; std::vector<float> pcm(256 * 2); for (size_t i = 0; i < pcm.size(); ++i) pcm[i] = level * float(std::sin(double(i) * 0.05));
-  doc.slots[3] = table::prepareUser(pcm, 256, 2, "Swarm", 0, 0); return doc;
+  table::Document doc; std::vector<float> pcm(256 * 3); for (size_t i = 0; i < pcm.size(); ++i) pcm[i] = level * float(std::sin(double(i) * 0.05));
+  doc.slots[3] = table::prepareUser(pcm, 256, 3, "Swarm", 0, 0, {0.f, .3f, 1.f}); return doc;
 }
 
 int main() {
@@ -54,7 +62,7 @@ int main() {
       State back; table::Document assets;
       check(decodeDocument(bytes.data(), bytes.size(), back, assets), "document with META decodes");
       Meta m; check(getMeta(assets, m) && m.name == "Dyson Swarm" && m.author == "Phaos" && m.category == Category::Pad && m.tags.size() == 2 && m.notes == sample().notes, "META round trip through encodeDocument/decodeDocument");
-      check(assets.slots[3] && assets.slots[3]->name == "Swarm", "wavetable still loads beside META");
+      check(assets.slots[3] && assets.slots[3]->name == "Swarm" && assets.slots[3]->playback.positions == std::vector<float>({0.f, .3f, 1.f}), "wavetable and its adaptive frame map still load beside META");
       Meta peeked; check(peekMeta(bytes.data(), bytes.size(), peeked) && peeked.id == sample().id, "peekMeta finds META in a real document");
       // Chunk count stays inside what shipped versions accept (META adds no top-level chunk).
       uint32_t chunks = uint32_t(bytes[20]) | (uint32_t(bytes[21]) << 8); check(chunks == 4, "PARM + UMAP + UTBL + EDT only");
