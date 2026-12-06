@@ -24,6 +24,26 @@ void check(bool b, const char *m) {
   if (!b)
     throw std::runtime_error(m);
 }
+// MORPH: counts IComponentHandler2::setDirty (snapshot edits are document edits, not parameter edits).
+class DirtyHandler : public IComponentHandler, public IComponentHandler2 {
+public:
+  int dirty = 0, edits = 0;
+  tresult PLUGIN_API queryInterface(const TUID id, void **out) override {
+    if (FUnknownPrivate::iidEqual(id, IComponentHandler2::iid)) { *out = static_cast<IComponentHandler2 *>(this); return kResultOk; }
+    if (FUnknownPrivate::iidEqual(id, IComponentHandler::iid) || FUnknownPrivate::iidEqual(id, FUnknown::iid)) { *out = static_cast<IComponentHandler *>(this); return kResultOk; }
+    *out = nullptr; return kNoInterface;
+  }
+  uint32 PLUGIN_API addRef() override { return 1; }
+  uint32 PLUGIN_API release() override { return 1; }
+  tresult PLUGIN_API beginEdit(ParamID) override { return kResultOk; }
+  tresult PLUGIN_API performEdit(ParamID, ParamValue) override { ++edits; return kResultOk; }
+  tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
+  tresult PLUGIN_API restartComponent(int32) override { return kResultOk; }
+  tresult PLUGIN_API setDirty(TBool state) override { if (state) ++dirty; return kResultOk; }
+  tresult PLUGIN_API requestOpenEditor(FIDString) override { return kResultOk; }
+  tresult PLUGIN_API startGroupEdit() override { return kResultOk; }
+  tresult PLUGIN_API finishGroupEdit() override { return kResultOk; }
+};
 class EditHandler : public IComponentHandler {
 public:
   int begins = 0, edits = 0, ends = 0;
@@ -303,6 +323,28 @@ int main(int argc, char **argv) {
             "knob drag reaches host");
       check(view->removed() == kResultOk, "remove editor");
       check(GetWindow(parent, GW_CHILD) == nullptr, "native editor cleanup");
+    }
+    { // MORPH: an editor snapshot edit marks the project dirty once; host state restores never do.
+      DirtyHandler dirty; controller->setComponentHandler(&dirty);
+      MemoryStream saved; check(component->getState(&saved) == kResultOk, "saved state");
+      saved.seek(0, IBStream::kIBSeekSet, nullptr); check(controller->setComponentState(&saved) == kResultOk && dirty.dirty == 0, "setComponentState never marks dirty");
+      saved.seek(0, IBStream::kIBSeekSet, nullptr); check(component->setState(&saved) == kResultOk && dirty.dirty == 0, "setState never marks dirty");
+      check(view->attached(parent, kPlatformTypeHWND) == kResultOk, "attach editor (morph)"); check(scaling->setContentScaleFactor(1.f) == kResultOk, "native scale");
+      auto child = GetWindow(parent, GW_CHILD); check(child != nullptr, "native editor window (morph)");
+      auto click = [&](int x, int y) { SendMessageW(child, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y)); SendMessageW(child, WM_LBUTTONUP, 0, MAKELPARAM(x, y)); };
+      click(447, 28);  // header chip: MORPH page
+      click(231, 470); // B: EDIT B
+      check(dirty.dirty == 0, "entering EDIT does not mark dirty");
+      const int edits = dirty.edits;
+      SendMessageW(child, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(39, 93));
+      SendMessageW(child, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(39, 78));
+      SendMessageW(child, WM_LBUTTONUP, 0, MAKELPARAM(39, 78));
+      check(dirty.dirty == 1 && dirty.edits == edits, "snapshot edit marks dirty once and sends no host edit");
+      click(433, 470); // DONE
+      check(view->removed() == kResultOk, "remove editor (morph)");
+      saved.seek(0, IBStream::kIBSeekSet, nullptr); check(controller->setComponentState(&saved) == kResultOk && dirty.dirty == 1, "project reload after edit stays clean");
+      controller->setComponentHandler(nullptr);
+      std::cout << "PASS morph dirty flag: snapshot edits only; setState/setComponentState never\n";
     }
     DestroyWindow(parent);
     scaling->release();

@@ -495,7 +495,7 @@ target_compile_definitions(xsynth_programmer_tests PRIVATE NOMINMAX WIN32_LEAN_A
 target_link_libraries(xsynth_programmer_tests PRIVATE gdiplus comdlg32 shell32 advapi32)
 add_test(NAME wave_programmer COMMAND xsynth_programmer_tests)
 # Wave Programmer phases 2-3e and the EDT editor-data container (portable; xsynth_table_assets links below).
-foreach(xsynth_wave_test edit_data:EditorDataTests themed_menu:ThemedMenuTests preset_document:PresetDocumentTests preset_library:PresetLibraryTests preset_browser:PresetBrowserTests preset_host:PresetEditorHostTests preset_factory:PresetFactoryTests browser_widgets:BrowserWidgetsTests mutate_sheet:PresetMutateSheetTests resynth:ResynthTests bake:BakeTests capture_tap:CaptureTapTests keyframes:KeyframeTests draw_tools:DrawToolsTests table_ops:TableOpsTests noise_table:NoiseTableTests)
+foreach(xsynth_wave_test edit_data:EditorDataTests themed_menu:ThemedMenuTests preset_document:PresetDocumentTests preset_library:PresetLibraryTests preset_browser:PresetBrowserTests preset_host:PresetEditorHostTests preset_factory:PresetFactoryTests browser_widgets:BrowserWidgetsTests mutate_sheet:PresetMutateSheetTests resynth:ResynthTests bake:BakeTests capture_tap:CaptureTapTests keyframes:KeyframeTests draw_tools:DrawToolsTests table_ops:TableOpsTests noise_table:NoiseTableTests adaptive_frames:AdaptiveFramesTests)
  string(REPLACE ":" ";" xsynth_wave_pair ${xsynth_wave_test})
  list(GET xsynth_wave_pair 0 xsynth_wave_name)
  list(GET xsynth_wave_pair 1 xsynth_wave_source)
@@ -507,6 +507,24 @@ foreach(xsynth_wave_test edit_data:EditorDataTests themed_menu:ThemedMenuTests p
  endif()
  add_test(NAME ${xsynth_wave_name} COMMAND xsynth_${xsynth_wave_name}_tests)
 endforeach()
+# MORPH: snapshot morph engine/MRPH (morph), editor page (morph_ui), MORPH -> TABLE bake (morph_bake); preset mutation laws (mutate) and its render guard (mutate_guard).
+foreach(xsynth_morph_test morph:MorphTests morph_bake:MorphBakeTests mutate:MutateTests mutate_guard:MutateGuardTests)
+ string(REPLACE ":" ";" xsynth_morph_pair ${xsynth_morph_test})
+ list(GET xsynth_morph_pair 0 xsynth_morph_name)
+ list(GET xsynth_morph_pair 1 xsynth_morph_source)
+ add_executable(xsynth_${xsynth_morph_name}_tests tests/${xsynth_morph_source}.cpp)
+ target_include_directories(xsynth_${xsynth_morph_name}_tests PRIVATE port)
+ target_compile_definitions(xsynth_${xsynth_morph_name}_tests PRIVATE NOMINMAX)
+ if(MSVC)
+  target_link_options(xsynth_${xsynth_morph_name}_tests PRIVATE /STACK:8388608)
+ endif()
+ add_test(NAME ${xsynth_morph_name} COMMAND xsynth_${xsynth_morph_name}_tests)
+endforeach()
+add_executable(xsynth_morph_ui_tests tests/MorphUiTests.cpp port/Editor.cpp)
+target_include_directories(xsynth_morph_ui_tests PRIVATE port)
+target_compile_definitions(xsynth_morph_ui_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_link_libraries(xsynth_morph_ui_tests PRIVATE gdiplus comdlg32 shell32 advapi32)
+add_test(NAME morph_ui COMMAND xsynth_morph_ui_tests)
 
 # Immutable factory assets and off-thread USER preparation/state hashing.
 add_library(xsynth_table_assets STATIC port/DocumentAssets.cpp port/FactoryAssets.cpp)

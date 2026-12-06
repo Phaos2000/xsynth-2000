@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Original Xsynth (C) 1999 S. J. Brookes.
 #include "ParamText.h"
 #include "Core.h"
+#include "Morph.h"
 #include "NewInstanceDefaults.h"
 #include "OutputProtect.h"
 #include "ProtectState.h"
@@ -59,6 +60,10 @@ struct DenormalGuard {
 };
 class Processor : public AudioEffect {
   xs::Engine engine;
+  xs::morph::Runtime morph; // MORPH layer between host writes and the engine (inert with no snapshots)
+  uint32_t morphNoise=0x6d6f7270;
+  std::atomic<double> morphShown{-1},morphShownY{0};       // live position for the editor (-1 = inactive)
+  std::atomic<int> morphAuditionPoint{-1};  // editor EDIT: snapshot 0..3; HOLD: 4..7 (impulse glide); -1 = live
   xs::protect::Engine protection;
   std::atomic<bool> protectEnabled{true}; // New instances ON; old host states without metadata restore OFF.
   const xs::table::Bank* factory=&xs::table::factoryBank();
@@ -96,7 +101,7 @@ public:
   tresult PLUGIN_API setupProcessing(ProcessSetup &s) override {
     if (!std::isfinite(s.sampleRate) || s.sampleRate < 1)
       return kResultFalse;
-    engine.reset(s.sampleRate);editorTempo.store(120,std::memory_order_relaxed);editorRate.store(s.sampleRate,std::memory_order_relaxed);
+    engine.reset(s.sampleRate);morph.setSampleRate(s.sampleRate);editorTempo.store(120,std::memory_order_relaxed);editorRate.store(s.sampleRate,std::memory_order_relaxed);
     // Bounded recovery avoids a long exponential attenuation tail after a rare peak.
     protection.prepare(s.sampleRate,1,20,-1,true);
     return AudioEffect::setupProcessing(s);
@@ -119,6 +124,13 @@ public:
     // Requested by the editor outside process(); message allocation never happens in audio rendering.
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockRequest")){
       auto*reply=allocateMessage();if(!reply)return kResultFalse;reply->setMessageID("XsynthClockReply");reply->getAttributes()->setFloat("tempo",editorTempo.load(std::memory_order_relaxed));reply->getAttributes()->setFloat("rate",editorRate.load(std::memory_order_relaxed));auto result=sendMessage(reply);reply->release();return result;
+    }
+    if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthMorphRequest")){
+      auto*reply=allocateMessage();if(!reply)return kResultFalse;reply->setMessageID("XsynthMorphReply");reply->getAttributes()->setFloat("position",morphShown.load(std::memory_order_relaxed));reply->getAttributes()->setFloat("y",morphShownY.load(std::memory_order_relaxed));auto result=sendMessage(reply);reply->release();return result;
+    }
+    if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthMorphAudition")){
+      int64 point=-1;if(message->getAttributes()->getInt("point",point)!=kResultOk||point<-1||point>7)return kInvalidArgument;
+      morphAuditionPoint.store(int(point),std::memory_order_relaxed);return kResultOk;
     }
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthProtect")){
       int64 enabled=0;if(message->getAttributes()->getInt("enabled",enabled)!=kResultOk||(enabled!=0&&enabled!=1))return kInvalidArgument;
@@ -160,6 +172,7 @@ public:
     if(states.audioRestore(restored,restoredAssets,assetOwner)) {
       engine.setAssets(factory,restoredAssets,assetOwner);
       for(int i=0;i<xs::Count;++i)if(!restored.preservePerformance || (i!=30&&i!=31&&i!=xs::AllNotesOff&&i!=xs::AllSoundsOff&&i!=xs::Pressure&&i!=xs::Sustain&&i!=xs::Sostenuto))engine.set(i,restored.value[i]);
+      morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);
       stateGeneration=restored.generation;numericChanged=true;
     }
     if(data.processContext) {
@@ -188,7 +201,7 @@ public:
         auto *queue=data.inputParameterChanges->getParameterData(q);
         if(!queue || xs::parameterIndex(queue->getParameterId())<0)continue;
         auto &lane=lanes[active++];lane={};lane.previousOffset=-1; lane.queue=queue; lane.id=xs::parameterIndex(queue->getParameterId());
-        lane.count=queue->getPointCount(); lane.previousValue=engine.state[lane.id];
+        lane.count=queue->getPointCount(); lane.previousValue=morph.hostValue(engine.state.data(),lane.id);
         lane.priority=lane.id==xs::Voices||xs::legacyDestination(lane.id)||xs::matrixSource(lane.id)?2:xs::expandedDestination(lane.id)?1:0;
         lane.continuous=xs::stepsFor(lane.id)==0 && lane.id!=AllNotesOff && lane.id!=AllSoundsOff;
         lane.advance();
@@ -203,26 +216,30 @@ public:
         while(lane.available && lane.offset<=sample) {
           if(lane.id==AllNotesOff){engine.allOff();numericChanged=true;}
           else if(lane.id==AllSoundsOff){engine.reset(processSetup.sampleRate);protection.reset();numericChanged=true;}
-          else {engine.set(lane.id,lane.value);numericChanged=true;}
+          else {if(!morph.write(lane.id,lane.value,engine))engine.set(lane.id,lane.value);numericChanged=true;}
           lane.previousValue=lane.value;lane.previousOffset=lane.offset;lane.advance();
         }
         if(lane.available && lane.continuous && lane.offset>lane.previousOffset && xs::valid(lane.value)) {
           double t=double(sample-lane.previousOffset)/(lane.offset-lane.previousOffset);
-          engine.set(lane.id,lane.previousValue+(lane.value-lane.previousValue)*std::clamp(t,0.,1.));numericChanged=true;
+          {double v=lane.previousValue+(lane.value-lane.previousValue)*std::clamp(t,0.,1.);if(!morph.write(lane.id,v,engine))engine.set(lane.id,v);}numericChanged=true;
         }
       }
       while(eventReady && event.sampleOffset<=sample) {
+        if(event.type==Event::kNoteOnEvent&&event.noteOn.velocity>0&&morph.isActive()){morphNoise=morphNoise*1664525u+1013904223u;morph.noteOn(event.noteOn.velocity,event.noteOn.pitch,(morphNoise>>8)/16777216.);}
         if(event.type==Event::kNoteOnEvent)engine.note(event.noteOn.pitch,event.noteOn.velocity>0,event.noteOn.velocity,event.noteOn.noteId);
         else if(event.type==Event::kNoteOffEvent)engine.note(event.noteOff.pitch,false,0,event.noteOff.noteId);
         ++eventIndex;
         eventReady=eventIndex<eventCount && data.inputEvents->getEvent(eventIndex,event)==kResultOk;
       }
     };
-    if(data.numSamples==0){apply(0);states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);return kResultOk;}
+    morph.setAudition(morphAuditionPoint.load(std::memory_order_relaxed));morph.setTempo(editorTempo.load(std::memory_order_relaxed));
+    if(data.numSamples==0){apply(0);if(morph.isActive()){auto published=engine.state;morph.publish(published);states.audioPublish(published,stateGeneration,engine.assetOwners(),numericChanged);return kResultOk;}states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);return kResultOk;}
     bool silent=true;
     const bool protecting=protectEnabled.load(std::memory_order_relaxed);
     for(int i=0;i<data.numSamples;++i) {
-      if(active||eventReady)apply(i); engine.next();float left=engine.outputLeft(),right=engine.outputRight();protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
+      if(active||eventReady)apply(i);
+      if(morph.isActive()&&i%xs::morph::TickSamples==0){xs::morph::Inputs in;in.wheel=engine.state[31];in.pressure=engine.state[xs::Pressure];in.bend=engine.state[30];for(int l=0;l<4;++l)in.lfo[l]=engine.morphLfo(l);if(morph.wantsEnvelope()){in.eg[0]=engine.morphEnvelope(0);in.eg[1]=engine.morphEnvelope(1);}morph.tick(engine,in);}
+      engine.next();float left=engine.outputLeft(),right=engine.outputRight();protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
       if(data.numOutputs>0 && data.outputs)
         for(int c=0;c<data.outputs[0].numChannels;++c) {
           float y=data.outputs[0].numChannels==1?(left+right)*.5f:c==0?left:right;
@@ -231,7 +248,9 @@ public:
         }
     }
     if(data.numOutputs>0 && data.outputs)data.outputs[0].silenceFlags=silent?((uint64(1)<<data.outputs[0].numChannels)-1):0;
-    states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);
+    if(morph.isActive()){auto published=engine.state;morph.publish(published);states.audioPublish(published,stateGeneration,engine.assetOwners(),numericChanged);}
+    else states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);
+    morphShown.store(morph.isActive()?morph.position():-1.,std::memory_order_relaxed);morphShownY.store(morph.positionY(),std::memory_order_relaxed);
     return kResultOk;
   }
 };
@@ -302,8 +321,13 @@ class Controller : public EditControllerEx1, public IMidiMapping {
 public:
   std::atomic<double> latestTempo{120},latestRate{48000};ULONGLONG clockRequestAt=0;
   void requestClock(){auto now=GetTickCount64();if(now-clockRequestAt<250)return;clockRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthClockRequest");sendMessage(message);message->release();}
-  tresult PLUGIN_API notify(IMessage*message)override{if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockReply")){double tempo=0,rate=0;if(message->getAttributes()->getFloat("tempo",tempo)!=kResultOk||message->getAttributes()->getFloat("rate",rate)!=kResultOk||!std::isfinite(tempo)||tempo<=0||!std::isfinite(rate)||rate<=0)return kInvalidArgument;latestTempo.store(tempo,std::memory_order_relaxed);latestRate.store(rate,std::memory_order_relaxed);return kResultOk;}return EditControllerEx1::notify(message);}
-  int lastFilter=0,lastCycle=0;
+  tresult PLUGIN_API notify(IMessage*message)override{
+    if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthMorphReply")){double position=-1;if(message->getAttributes()->getFloat("position",position)!=kResultOk||!std::isfinite(position))return kInvalidArgument;latestMorph.store(position,std::memory_order_relaxed);double y=0;if(message->getAttributes()->getFloat("y",y)!=kResultOk||!std::isfinite(y))y=0;latestMorphY.store(y,std::memory_order_relaxed);return kResultOk;}
+    if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockReply")){double tempo=0,rate=0;if(message->getAttributes()->getFloat("tempo",tempo)!=kResultOk||message->getAttributes()->getFloat("rate",rate)!=kResultOk||!std::isfinite(tempo)||tempo<=0||!std::isfinite(rate)||rate<=0)return kInvalidArgument;latestTempo.store(tempo,std::memory_order_relaxed);latestRate.store(rate,std::memory_order_relaxed);return kResultOk;}return EditControllerEx1::notify(message);}
+  int lastFilter=0,lastCycle=0,lastMorphPage=0;
+  std::atomic<double> latestMorph{-1},latestMorphY{0};ULONGLONG morphRequestAt=0;
+  void requestMorph(){auto now=GetTickCount64();if(now-morphRequestAt<30)return;morphRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthMorphRequest");sendMessage(message);message->release();}
+  void auditionMorph(int point){auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthMorphAudition");message->getAttributes()->setInt("point",point);sendMessage(message);message->release();}
   bool protectEnabled=true;
   bool setProtect(bool enabled){
     auto* message=allocateMessage();if(!message)return false;
@@ -391,10 +415,11 @@ public:
     parameters.addParameter(STR16("MIDI All Sounds Off"), nullptr, 0, 0, ParameterInfo::kIsHidden, xs::hostId(AllSoundsOff));
     for(int i=34;i<xs::Count;++i) {
       char label[96]{};
-      if(i==xs::VoicesExtension)std::snprintf(label,sizeof label,"Voice count extension");
+      if(i>=xs::MorphFirst&&i<xs::MorphEnd){const char*names[]={"Morph position","Morph source","Morph depth","Morph curve","Morph snapshots","Morph switch","Morph glide","Morph impulse","Morph Y position","Morph Y source"};std::snprintf(label,sizeof label,"%s",names[i-xs::MorphFirst]);}
+      else if(i==xs::VoicesExtension)std::snprintf(label,sizeof label,"Voice count extension");
       else if(i>=xs::SustainRouteFirst&&i<xs::PitchLimit)std::snprintf(label,sizeof label,"Matrix %d sustain destination",i-xs::SustainRouteFirst+1);
       else if(i==xs::PitchLimit)std::snprintf(label,sizeof label,"%s","Clean pitch limit");
-      else if(i>=xs::LfoTargetFirst&&i<xs::Count)std::snprintf(label,sizeof label,"Matrix %d LFO target",i-xs::LfoTargetFirst+1);
+      else if(i>=xs::LfoTargetFirst&&i<xs::PreMorphCount)std::snprintf(label,sizeof label,"Matrix %d LFO target",i-xs::LfoTargetFirst+1);
       else if(i>=xs::PreAuditCount){const char*names[]={"VCF cutoff law","VCF B follow","Distortion law","Distortion quality","Distortion output","EG1 attack shape","EG2 attack shape","EG1 time range","EG2 time range"};std::snprintf(label,sizeof label,"%s",names[i-xs::PreAuditCount]);}
       else if(i>=xs::PreDistortionCount){const char*names[]={"Distortion mode","Distortion drive","Distortion mix","Distortion placement"};std::snprintf(label,sizeof label,"%s",names[i-xs::PreDistortionCount]);}
       else if(i>=xs::PreDualCount){const char*names[]={"EG2 sync policy","EG2 sync rate","VCF B cutoff","VCF B resonance","VCF B keytrack","VCF B type","VCF B slope","VCF route"};if(i<xs::BFilterRouteFirst)std::snprintf(label,sizeof label,"%s",names[i-xs::PreDualCount]);else std::snprintf(label,sizeof label,"Matrix %d VCF B destination",i-xs::BFilterRouteFirst+1);}
@@ -580,7 +605,7 @@ View::View(Controller *c) : controller(c) {
   controller->views.push_back(this);
   editor.readProtect=[this]{return controller->protectEnabled;};
   editor.changeProtect=[this](bool enabled){return controller->setProtect(enabled);};
-  editor.lastTableSource=controller->lastTableSource;editor.selectedFilter=controller->lastFilter;editor.lastEg2Cycle=controller->lastCycle;
+  editor.lastTableSource=controller->lastTableSource;editor.selectedFilter=controller->lastFilter;editor.lastEg2Cycle=controller->lastCycle;editor.morphPage=controller->lastMorphPage;
   editor.readTempo=[this]{controller->requestClock();return controller->latestTempo.load(std::memory_order_relaxed);};editor.readSampleRate=[this]{return controller->latestRate.load(std::memory_order_relaxed);};
   rect = ViewRect(0, 0, int32(std::round(c->editorWidth)), int32(std::round(c->editorWidth * double(xs::NativeHeight) / xs::NativeWidth)));
   editor.dpiChanged = [this] {
@@ -594,7 +619,11 @@ View::View(Controller *c) : controller(c) {
   };
   editor.readAssetsRevision=[this]{return controller->documentRevision();};
   editor.readAssets=[this]{return controller->documentAssets();};
-  editor.restoreDocument=[this](const xs::State&s,const xs::table::Document&doc){return controller->restorePatch(s,doc);};
+  editor.restoreDocument=[this](const xs::State&s,const xs::table::Document&doc){bool ok=controller->restorePatch(s,doc);if(ok)controller->setDirty(true);return ok;};
+  // MORPH: the position is polled (30 ms) only while the document holds snapshots.
+  editor.readMorphPosition=[this]{if(!controller->documentAssets().morph)return -1.;controller->requestMorph();return controller->latestMorph.load(std::memory_order_relaxed);};
+  editor.auditionMorph=[this](int point){controller->auditionMorph(point);};
+  editor.readMorphY=[this]{return controller->latestMorphY.load(std::memory_order_relaxed);};
   editor.restorePatch = [this](const xs::State &state){return controller->restorePatch(state);};
   editor.begin = [this](int id) { controller->beginEdit(xs::hostId(id)); };
   editor.end = [this](int id) { controller->endEdit(xs::hostId(id)); };
@@ -604,7 +633,7 @@ View::View(Controller *c) : controller(c) {
   };
 }
 View::~View() {
-  controller->lastTableSource=editor.lastTableSource;controller->lastFilter=editor.selectedFilter;controller->lastCycle=editor.lastEg2Cycle;
+  controller->lastTableSource=editor.lastTableSource;controller->lastFilter=editor.selectedFilter;controller->lastCycle=editor.lastEg2Cycle;controller->lastMorphPage=editor.morphPage;
   editor.close();
   auto &views = controller->views;
   views.erase(std::remove(views.begin(), views.end(), this), views.end());

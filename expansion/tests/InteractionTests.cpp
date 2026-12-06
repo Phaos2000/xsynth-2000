@@ -218,7 +218,7 @@ int main(int argc, char **argv) {
           pump();
           check(popupCalls == calls + 1, "Popup open required extra click");
           check(state[18] == before[18], "EG2 Release click-through");
-          auto related=[&](int id){return id==c.id || (legacyDestination(c.id)&&(id==ExpandedDestinationFirst+matrixSlot(c.id)||id==DetuneRouteFirst+matrixSlot(c.id))) || (matrixDestination(c.id)&&(id==PositionRouteFirst+matrixSlot(c.id)||id==BFilterRouteFirst+matrixSlot(c.id)||id==SustainRouteFirst+matrixSlot(c.id))) || (c.id==26&&id==LfoRandom) || (matrixSource(c.id)&&id==SourceExtensionFirst+matrixSlot(c.id));};
+          auto related=[&](int id){return id==c.id || (legacyDestination(c.id)&&(id==ExpandedDestinationFirst+matrixSlot(c.id)||id==DetuneRouteFirst+matrixSlot(c.id))) || (matrixDestination(c.id)&&(id==PositionRouteFirst+matrixSlot(c.id)||id==BFilterRouteFirst+matrixSlot(c.id)||id==SustainRouteFirst+matrixSlot(c.id)||id==LfoTargetFirst+matrixSlot(c.id))) || (c.id==26&&id==LfoRandom) || (matrixSource(c.id)&&id==SourceExtensionFirst+matrixSlot(c.id));};
           for (int id = 0; id < Count; ++id)
             if (!related(id))check(state[id] == before[id], "Popup affected unrelated control");
           for (int p : changed)

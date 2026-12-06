@@ -320,7 +320,7 @@ public:
         previousNote = n;
         previousPitch = pitch;
         pitch *= float(std::exp((state[30] * 2 - 1) * .69314718));
-        baseFilter = float(2 * Pi / sr * pitch * wheelClose(state[31]));
+        baseFilter = float(2 * Pi / sr * pitch);
         active = true;
       } else {
         previousNote = 0;

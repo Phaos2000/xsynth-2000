@@ -19,6 +19,10 @@ struct Table {
   std::array<char,44> name{};
   std::vector<float> pcm;
   std::vector<Level> levels;
+  // ADAPTIVE FRAMES: empty = frames evenly spaced (the default). Otherwise one
+  // position per frame, 0 first, 1 last, strictly increasing: frame f sits at
+  // Position positions[f], so uneven frames keep their timing.
+  std::vector<float> positions;
 };
 // Bank owns all memory for the complete experiment. Reader references are const;
 // lifetime extends beyond all voices/transitions. Never unload on the audio path.
@@ -59,6 +63,10 @@ struct FrameChoice {int a=0,b=0;float blend=0;};
 struct BandChoice {const Level*high=nullptr;const Level*low=nullptr;float blend=0;};
 P8_INLINE FrameChoice chooseFrames(const Table&t,float position,Frame frame,ReadStats*s=nullptr){
   if(s)++s->frameSelections;
+  if(!t.positions.empty()){const float p=std::clamp(position,0.f,1.f);const auto&q=t.positions;
+    int b=int(std::upper_bound(q.begin()+1,q.end()-1,p)-q.begin()),a=b-1;float u=(p-q[size_t(a)])/(q[size_t(b)]-q[size_t(a)]);
+    if(frame==Frame::Step){int s=u<.5f?a:b;return {s,s,0};}
+    return {a,b,u};}
   float u=std::clamp(position,0.f,1.f)*(t.frames-1);
   if(frame==Frame::Step){int a=std::min(t.frames-1,int(u+.5f));return {a,a,0};}
   int a=std::min(t.frames-1,int(u));return {a,std::min(a+1,t.frames-1),u-a};

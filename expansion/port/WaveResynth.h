@@ -7,6 +7,7 @@
 // Pure and deterministic; call only off the UI and audio threads.
 #pragma once
 #include "WaveConvert.h"
+#include "WaveAdaptive.h"
 #include <atomic>
 #include <cstdio>
 #include <stdexcept>
@@ -30,6 +31,8 @@ struct ResynthOptions {
   double regionStart=-1,regionEnd=-1; // seconds; negative = the voiced part
   double floorHz=27,ceilingHz=2000;
   double octave=1;               // 0.5 / 2: the ÷2 and ×2 buttons
+  bool adaptive=false;           // ADAPTIVE FRAMES: analyze 256 even frames, keep at most `frames` of them
+  double toleranceDb=-40;        // adaptive: worst rebuilt frame error vs. mean power
 };
 
 struct PitchTrack {
@@ -257,6 +260,9 @@ inline void rotate(std::vector<Complex>&X,int M,int H,double d){for(int k=1;k<=H
 
 // Recording -> wavetable. Throws std::runtime_error with a user-facing reason.
 inline Resynthesized resynthesize(const std::vector<float>&x,double rate,const ResynthOptions&o,const ResynthControl&control={}){
+  if(o.adaptive){ResynthOptions dense=o;dense.adaptive=false;dense.frames=256;auto r=resynthesize(x,rate,dense,control);
+    auto keep=adaptFrames(r,o.frames,o.toleranceDb);std::vector<int>still;
+    for(int f:r.interpolated){auto i=std::find(keep.begin(),keep.end(),f);if(i!=keep.end())still.push_back(int(i-keep.begin()));}r.interpolated=std::move(still);return r;}
   using namespace resynth;
   if(!convert::powerOfTwo(o.length)||o.length<analyze::MinLength||o.length>analyze::MaxLength)throw std::runtime_error("Cycle length must be a power of two, 16-4096");
   const int F=std::clamp(o.frames,1,analyze::MaxFrames),K=std::clamp(o.average,1,8),M=o.length;

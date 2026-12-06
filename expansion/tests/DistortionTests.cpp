@@ -28,7 +28,7 @@ namespace xs {struct DspValidationProbe {
  }
 };}
 int main(){try{using namespace xs;_mm_setcsr(_mm_getcsr()|0x8040);int kernels=0,whole=0,neutral=0;
- static_assert(DistMode==196&&DistPlace==199&&PreVoicesCount==200&&PreAuditCount==201&&Count==235);
+ static_assert(DistMode==196&&DistPlace==199&&PreVoicesCount==200&&PreAuditCount==201&&PreMorphCount==235);
  for(int id=0;id<PreDistortionCount;++id){check(stepsFor(id)==previous_parameters::xs::stepsFor(id),"old step encoding changed");if(id>=34){check(extraDefault(id)==previous_parameters::xs::extraDefault(id),"old default changed");for(double n:{0.,.1,.5,.99,1.}){char a[128]{},b[128]{};extraText(id,n,a,sizeof a);previous_parameters::xs::extraText(id,n,b,sizeof b);if((id==Curve1||id==Curve2)&&!std::strcmp(b,"LOG"))check(!std::strcmp(a,"EASE"),"approved LOG->EASE curve rename");else if(id>=ExtraLfoFirst&&id<NewMatrixFirst&&lfoBase(id)==4)check(std::strstr(a," Hz")!=nullptr,"approved LFO 0.01-100 Hz range");else check(!std::strcmp(a,b),"old text/enum mapping changed");}}}
  const int oldModes[]={0,0,10,13,17,18,19,22,4,5,29};
  for(double sr:{44100.,48000.,96000.})for(int mode=1;mode<distortion::ModeCount;++mode)for(double d:{0.,.001,.3,.65,1.})for(int src:{0,1,2}){

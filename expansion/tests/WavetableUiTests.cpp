@@ -103,6 +103,18 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
   SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=beforeAB;}),"A to B not stored");
   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"A to B became 16 x 2048");
   SendMessageW(mode,CB_SETCURSEL,0,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
+  // FREEZE (timeline only): modulation held per frame, still 16 x 2048.
+  check(IsWindowEnabled(GetDlgItem(programmer,84))!=FALSE,"FREEZE not offered in TIMELINE");SendMessageW(programmer,WM_COMMAND,84,0);
+  {auto prior=assets.slots[0];SendMessageW(programmer,WM_COMMAND,79,0);check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"frozen bake not ready");
+   SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"frozen bake not stored");
+   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"frozen bake became 16 x 2048");SendMessageW(programmer,WM_COMMAND,84,0);}
+  // FRAMES: AUTO 64 (ADAPTIVE FRAMES): the stored table carries its Position map.
+  {HWND bakeFrames=GetDlgItem(programmer,72);SendMessageW(bakeFrames,CB_SETCURSEL,6,0);auto prior=assets.slots[0];SendMessageW(programmer,WM_COMMAND,79,0);
+   check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"adaptive bake not ready");SendMessageW(programmer,WM_COMMAND,81,0);
+   check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"adaptive bake not stored");const auto&t=assets.slots[0]->playback;
+   check(t.frames>=2&&t.frames<=64&&(t.positions.empty()||table::validPositions(t.positions,t.frames)),"adaptive bake map");SendMessageW(bakeFrames,CB_SETCURSEL,1,0);}
+  SendMessageW(mode,CB_SETCURSEL,1,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));check(!IsWindowEnabled(GetDlgItem(programmer,84)),"FREEZE stays off outside TIMELINE");
+  SendMessageW(mode,CB_SETCURSEL,0,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
   SendMessageW(programmer,WM_COMMAND,20,0);}
  // An already-open programmer edits latent table choices without activating
  // TABLE while its VCO is currently analytic.

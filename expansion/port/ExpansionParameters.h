@@ -11,11 +11,14 @@ enum Param : int {
   Loop2, VoiceMode, Voices, GlideMode, BendRange, MasterTune, Pressure, Division,
   MatrixFirst, PreviousCount=MatrixFirst+18, ExpandedDestinationFirst=PreviousCount, PreUnisonCount=ExpandedDestinationFirst+6, Unison=PreUnisonCount, Detune, DetuneRouteFirst, PreFourLfoCount=DetuneRouteFirst+6, ExtraLfoFirst=PreFourLfoCount, NewMatrixFirst=ExtraLfoFirst+27, NewDestinationFirst=NewMatrixFirst+18, SourceExtensionFirst=NewDestinationFirst, PreWavetableCount=SourceExtensionFirst+12, OscSourceFirst=PreWavetableCount, PositionRouteFirst=OscSourceFirst+12, RasterFirst=PositionRouteFirst+12, PreWidthCount=RasterFirst+2, Width=PreWidthCount, PrePedalCount=Width+1, Sustain=PrePedalCount, Sostenuto, PreDualCount=Sostenuto+1, Eg2Sync=PreDualCount, Eg2Rate, VcfBCutoff, VcfBResonance, VcfBKeytrack, VcfBType, VcfBSlope, VcfRoute, BFilterRouteFirst, PreDistortionCount=BFilterRouteFirst+12, DistMode=PreDistortionCount, DistDrive, DistMix, DistPlace, PreVoicesCount, VoicesExtension=PreVoicesCount, PreAuditCount,
   // 2026-12 audit appendix. Every decoder default below reproduces the previous sound.
-  CutoffLaw=PreAuditCount, VcfBFollow, DistLaw, DistQuality, DistOutput, Eg1Shape, Eg2Shape, Eg1Range, Eg2Range, SustainRouteFirst, PitchLimit=SustainRouteFirst+12, LfoTargetFirst, Count=LfoTargetFirst+12
+  CutoffLaw=PreAuditCount, VcfBFollow, DistLaw, DistQuality, DistOutput, Eg1Shape, Eg2Shape, Eg1Range, Eg2Range, SustainRouteFirst, PitchLimit=SustainRouteFirst+12, LfoTargetFirst, PreMorphCount=LfoTargetFirst+12,
+  // MORPH (2026-12): host parameters of the snapshot morph; inert until a snapshot exists.
+  MorphFirst=PreMorphCount, MorphPosition=MorphFirst, MorphSource, MorphDepth, MorphCurve, MorphSnapshots, MorphSwitch, MorphGlide, MorphImpulse, MorphYPosition, MorphYSource, MorphEnd, Count=MorphEnd
 };
 constexpr int oscParam(int oscillator,int field){return OscSourceFirst+oscillator*6+field;}
 static_assert(PreDistortionCount==196&&DistMode==196&&DistPlace==199&&PreVoicesCount==200&&VoicesExtension==200&&PreAuditCount==201,"appended IDs preserve all existing encodings");
-static_assert(CutoffLaw==201&&SustainRouteFirst==210&&PitchLimit==222&&LfoTargetFirst==223&&Count==235,"audit appendix IDs are permanent");
+static_assert(CutoffLaw==201&&SustainRouteFirst==210&&PitchLimit==222&&LfoTargetFirst==223&&PreMorphCount==235,"audit appendix IDs are permanent");
+static_assert(MorphFirst==235&&MorphEnd-MorphFirst==10&&Count==MorphEnd,"MORPH block: position, source, depth, curve, snapshots, switch, glide, impulse, Y position, Y source");
 constexpr int LegacyCount=32, AllNotesOff=32, AllSoundsOff=33;
 constexpr int NativeWidth=992, NativeHeight=568;
 constexpr int LegacySourceCount=11, SourceCount=14, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, DestinationCount=48;
@@ -78,7 +81,8 @@ constexpr int lfoTargetIndex(int destination){return destination>=DestinationCou
 constexpr int routeTargetParam(int destination){constexpr int field[]={0,5,6};return lfoParam(lfoTargetIndex(destination),field[(destination-DestinationCount)%3]);}
 constexpr bool sourceExtension(int id){return id>=SourceExtensionFirst&&id<PreWavetableCount;}
 inline constexpr int stepsFor(int id) {
- if(id>=LfoTargetFirst&&id<Count)return 3;
+ if(id>=MorphFirst&&id<MorphEnd){constexpr int steps[]={0,13,0,3,3,2,0,9,0,13};return steps[id-MorphFirst];}
+ if(id>=LfoTargetFirst&&id<PreMorphCount)return 3;
  if(id>=SustainRouteFirst&&id<PitchLimit)return 2;
  if(id==PitchLimit)return 1;
  if(id==CutoffLaw||id==DistLaw||id==Eg1Range||id==Eg2Range)return 1;
@@ -112,6 +116,8 @@ inline constexpr int stepsFor(int id) {
 }
 inline double extraDefault(int id) {
  if(id==DistOutput)return .5; // 0 dB trim; every other audit-appendix default is the legacy behavior (0).
+ // MORPH: inert until a snapshot exists. Source Mod Wheel, depth +100 %, glide 5 ms, impulse 1/16.
+ if(id>=MorphFirst&&id<MorphEnd){constexpr double d[]={0,1./13,1,0,0,0,.1,6./9,0,0};return d[id-MorphFirst];}
  if(id==DistDrive)return .5;
  if(id==DistMix||id==DistPlace)return 1;
  if(id==Eg2Rate)return 5./9;
@@ -153,6 +159,17 @@ inline void cutoffText(double hz,bool tracked,char*out,size_t size){
 }
 inline double envelopeRangeScale(double n){return n>=.5?3.:1.;}
 inline void extraText(int id,double n,char *out,size_t size) {
+ if(id>=MorphFirst&&id<MorphEnd){int k=discrete(id,n);switch(id-MorphFirst){
+  case 0:std::snprintf(out,size,"%.1f%%",n*100);return;
+  case 1:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2",k,out,size);return;
+  case 2:std::snprintf(out,size,"%+.1f%%",(n*2-1)*100);return;
+  case 3:choiceText("LINEAR|EXP|LOG|S-CURVE",k,out,size);return;
+  case 4:choiceText("A > B|A > B > C|A > B > C > D|VECTOR XY",k,out,size);return;
+  case 5:choiceText("HOLD A|AT 50%|AT NOTE-ON",k,out,size);return;
+  case 6:std::snprintf(out,size,"%.1f ms",500*n*n);return;
+  case 8:std::snprintf(out,size,"%.1f%%",n*100);return;
+  case 9:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2",k,out,size);return;
+  default:choiceText("4/1|2/1|1/1|1/2|1/4|1/8|1/16|1/32|1/64|1/128",k,out,size);return;}}
  if(id>=PreAuditCount){int k=discrete(id,n);
   if(id==CutoffLaw)choiceText("x NOTE|HZ",k,out,size);
   else if(id==VcfBFollow)choiceText("OFF|ENV+LFO|ENV+LFO+WHEEL",k,out,size);

@@ -53,7 +53,7 @@ class Engine : public LegacyEngine {
     std::array<int8_t,23> selection=[] {std::array<int8_t,23> a{};a.fill(-1);return a;}();
     int envCurve[2]{1,1},egLoop=0;
     float egVelocity[2]{},egPitch[2]{},egFilter[2]{},lfoPitch=0,lfoFilter=0;
-    float tracking=1,tune=1,glideRate=1,audibility=1;
+    float tracking=1,tune=1,glideRate=1,audibility=1,frozenEnvelope[2]{};
     bool retiring=false,firstSample=true;
     Envelope eg[2]{};
     std::array<float,DestinationCount> mod{},stepTarget{},stepValue{},stepDelta{};
@@ -203,7 +203,7 @@ class Engine : public LegacyEngine {
     for(int i=36;i<PreWavetableCount;++i) if(i!=Detune && state[i]!=extraDefault(i))expansionBits=1;
     for(int o=0;o<2;++o)if(state[oscParam(o,0)]!=0||state[RasterFirst+o]>=.5)expansionBits=1;
     if(state[VcfRoute]!=0||(state[Eg2Sync]!=0&&state[Loop2]!=0)||state[DistMode]!=0||state[VoicesExtension]!=0)expansionBits=1;
-    for(int i=PreAuditCount;i<Count;++i)if(i!=DistLaw&&i!=DistQuality&&i!=DistOutput&&state[i]!=extraDefault(i))expansionBits=1;
+    for(int i=PreAuditCount;i<PreMorphCount;++i)if(i!=DistLaw&&i!=DistQuality&&i!=DistOutput&&state[i]!=extraDefault(i))expansionBits=1;
     expanded=expansionBits!=0;
   }
   int highest() const { for(int n=96;n>=21;--n)if(held[n])return n; return 0; }
@@ -484,7 +484,10 @@ class Engine : public LegacyEngine {
     float sensitivity=v.selection[index?19:15]<0?velocitySensitivity[index]:v.egVelocity[index];
     return float(e.value*(1-sensitivity+sensitivity*v.velocity));
   }
-  float envelope(Voice&v,int index){
+  // Offline bake FREEZE (wavetable design §5.2): while set, envelopes, LFOs and glide hold their
+  // current values. Off (false) everywhere except the private bake engine.
+  float envelope(Voice&v,int index){if(freeze)return v.frozenEnvelope[index];return v.frozenEnvelope[index]=advanceEnvelope(v,index);}
+  float advanceEnvelope(Voice&v,int index){
     if(index==1){int loop=v.selection[20]<0?loopKind:v.egLoop;
       if(eg2Policy&&loop){int curve=v.selection[19]<0?curveKind[1]:v.envCurve[1];
         v.syncedEg2.next(v.eg[1],v.envelopeRate[1],curve,sustainRouted(v,1)?sustainLevel(v,1):p[17],loop,eg2Policy,eg2Division,eg2Tempo,sr,v.gate,[&]{envelopeLegacy(v,1,0);},attackShapeKind[1]);
@@ -645,13 +648,13 @@ class Engine : public LegacyEngine {
     float cutoff;
     if(!hzLaw){
       cutoff=tracked*(p[21]+v.egFilter[0]*envSource1+v.egFilter[1]*envSource2)*
-      std::max(0.f,1+filterLfo)*(destinations[8]!=0?std::exp2(destinations[8]*4):1.f)*wheelClose(state[31]);
+      std::max(0.f,1+filterLfo)*(destinations[8]!=0?std::exp2(destinations[8]*4):1.f);
       if(bFollow){v.followAdd=v.egFilter[0]*envSource1+v.egFilter[1]*envSource2;v.followMul=std::max(0.f,1+filterLfo);}
     }else{
       // HZ law: envelope and LFO move the cutoff in octaves (EG depth 50 = +8 oct,
-      // LFO depth 1 = +/-4 oct, same scale as the matrix route). The wheel still closes it.
+      // LFO depth 1 = +/-4 oct, same scale as the matrix route). The mod wheel no longer closes the filter by itself (phaos 2026-12-06): it only does what the matrix or MORPH routes.
       v.followAdd=0;v.followMul=std::exp2(.16f*(v.egFilter[0]*envSource1+v.egFilter[1]*envSource2)+4*filterLfo);
-      cutoff=tracked*cutoffBaseA*v.followMul*(destinations[8]!=0?std::exp2(destinations[8]*4):1.f)*wheelClose(state[31]);
+      cutoff=tracked*cutoffBaseA*v.followMul*(destinations[8]!=0?std::exp2(destinations[8]*4):1.f);
     }
     cutoff=std::clamp(cutoff,0.f,.49f*sr);
     updateFilterSteps(v,cutoff,destinations[9]);
@@ -725,7 +728,7 @@ class Engine : public LegacyEngine {
     if(v.renderedSamples!=UINT32_MAX)++v.renderedSamples;
       if(!shared&&v.group>=0&&groups[v.group].noteShared&&sharedDirectionControl)groups[v.group].topologyDominant=topologyDominant(v);
       if(shared&&sharedDirectionControl){adoptSharedTopology(v,*shared);v.resonanceStrength=shared->resonanceStrength;v.resonanceStep=shared->resonanceStep;}
-      if(!shared){v.hz=v.glide?v.hz+v.glideRate*(v.targetHz-v.hz):v.targetHz;
+      if(!shared){if(!freeze)v.hz=v.glide?v.hz+v.glideRate*(v.targetHz-v.hz):v.targetHz;
       if(sampleControl||v.modSmoothing||v.control==0)control(v,lfoValue);
       for(int o=0;o<2;++o){v.waves[o].advance();v.engines[o].advance();}
       v.cross.advance();v.topology.advance();v.mix.advance();v.types.advance();v.slope.advance();advanceSecondary(v);
@@ -896,7 +899,7 @@ class Engine : public LegacyEngine {
   }
   void advanceSharedNote(Voice&v){
     if(sharedDirectionControl&&v.group>=0)groups[v.group].topologyDominant=topologyDominant(v);
-    v.hz=v.glide?v.hz+v.glideRate*(v.targetHz-v.hz):v.targetHz;
+    if(!freeze)v.hz=v.glide?v.hz+v.glideRate*(v.targetHz-v.hz):v.targetHz;
     if(sampleControl||v.modSmoothing||v.control==0)control(v,lfoValue);
     for(int o=0;o<2;++o){v.waves[o].advance();v.engines[o].advance();}
     v.cross.advance();v.topology.advance();v.mix.advance();v.types.advance();v.slope.advance();advanceSecondary(v);
@@ -1115,12 +1118,26 @@ class Engine : public LegacyEngine {
 
 
 public:
+  float morphLfo(int lfo) const {return lfoValues[std::clamp(lfo,0,3)];} // MORPH source (LFO 1..4 global value)
+  // MORPH source (M2): the newest sounding note's envelope, scaled by velocity
+  // sensitivity exactly as the matrix EG sources are. Shared unison groups read
+  // their leader voice. Read-only; called every 16 samples only for EG sources.
+  float morphEnvelope(int k) const {
+    k=std::clamp(k,0,1);const Voice*newest=nullptr;
+    for(int i=0;i<renderEnd();++i){const auto&v=pool[i];if(v.active&&!v.retiring&&(!newest||v.age>newest->age))newest=&v;}
+    if(!newest)return 0;
+    const auto&note=newest->group>=0&&groups[newest->group].noteShared?pool[newest->group*groupSize]:*newest;
+    const float sensitivity=note.selection[k?19:15]<0?velocitySensitivity[k]:note.egVelocity[k];
+    return float(note.eg[k].value*(1-sensitivity+sensitivity*note.velocity));
+  }
   Engine(){resetDistortion();}
   // Offline bake capture points (wavetable design §5.2a): oscillator mix,
   // filter output, after the amp envelope, summed over voices. Null in the
   // plugin: one predictable branch per voice sample, no arithmetic changed.
   struct CaptureTap{float osc=0,filter=0,amp=0;};
   CaptureTap*capture=nullptr;
+  bool freeze=false; // offline bake only; see envelope()
+  void useExpandedPath(){forceExpanded=true;} // offline bake: FREEZE holds only the expanded path's modulators
   void setAssets(const table::Bank* bank,const table::Document* users=nullptr,int owner=-1){unshareNotes();noteSharingNeedsSettle=true;rom=bank;document=users;documentOwner=owner;changed=true;}
   unsigned assetOwners()const{unsigned mask=documentOwner<0?0:1u<<documentOwner;for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active)for(const auto&t:v.tables)mask|=t.owners();return mask|retireOwners()|topologyOwners();}
   void reset(double rate) {
@@ -1239,7 +1256,7 @@ public:
     }
     if(changed)prepare();
     if(distortionControl.live())distortionControl.advance();
-    lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l); if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
+    if(!freeze){lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);} if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
     selectSharedNotes();
     advanceWidth();
     const bool stereo=groupLive&&(state[Width]!=0||panRemaining!=0||panLeft[0]!=1||retiredStereo()||topologyStereo());
@@ -1301,7 +1318,7 @@ public:
     }
     if(changed)prepare();
     if(distortionControl.live())distortionControl.advance();
-    lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l); if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
+    if(!freeze){lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);} if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
     selectSharedNotes();
     advanceWidth();
     const bool stereo=groupLive&&(state[Width]!=0||panRemaining!=0||panLeft[0]!=1||retiredStereo()||topologyStereo());

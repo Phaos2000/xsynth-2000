@@ -22,7 +22,7 @@ namespace xs {struct DspValidationProbe {
  }
  static bool idGate(const Engine&e,int id){for(const auto&v:e.pool)if(v.active&&v.noteId==id)return v.gate;return false;}
  static void run(){
-  static_assert(Width==173&&Sustain==174&&Sostenuto==175&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&PreAuditCount==201&&Count==235,"parameter IDs changed");
+  static_assert(Width==173&&Sustain==174&&Sostenuto==175&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&PreAuditCount==201&&PreMorphCount==235,"parameter IDs changed");
   static_assert(VoiceCounts[5]==128&&extraSpecs[Voices-Engine1].steps==5,"capacity metadata");
   static_assert(sizeof(Engine)<768*1024,"persistent Engine budget");
   for(int old=0;old<6;++old){auto s=defaults();s[Voices]=old/5.;check(voiceCount(s)==VoiceCounts[old],"historical voice encoding changed");}
