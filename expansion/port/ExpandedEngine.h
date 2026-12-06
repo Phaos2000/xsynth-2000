@@ -235,6 +235,9 @@ class Engine : public LegacyEngine {
   }
 
   std::array<lfoMotion::Settings,4> lfoSettings{};
+  // CPU cut 2026-12-05: memo of discrete() for extra LFO shape/random kind (pure function, bit-identical).
+  struct LfoKindCache{double shapeIn=0,randomIn=0;int shape=0,random=0;bool valid=false;};
+  std::array<LfoKindCache,4> lfoKindCache{};
   // CPU cut 2026-12-05: memo of lfoTime/lfoTimeBeats per LFO (pure function, bit-identical).
   struct LfoTimeCache{double delayIn=0,fadeIn=0,sr=0;decltype(lfoMotion::Settings{}.delay) delayOut{},fadeOut{};decltype(lfoMotion::Settings{}.sync) sync{};bool valid=false;};
   std::array<LfoTimeCache,4> lfoTimeCache{};
@@ -465,8 +468,8 @@ class Engine : public LegacyEngine {
  auto &hostAnchor=index?runtime.hostAnchor:this->hostAnchor;
  auto &polarityMix=index?runtime.polarityMix:this->polarityMix;
  auto &phaseMix=index?runtime.phaseMix:this->phaseMix;
- int lfoKind=index?discrete(lfoParam(index,3),state[lfoParam(index,3)]):this->lfoKind;
- int randomKind=index?discrete(lfoParam(index,7),state[lfoParam(index,7)]):this->randomKind;
+ int lfoKind=this->lfoKind,randomKind=this->randomKind;
+ if(index){auto&kc=lfoKindCache[index];double a=state[lfoParam(index,3)],b=state[lfoParam(index,7)];if(!kc.valid||kc.shapeIn!=a){kc.shapeIn=a;kc.shape=discrete(lfoParam(index,3),a);}if(!kc.valid||kc.randomIn!=b){kc.randomIn=b;kc.random=discrete(lfoParam(index,7),b);}kc.valid=true;lfoKind=kc.shape;randomKind=kc.random;}
  float rateValue=index?extraLfoRates[index-1]:p[4];
     auto valueFor=[&](int field){return field<4?effectiveLfoFeature(index,field):state[lfoParam(index,field)];};
     float previous=lfoPos;
@@ -980,6 +983,17 @@ class Engine : public LegacyEngine {
     alignas(16) float lanes[4];_mm_store_ps(lanes,x);
     for(int i=0;i<N;++i)v[i]->highFilter[field]=lanes[i];
   }
+  // All four filter-state fields of N members as field vectors: one 16-byte
+  // load and store per member plus a 4x4 transpose (pure data movement, same
+  // bits as the per-field gather/store). Untouched fields store back unchanged.
+  template<int N,class V> struct FilterLanes {
+    __m128 f[4];V**v;
+    explicit FilterLanes(V**members):v(members){
+      f[0]=_mm_loadu_ps(v[0]->highFilter);f[1]=_mm_loadu_ps(v[1]->highFilter);f[2]=_mm_loadu_ps(v[2]->highFilter);
+      f[3]=N==4?_mm_loadu_ps(v[N-1]->highFilter):_mm_setzero_ps();_MM_TRANSPOSE4_PS(f[0],f[1],f[2],f[3]);}
+    void store(){__m128 a=f[0],b=f[1],c=f[2],d=f[3];_MM_TRANSPOSE4_PS(a,b,c,d);
+      _mm_storeu_ps(v[0]->highFilter,a);_mm_storeu_ps(v[1]->highFilter,b);_mm_storeu_ps(v[2]->highFilter,c);if constexpr(N==4)_mm_storeu_ps(v[3]->highFilter,d);}
+  };
   static __m128 filterOutput4(int kind,__m128 low,__m128 high,__m128 band){switch(kind){case 0:return low;case 1:return high;case 2:return band;default:return _mm_add_ps(low,high);}}
   template<int N,class V> static void filterBatch(V**v,const PreparedVoice*p,const V&note,float*output){
     __m128 input;
@@ -991,19 +1005,22 @@ class Engine : public LegacyEngine {
     if(note.resonanceStrength<=0){
       // Preserve the accepted hot loop verbatim below the approved boundary.
       auto denominator=_mm_add_ps(_mm_set1_ps(1.f),_mm_mul_ps(g,_mm_add_ps(g,damping)));
-      for(int i=0;i<stages;++i){auto oldBand=gatherFilter<N>(v,i*2),oldLow=gatherFilter<N>(v,i*2+1);
+      FilterLanes<N,V> state(v);
+      for(int i=0;i<stages;++i){auto oldBand=state.f[i*2],oldLow=state.f[i*2+1];
         auto band=_mm_div_ps(_mm_add_ps(oldBand,_mm_mul_ps(g,_mm_sub_ps(highInput,oldLow))),denominator);
         auto low=_mm_add_ps(oldLow,_mm_mul_ps(g,band));
-        storeFilter<N>(v,i*2,_mm_sub_ps(_mm_mul_ps(two,band),oldBand));storeFilter<N>(v,i*2+1,_mm_sub_ps(_mm_mul_ps(two,low),oldLow));
+        state.f[i*2]=_mm_sub_ps(_mm_mul_ps(two,band),oldBand);state.f[i*2+1]=_mm_sub_ps(_mm_mul_ps(two,low),oldLow);
         auto high=_mm_sub_ps(_mm_sub_ps(highInput,_mm_mul_ps(damping,band)),low);highInput=filterOutput4(kind,low,high,band);
       }
+      state.store();
       alignas(16)float result[4];_mm_store_ps(result,highInput);for(int i=0;i<N;++i)output[i]=result[i];return;
     }
     double alpha=note.resonanceStrength>0?highcut::radialAlpha(note.highG,note.resonanceStrength):0;
+    FilterLanes<N,V> state(v);
     for(int i=0;i<stages;++i){
       auto stageDamping=(i==0&&stages==2)?_mm_set1_ps(std::max(.005f,note.damping)):damping;
       auto denominator=_mm_add_ps(_mm_set1_ps(1.f),_mm_mul_ps(g,_mm_add_ps(g,stageDamping)));
-      auto oldBand=gatherFilter<N>(v,i*2),oldLow=gatherFilter<N>(v,i*2+1);
+      auto oldBand=state.f[i*2],oldLow=state.f[i*2+1];
       auto band=_mm_div_ps(_mm_add_ps(oldBand,_mm_mul_ps(g,_mm_sub_ps(highInput,oldLow))),denominator);
       auto low=_mm_add_ps(oldLow,_mm_mul_ps(g,band));
       auto nextBand=_mm_sub_ps(_mm_mul_ps(two,band),oldBand),nextLow=_mm_sub_ps(_mm_mul_ps(two,low),oldLow);
@@ -1014,10 +1031,11 @@ class Engine : public LegacyEngine {
         auto lo=pair(nextBand,nextLow),hi=pair(_mm_movehl_ps(nextBand,nextBand),_mm_movehl_ps(nextLow,nextLow));
         auto contraction=_mm_movelh_ps(lo,hi);nextBand=_mm_mul_ps(nextBand,contraction);nextLow=_mm_mul_ps(nextLow,contraction);
       }
-      storeFilter<N>(v,i*2,nextBand);storeFilter<N>(v,i*2+1,nextLow);
+      state.f[i*2]=nextBand;state.f[i*2+1]=nextLow;
       auto high=_mm_sub_ps(_mm_sub_ps(highInput,_mm_mul_ps(stageDamping,band)),low);
       highInput=filterOutput4(kind,low,high,band);
     }
+    state.store();
     auto result=highInput;
     alignas(16) float lanes[4];_mm_store_ps(lanes,result);for(int i=0;i<N;++i)output[i]=lanes[i];
   }

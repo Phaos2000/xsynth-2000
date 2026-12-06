@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Production PCM8/USER reader; immutable prepared storage.
 #pragma once
+#include <limits>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,14 +21,11 @@ struct Table {
   std::array<char,44> name{};
   std::vector<float> pcm;
   std::vector<Level> levels;
-  // Set by markLevels when band harmonics never rise; enables chooseBandNear's exact local search.
-  bool descending=false;
   // ADAPTIVE FRAMES: empty = frames evenly spaced (the default). Otherwise one
   // position per frame, 0 first, 1 last, strictly increasing: frame f sits at
   // Position positions[f], so uneven frames keep their timing.
   std::vector<float> positions;
 };
-inline void markLevels(Table&t){t.descending=!t.levels.empty();for(size_t i=0;i+1<t.levels.size();++i)if(t.levels[i].harmonic<t.levels[i+1].harmonic)t.descending=false;}
 // Bank owns all memory for the complete experiment. Reader references are const;
 // lifetime extends beyond all voices/transitions. Never unload on the audio path.
 struct Bank {
@@ -48,7 +46,6 @@ struct Bank {
       for(auto&l:t.levels){l.length=u32();l.harmonic=u32();if(l.length<1||l.length>std::max(256,t.length)||l.harmonic>l.length/2)throw std::runtime_error("invalid BAND descriptor");
         l.samples.resize(size_t(t.frames)*l.length);f.read(reinterpret_cast<char*>(l.samples.data()),l.samples.size()*sizeof(float));}
       if(!f||t.levels.empty()||t.levels.back().harmonic!=0)throw std::runtime_error("incomplete prepared bank");
-      markLevels(t);
     }
     if(f.peek()!=EOF)throw std::runtime_error("trailing prepared bytes");
   }
@@ -65,7 +62,9 @@ struct ReadStats {
   uint64_t heads=0,frameSelections=0,frameReads=0,bandSelections=0,addresses=0,loads=0;
 };
 struct FrameChoice {int a=0,b=0;float blend=0;};
-struct BandChoice {const Level*high=nullptr;const Level*low=nullptr;float blend=0;};
+// floor/ceiling: the range of `available` for which a full scan returns the
+// same level pair (floor<=available<ceiling). Pure memo; never changes a value.
+struct BandChoice {const Level*high=nullptr;const Level*low=nullptr;float blend=0;const Table*table=nullptr;double floor=1,ceiling=0;};
 P8_INLINE FrameChoice chooseFrames(const Table&t,float position,Frame frame,ReadStats*s=nullptr){
   if(s)++s->frameSelections;
   if(!t.positions.empty()){const float p=std::clamp(position,0.f,1.f);const auto&q=t.positions;
@@ -83,27 +82,20 @@ P8_INLINE BandChoice chooseBand(const Table&t,double frequency,double sr,ReadSta
   // weight; a quarter-octave crossfade from the next level down only smooths the
   // switch. (Until 12-06 the top octave was weighted down: full level only to ~6-10 kHz.)
   double available=frequency==0?1e300:.55*sr/std::abs(frequency);
-  for(size_t i=0;i+1<t.levels.size();++i){const auto&a=t.levels[i];if(a.harmonic>available)continue;
-    return {&a,&t.levels[i+1],float(std::clamp((available/a.harmonic-1.)/.19,0.,1.))};}
-  return {nullptr,&t.levels.back(),0};
+  // prefix = smallest harmonic skipped so far; the scan picks the same level
+  // for every available in [harmonic, prefix).
+  double prefix=std::numeric_limits<double>::infinity();
+  for(size_t i=0;i+1<t.levels.size();++i){const auto&a=t.levels[i];if(a.harmonic>available){prefix=std::min(prefix,double(a.harmonic));continue;}
+    return {&a,&t.levels[i+1],float(std::clamp((available/a.harmonic-1.)/.19,0.,1.)),&t,double(a.harmonic),prefix};}
+  return {nullptr,&t.levels.back(),0,&t,-std::numeric_limits<double>::infinity(),prefix};
 }
-// Same result as chooseBand bit for bit. With non-rising harmonics the qualifying levels
-// form a suffix, so the search starts at the previous choice (hint) instead of level 0;
-// blend is exactly 1 without the division once available>=2*harmonic.
-P8_INLINE BandChoice chooseBandNear(const Table&t,double frequency,double sr,int hint){
+// Same result as chooseBand, reusing the previous level pair while the
+// frequency stays inside its validity range (pitch modulation, vibrato).
+P8_INLINE BandChoice chooseBandNear(const Table&t,double frequency,double sr,const BandChoice&previous){
   double available=frequency==0?1e300:.55*sr/std::abs(frequency);
-  if(!t.descending||!(available==available)||t.levels.size()<2)return chooseBand(t,frequency,sr);
-  const Level*L=t.levels.data();const int last=int(t.levels.size())-1;int k=std::clamp(hint,0,last);
-  while(k>0&&L[k-1].harmonic<=available)--k;
-  while(k<last&&L[k].harmonic>available)++k;
-  if(k==last)return {nullptr,&L[last],0};
-  const auto&a=L[k];
-  return {&a,&L[k+1],available>=2.0*a.harmonic?1.f:float(std::clamp((available/a.harmonic-1.)/.19,0.,1.))};
-}
-inline int bandIndex(const Table&t,const BandChoice&b){
-  auto*d=t.levels.data();auto n=t.levels.size();
-  if(!b.low||n==0||uintptr_t(b.low)<uintptr_t(d)||uintptr_t(b.low)>=uintptr_t(d+n))return 0;
-  return int(b.low-d)-(b.high?1:0);
+  if(previous.table==&t&&available>=previous.floor&&available<previous.ceiling){
+    BandChoice b=previous;if(b.high)b.blend=float(std::clamp((available/b.high->harmonic-1.)/.19,0.,1.));return b;}
+  return chooseBand(t,frequency,sr);
 }
 struct Address {int a,b;float fraction;};
 P8_INLINE Address address(double wrapped,int length,ReadStats*s=nullptr){
@@ -161,7 +153,7 @@ inline double transfer(double phase,int oldRoot,int newRoot,PhaseTransfer policy
 struct ClockHead {
   Config config{};double phase=0,frequency=0,lastFrequency=-1,lastSr=-1;BandChoice band{};
   double lastRootHz=-1,lastClockSr=-1,increment=0;
-  void assign(Config c,double p){config=c;phase=p;lastFrequency=lastSr=lastRootHz=lastClockSr=-1;}
+  void assign(Config c,double p){config=c;phase=p;band.table=nullptr;lastFrequency=lastSr=lastRootHz=lastClockSr=-1;}
   P8_INLINE void clock(double rootHz,double sr,float position=0){
     rootHz=positionTuning::frequency(config.table->id,rootHz,position);
     if(rootHz!=lastRootHz||sr!=lastClockSr){frequency=cycleRate(rootHz,*config.table);increment=frequency/sr;lastRootHz=rootHz;lastClockSr=sr;}
@@ -173,7 +165,7 @@ struct ClockHead {
   P8_INLINE float evaluate(FrameChoice frames,double sr,ReadStats*s=nullptr){
     if(s)++s->heads;
     if(config.sample==Sample::Band&&(frequency!=lastFrequency||sr!=lastSr)){
-      band=chooseBand(*config.table,frequency,sr,s);lastFrequency=frequency;lastSr=sr;}
+      band=s?chooseBand(*config.table,frequency,sr,s):chooseBandNear(*config.table,frequency,sr,band);lastFrequency=frequency;lastSr=sr;}
     return planned(*config.table,frames,plan(*config.table,phase,config.sample,band,s),s);
   }
 };
