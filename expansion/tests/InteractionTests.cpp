@@ -387,20 +387,8 @@ int main(int argc, char **argv) {
         popupChoice=-999;
       }
     }
-    // Both waveform browsers use the same consolidated taxonomy, with ROM
-    // identities unchanged and USER remaining its separate import/storage bank.
-    editor.resize(NativeWidth,568);
-    int programmerChecks=0;const int categoryCounts[]={9,3,3,5,6,13,11,14,5};
-    for(int o=0;o<2;++o)for(const auto&t:table::factoryBank().tables){
-      state=defaults();state[oscParam(o,0)]=.5;state[oscParam(o,1)]=t.id/65535.;auto b=vcoGrid::pgm(o);
-      click(w,b.x+b.w/2,b.y+48+8);pump();auto pgm=FindWindowW(L"Xsynth2000WaveProgrammer",nullptr);check(pgm!=nullptr,"Programmer missing");
-      auto bank=GetDlgItem(pgm,2),list=GetDlgItem(pgm,3);int group=romMenu::category(t);
-      check(SendMessageW(bank,CB_GETCOUNT,0,0)==10&&SendMessageW(bank,CB_GETCURSEL,0,0)==group,"Programmer category selection/inventory mismatch");
-      char name[96]{};SendMessageA(bank,CB_GETLBTEXT,group,LPARAM(name));check(std::string(name)==romMenu::CategoryNames[group],"Programmer category caption mismatch");
-      check(SendMessageW(list,CB_GETCOUNT,0,0)==categoryCounts[group],"Programmer category table count mismatch");
-      SendMessageA(list,CB_GETLBTEXT,SendMessageW(list,CB_GETCURSEL,0,0),LPARAM(name));check(std::string(name)==t.name.data(),"Programmer selected wrong ROM identity");++programmerChecks;
-    }
-    std::cout<<"PASS "<<programmerChecks<<" programmer category/identity checks across both VCOs\n";
+    // The waveform programmer keeps the integration family banks (WavetableUiTests);
+    // ROM category folders apply to the main selector menu only.
     // Destination-first workflow: actual painted text changes with Source OFF,
     // survives state roundtrip, and is identical after enabling that source.
     int pendingDestinationChecks=0;

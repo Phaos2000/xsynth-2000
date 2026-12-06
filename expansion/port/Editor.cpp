@@ -1558,7 +1558,7 @@ struct Editor::Impl {
       if(self->deferVcoTableMenu(x,y))return 0;
       if(self->vcoAction(x,y,0)){InvalidateRect(w,nullptr,FALSE);return 0;}
       if(self->filterTab(x,y)>=0){self->selectFilter(self->filterTab(x,y));return 0;}
-      if(self->lfoTab(GET_X_LPARAM(lp),GET_Y_LPARAM(lp))>=0){self->selectLfo(self->lfoTab(GET_X_LPARAM(lp),GET_Y_LPARAM(lp)));return 0;}
+      if(self->lfoTab(x,y)>=0){self->selectLfo(self->lfoTab(x,y));return 0;}
       const auto *control=self->controlAt(x,y);
       if(control && (matrixSlot(control->id)>=0||control->id==Eg2Rate||control->id==DistMode||control->id==MorphSource||control->id==MorphYSource||control->id==MorphImpulse) && control->kind==ControlKind::Selector) {
         // Open on the completed opening click, not while its button is held.
@@ -1747,7 +1747,7 @@ struct Editor::Impl {
       int x=self->unscaled(GET_X_LPARAM(lp)),y=self->unscaled(GET_Y_LPARAM(lp))-48;
       if(!self->aboutOpen&&self->deferVcoTableMenu(x,y))return 0;
       if(!self->aboutOpen&&self->vcoAction(x,y,0)){InvalidateRect(w,nullptr,FALSE);return 0;}
-      if(!self->aboutOpen&&self->lfoTab(GET_X_LPARAM(lp),GET_Y_LPARAM(lp))>=0){self->selectLfo(self->lfoTab(GET_X_LPARAM(lp),GET_Y_LPARAM(lp)));return 0;}
+      if(!self->aboutOpen&&self->lfoTab(x,y)>=0){self->selectLfo(self->lfoTab(x,y));return 0;}
       const auto* control=self->controlAt(x,y);
       if(self->aboutOpen||y<0||(x>=ProtectX&&x<ProtectX+ProtectW&&y>=ProtectY&&y<ProtectY+ProtectH)||(control&&(control->kind==ControlKind::Selector||control->kind==ControlKind::Toggle)))
         return proc(w,WM_LBUTTONDOWN,wp,lp);

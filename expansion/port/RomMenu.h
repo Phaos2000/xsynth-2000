@@ -18,7 +18,8 @@ inline int category(const table::Table&t){
   if((id>=29&&id<=34)||(id>=56&&id<=59)||id==61||(id>=66&&id<=68))return 7;
   return 8;
 }
-inline std::vector<int> order(const table::Bank&bank){
+// Original ROM order with ETHEREAL #2 next to ETHEREAL (waveform programmer banks).
+inline std::vector<int> adjacency(const table::Bank&bank){
   std::vector<int> indices(bank.tables.size());std::iota(indices.begin(),indices.end(),0);
   auto first=std::find_if(indices.begin(),indices.end(),[&](int i){return bank.tables[i].id==20;});
   auto second=std::find_if(indices.begin(),indices.end(),[&](int i){return bank.tables[i].id==35;});
@@ -27,6 +28,11 @@ inline std::vector<int> order(const table::Bank&bank){
     first=std::find_if(indices.begin(),indices.end(),[&](int i){return bank.tables[i].id==20;});
     indices.insert(first+1,index);
   }
+  return indices;
+}
+// Main selector menu: the same order grouped into category folders.
+inline std::vector<int> order(const table::Bank&bank){
+  auto indices=adjacency(bank);
   std::stable_sort(indices.begin(),indices.end(),[&](int a,int b){return category(bank.tables[a])<category(bank.tables[b]);});
   return indices;
 }
