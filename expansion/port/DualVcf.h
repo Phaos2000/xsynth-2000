@@ -59,6 +59,7 @@
     float t=float(transitionSamples-d.remaining)/std::max(1,transitionSamples-1);--d.remaining;return old*(1-t)+fresh*t;
   }
   float networkSample(Voice&v,float input,const Voice*shared=nullptr){
+    if(dcMix(shared?*shared:v))input=dcBlock(v,input);else dcBypass(v,input);
     if(!distortionControl.live())return plainNetworkSample(v,input,shared);
     if(!distortionControl.place)input=distortedSample(v,input);
     float y=plainNetworkSample(v,input,shared);
@@ -88,6 +89,7 @@
     if constexpr(N==4)networkFour(v,p,note,out);else networkThree(v,p,note,out);
   }
   template<int N>void networkBatch(Voice**v,const PreparedVoice*p,const Voice&note,float*out){
+    PreparedVoice dc[N];if(dcMix(note)){for(int i=0;i<N;++i)dc[i]={dcBlock(*v[i],p[i].input),p[i].env1};p=dc;}else for(int i=0;i<N;++i)dcBypass(*v[i],p[i].input);
     if(!distortionControl.live()){plainNetworkBatch<N>(v,p,note,out);return;}
     if(!distortionControl.place){PreparedVoice q[N];for(int i=0;i<N;++i)q[i]={distortedSample(*v[i],p[i].input),p[i].env1};plainNetworkBatch<N>(v,q,note,out);}
     else {plainNetworkBatch<N>(v,p,note,out);for(int i=0;i<N;++i)out[i]=distortedSample(*v[i],out[i]);}

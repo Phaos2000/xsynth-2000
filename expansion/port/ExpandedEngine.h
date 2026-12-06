@@ -81,6 +81,7 @@ class Engine : public LegacyEngine {
     float followAdd=0,followMul=1;          // VCF A envelope/LFO terms reused by VCF B follow
     uint32_t quietSamples=0;                 // consecutive released samples below -96 dBFS
     int8_t shapeUsed[2]{};
+    float dcX=0,dcY=0;                       // post-mixer DC blocker (RING/AM/XOR)
   };
   table::Selection sourceSelection[2];
   uint64_t sourceSelectionGeneration=0;
@@ -655,6 +656,13 @@ class Engine : public LegacyEngine {
   }
 
   struct PreparedVoice {float input=0,env1=0;};
+  // RING, AM and XOR create DC (e.g. XOR of in-phase VCOs is a constant). A 5 Hz
+  // one-pole high-pass after the mixer removes it in those modes only; other modes
+  // bypass it bit-exactly and keep the state primed so a mode change does not click.
+  float dcPole=.99935f;
+  static bool dcMix(const Voice&note){return note.mix.remaining||(note.mix.target>=2&&note.mix.target<=4);}
+  float dcBlock(Voice&v,float x)const{float y=x-v.dcX+dcPole*v.dcY;v.dcX=x;v.dcY=y;return y;}
+  static void dcBypass(Voice&v,float x){v.dcX=x;v.dcY=0;}
   // A released voice may also end once its envelope is below 1e-4 AND its actual
   // output has stayed below -96 dBFS for 20 ms (resonant/serial filter gain is
   // seen in the output, unlike the envelope). Never later than the 1e-6 rule.
@@ -1079,7 +1087,7 @@ public:
   void setAssets(const table::Bank* bank,const table::Document* users=nullptr,int owner=-1){unshareNotes();noteSharingNeedsSettle=true;rom=bank;document=users;documentOwner=owner;changed=true;}
   unsigned assetOwners()const{unsigned mask=documentOwner<0?0:1u<<documentOwner;for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active)for(const auto&t:v.tables)mask|=t.owners();return mask|retireOwners()|topologyOwners();}
   void reset(double rate) {
-    LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;
+    LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;dcPole=float(std::exp(-2*3.14159265358979*5/rate));
     resetDistortion();
     filterRoute=0;dualEverUsed=false;dualControlFrames=0;eg2Tempo=120;
     resetWidth();topologyFromLeft=topologyFromRight=0;topologyTailRemaining=topologyTailTotal=0;topologyPending=false;topologyEpoch=0;topologyIncomingWeight=1;topologyExtraRenders=0;topologyRetained.fill(-1);topologyRetainedOld.fill(-1);
