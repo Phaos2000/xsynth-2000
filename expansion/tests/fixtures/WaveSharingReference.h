@@ -75,6 +75,7 @@ class Engine : public LegacyEngine {
     float cachedSpread=-1,cachedDetunePosition=-2,cachedDetuneRatio=1;
     uint32_t age=0;
     bool active=false, gate=false, glide=false, masterWrapped=false;
+    float lastPm[2]{};
     bool keyDown=true,pedalLatched=false;
     uint32_t renderedSamples=0;
     int handoffRemaining=0,handoffTotal=0;
@@ -212,6 +213,7 @@ class Engine : public LegacyEngine {
       }reader.ready=false;
     }
     const float delta=hz*invSr;
+    float step=delta;if(noteState&&path==noteState->topology.target){step=delta+(phaseMod-v.lastPm[o]);v.lastPm[o]=phaseMod;}
     const float unwrapped=v.phase[o]+delta;
     wrapped=unwrapped>=1 || unwrapped<0;
     v.phase[o]=wrap(unwrapped);
@@ -225,11 +227,11 @@ class Engine : public LegacyEngine {
     auto correction=[&](float sample,int wave){return wave==5?oscillator::movingPulse(sample,phase,delta,duty,previousDuty):sample;};
     if(!waves.remaining&&!engines.remaining) {
       float sample=raw(phase,waves.target,shape);
-      return engines.target==2?analyticRendered(phase,delta,waves.target,shape,2):engines.target?correction(oscillator::clean(phase,delta,waves.target,shape,sample),waves.target):sample;
+      return engines.target==2?analyticRendered(phase,delta,waves.target,shape,2):engines.target?correction(oscillator::clean(phase,step,waves.target,shape,sample),waves.target):sample;
     }
     float sample=0;
     for(int k=0;k<6;++k)if(waves.weights[k]!=0){
-      float x=raw(phase,k,shape),y=correction(oscillator::clean(phase,delta,k,shape,x),k);
+      float x=raw(phase,k,shape),y=correction(oscillator::clean(phase,step,k,shape,x),k);
       sample+=waves.weights[k]*(engines.weights[0]*x+engines.weights[1]*y);
       if(engines.weights[2]!=0)sample+=waves.weights[k]*engines.weights[2]*analyticRendered(phase,delta,k,shape,2);
     }
@@ -1045,7 +1047,9 @@ class Engine : public LegacyEngine {
       case 3:raw=_mm_sub_ps(one,_mm_mul_ps(_mm_set1_ps(2.f),phaseVector));break;
       default:{float duty=wave==4?.5f:oscillator::pulseDuty(shape);if(renderer==2&&wave==5)duty=std::clamp(duty,1.f/32,31.f/32);raw=table::MemberTableBatch::select(_mm_cmplt_ps(phaseVector,_mm_set1_ps(duty)),one,_mm_set1_ps(-1.f));}
     }
-    if(renderer==1)raw=memberClean<N>(phaseVector,delta,wave,shape,raw);
+    alignas(16)float pms[4]{},steps[4]{};_mm_store_ps(pms,pm);_mm_store_ps(steps,delta);
+    if(path==note.topology.target)for(int i=0;i<N;++i){steps[i]+=pms[i]-voices[i]->lastPm[oscillator];voices[i]->lastPm[oscillator]=pms[i];}
+    if(renderer==1)raw=memberClean<N>(phaseVector,_mm_load_ps(steps),wave,shape,raw);
     if(wave==5){
       float duty=xs::oscillator::pulseDuty(shape);bool changing=false;
       for(int i=0;i<N;++i)changing|=voices[i]->previousPulseDuty[path][oscillator]!=duty;
