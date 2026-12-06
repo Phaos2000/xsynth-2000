@@ -36,8 +36,9 @@ struct MemberTableBatch {
     return result;
   }
   template<int N> static __m128 XS_MEMBER_VECTORCALL read(Oscillator::Head**heads,int path,__m128 frequency,__m128 phaseMod,float position,double sr,bool*wrapped,const Oscillator::Head*prepared,bool silent=false){
-    alignas(16)float hz[4]{},pm[4]{};_mm_store_ps(hz,frequency);_mm_store_ps(pm,phaseMod);
+    alignas(16)float inputHz[4]{},pm[4]{};_mm_store_ps(inputHz,frequency);_mm_store_ps(pm,phaseMod);double hz[4]{};
     const auto&selection=heads[0]->selection;const auto&t=*selection.data;
+    for(int i=0;i<N;++i)hz[i]=selection.positionFrequency(inputHz[i],position);
     double root=selection.root();
     // Two independent IEEE double divisions per pair, never a reciprocal.
     for(int i=0;i<N;i+=2){bool second=i+1<N;auto&a=*heads[i];
@@ -59,7 +60,7 @@ struct MemberTableBatch {
     for(int i=0;i<N;++i){auto&h=*heads[i];h.wanted=frames;if(!step||!h.framed||wrapped[i])h.frames=frames;h.framed=true;lane[i]=h.frames.a;mixed|=lane[i]!=lane[0];h.lastPosition=position;addressed[i]=wrapAdvanced(addressed[i]);
       if(selection.sample==Sample::Band&&(h.cycleHz!=h.lastHz||sr!=h.lastSr)){
         if(prepared&&prepared->lastHz==h.cycleHz&&prepared->lastSr==sr&&prepared->selection.data==&t)h.band=prepared->band;
-        else h.band=chooseBand(t,h.cycleHz,sr);
+        else h.band=chooseBandNear(t,h.cycleHz,sr,bandIndex(t,h.band));
         h.lastHz=h.cycleHz;h.lastSr=sr;
       }
     }
@@ -81,7 +82,19 @@ struct MemberTableBatch {
         auto frame=[&](int f){auto l=linearFrame<N>(first.low->samples.data(),first.low->length,f,lo,lf);auto h=linearFrame<N>(first.high->samples.data(),first.high->length,f,hi,hf);return _mm_add_ps(l,_mm_mul_ps(w,_mm_sub_ps(h,l)));};
         result=frame(frames.a);if(frames.blend!=0&&frames.a!=frames.b)result=_mm_add_ps(result,_mm_mul_ps(_mm_set1_ps(frames.blend),_mm_sub_ps(frame(frames.b),result)));
       }else{
-        alignas(16)float values[4]{};for(int i=0;i<N;++i)values[i]=planned(t,frames,plan(t,addressed[i],selection.sample,heads[i]->band));result=_mm_load_ps(values);
+        // Members on different bands: the same arithmetic as planned(), four lanes at once.
+        // Point (length 1) levels and lanes without a high band are selected, never blended.
+        Address lo[N],hi[N];bool lowPoint[N],highPoint[N];alignas(16)float weights[4]{},useHigh[4]{};
+        for(int i=0;i<N;++i){const auto&band=heads[i]->band;const Level*low=band.low;lowPoint[i]=low->length==1;lo[i]=lowPoint[i]?Address{0,0,0}:address(addressed[i],low->length);
+          bool high=band.high&&band.blend!=0;
+          if(high){highPoint[i]=band.high->length==1;hi[i]=highPoint[i]?Address{0,0,0}:band.high->length==low->length?lo[i]:address(addressed[i],band.high->length);weights[i]=band.blend;uint32_t m=~0u;std::memcpy(useHigh+i,&m,4);}
+          else{highPoint[i]=lowPoint[i];hi[i]=lo[i];}}
+        auto w=_mm_load_ps(weights),mask=_mm_load_ps(useHigh);
+        auto frame=[&](int f){const float*ld[4],*hd[4];
+          for(int i=0;i<N;++i){const auto&band=heads[i]->band;const Level*low=band.low;ld[i]=low->samples.data()+size_t(f)*low->length;
+            const Level*high=band.high&&band.blend!=0?band.high:low;hd[i]=high->samples.data()+size_t(f)*high->length;}
+          auto l=sample<N>(ld,lo,lowPoint),h=sample<N>(hd,hi,highPoint);return select(mask,_mm_add_ps(l,_mm_mul_ps(w,_mm_sub_ps(h,l))),l);};
+        result=frame(frames.a);if(frames.blend!=0&&frames.a!=frames.b)result=_mm_add_ps(result,_mm_mul_ps(_mm_set1_ps(frames.blend),_mm_sub_ps(frame(frames.b),result)));
       }
     }
     return _mm_mul_ps(result,_mm_set1_ps(selection.gain));

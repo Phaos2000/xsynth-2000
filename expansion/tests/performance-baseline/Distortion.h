@@ -37,6 +37,7 @@ struct Configuration {
    subRelease=std::exp(-1/(.2*fs));delay2=std::clamp(2*fs/(160*std::pow(15.,.5)),2.,765.);combPole2=std::exp(-2*Pi/(2*fs));}
   mode=m;drive=d;law=l;quality=q;
   if(m==SoftClip||m==Wrap)pre=std::pow(16.,d);
+  if(m==RectifyDC||m==Sub)pre=d>1?std::pow(4.,d-1):1;
   if(m==SineFold||m==FeedbackFold)k=Pi*.5*(1+10*d);
   // RATE is defined at the 48 kHz validation rate: identical there, rate-independent elsewhere.
   if(m==Rate)hold=std::min(1.,std::pow(2.,-7*d)*(48000./fs));

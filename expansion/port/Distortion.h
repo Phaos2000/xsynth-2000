@@ -5,22 +5,12 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
-#include <emmintrin.h>
 namespace xs::distortion {
 inline constexpr double Pi=3.14159265358979323846;
 enum Mode {Off,SoftClip,SineFold,Harmonic,RectifyDC,Sub,FeedbackFold,Comb,Wrap,Rate,Sculpt,ModeCount};
 inline constexpr const char* Names[]={"OFF","SOFT CLIP","SINE FOLD","HARMONIC","RECTIFY DC","SUB","FEEDBACK FOLD","COMB","WRAP","RATE","SCULPT"};
 inline double zap(double x){return std::abs(x)<1e-20?0:x;}
 inline double blend(double a,double b,double m){return m==0?a:m==1?b:a+(b-a)*m;}
-// CPU cut 2026-12-04: bounded-argument sine for the fold modes. Two-part pi
-// reduction and a degree-15 odd polynomial; absolute error below 1e-11
-// (about -220 dB), far below the float output resolution.
-inline double foldSin(double x){
- const int n=_mm_cvtsd_si32(_mm_set_sd(x*0.31830988618379067154));
- const double r=(x-n*3.141592653589793116)-n*1.2246467991473532e-16,z=r*r,z2=z*z,z4=z2*z2;
- const double poly=(-1./6+z*(1./120))+z2*(-1./5040+z*(1./362880))+z4*((-1./39916800+z*(1./6227020800.))+z2*(-1./1307674368000.));
- const double s=r+r*z*poly;return n&1?-s:s;
-}
 struct History {
  double previous=0,phase=0,held=0,dcX=0,dcY=0;int position=0;bool armed=false,negative=false;
  // Audit appendix state: ADAA input history, SUB level follower/zero-crossing and
