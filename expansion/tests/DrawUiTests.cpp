@@ -75,7 +75,7 @@ int main(int argc,char**argv){try{
     RECT a,b;GetWindowRect(GetDlgItem(window,22),&a);GetWindowRect(GetDlgItem(window,23),&b);check(a.top==b.top&&a.bottom==b.bottom&&a.right-a.left==b.right-b.left,"DRAW paired selectors not flush at DPI");
     auto at=[&](int id){RECT r;GetWindowRect(GetDlgItem(window,id),&r);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&r),2);return r;};
     for(int i=0;i<6;++i){RECT r=at(30+i);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::Command1Y),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&r.bottom-r.top==g.h,"DRAW transform button grid");}
-    for(int i=0;i<2;++i){RECT r=at(36+i);auto g=programmerGrid::scaled(programmerGrid::cell(6+3*i,3,programmerGrid::ToolsY),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&r.bottom-r.top==g.h,"UNDO/REDO grid");}
+    for(int i=0;i<2;++i){RECT r=at(36+i);auto g=programmerGrid::scaled(programmerGrid::cell(8+2*i,2,programmerGrid::ToolsY),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&r.bottom-r.top==g.h,"UNDO/REDO grid");}
   }
   count=publications;SendMessageW(window,WM_COMMAND,30,0);
   check(!IsWindowEnabled(GetDlgItem(window,13)),"Teardown fixture did not start preparation");

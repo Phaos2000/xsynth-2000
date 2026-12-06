@@ -20,7 +20,7 @@ struct Layout {
   int repeats=1;       // SingleCycle only: identical cycles found in the file
   bool reduce=false;   // frames > MaxFrames; reduce across the whole trajectory
   std::string basis;   // human-readable reason, shown in the import panel
-  std::vector<int> alternatives; // other plausible frame lengths (one-click)
+  std::vector<int> alternatives; // other plausible frame lengths (one-click); 0 = as a recording
 };
 
 namespace analyze {
@@ -92,6 +92,21 @@ inline Period dominantPeriod(const std::vector<float>&x){
   if(best.lag)for(int k=5;k>=2;--k){int sub=int(std::lround(double(best.lag)/k));if(sub>=MinLength){double r=0;int at=sub;for(int d=-2;d<=2;++d){double c=corr(sub+d);if(c>r){r=c;at=sub+d;}}if(r>=best.r-.05){best.lag=at;best.r=r;break;}}}
   return best;
 }
+// Cycle drift between neighbouring frames: in a real table every frame starts
+// at a cycle start, so consecutive frames line up at cyclic lag 0. A recording
+// sliced on a grid close to (but not at) its period walks by L-P samples per
+// frame. Median best lag over up to 16 evenly spread pairs; 0 when unclear.
+inline int frameDrift(const std::vector<float>&x,int L){
+  size_t frames=x.size()/size_t(L);if(frames<3)return 0;int range=std::max(4,L/16);size_t pairs=std::min<size_t>(16,frames-1);
+  std::vector<int>lags;
+  for(size_t p=0;p<pairs;++p){size_t f=pairs==1?0:p*(frames-2)/(pairs-1);const float*a=x.data()+f*L,*b=a+L;
+    double best=-1e300;int at=0;double ea=0,eb=0;for(int i=0;i<L;++i){ea+=double(a[i])*a[i];eb+=double(b[i])*b[i];}
+    if(ea<SilentEnergy*L||eb<SilentEnergy*L)continue;
+    for(int l=-range;l<=range;++l){double c=0;for(int i=0;i<L;++i)c+=double(a[i])*b[((i+l)%L+L)%L];if(c>best){best=c;at=l;}}
+    if(best>.5*std::sqrt(ea*eb))lags.push_back(at);}
+  if(lags.size()<3)return 0;auto mid=lags.begin()+ptrdiff_t(lags.size()/2);std::nth_element(lags.begin(),mid,lags.end());return *mid;
+}
+inline bool powerOfTwoLength(int L){return L>0&&(L&(L-1))==0;}
 constexpr double ClearPeriod=.6;   // autocorrelation peak that defines a period
 constexpr double PeriodTolerance=.02;
 } // namespace analyze
@@ -139,6 +154,12 @@ inline Layout analyzeLayout(const std::vector<float>&x,int hint=0){
     double score;bool one=holdsOneCycle(x,L,&score);
     if(one||clear)passing.push_back({L,clear?std::max(score,period.r):score});
   }
+  // A grid that drifts against the material is a recording, not a table:
+  // drop non-standard lengths; keep standard ones but offer the recording path.
+  bool driftOffer=false;
+  for(auto it=passing.begin();it!=passing.end();){int d=frameDrift(x,it->first);
+    if(std::abs(d)>=std::max(2,it->first/200)){if(powerOfTwoLength(it->first)){driftOffer=true;it->second*=.5;++it;}else it=passing.erase(it);}
+    else ++it;}
   if(!passing.empty()){
     // Several lengths can pass on degenerate material (e.g. frames with only
     // even harmonics). Prefer the best score; ties prefer the larger length.
@@ -146,6 +167,8 @@ inline Layout analyzeLayout(const std::vector<float>&x,int hint=0){
     r.kind=LayoutKind::Wavetable;r.length=best->first;r.frames=int(n/best->first);r.reduce=r.frames>MaxFrames;
     r.confidence=passing.size()==1||best->second>=.6?Confidence::High:Confidence::Medium;
     r.basis="Wavetable: "+std::to_string(r.frames)+" frames of "+std::to_string(r.length)+" samples (one cycle per frame)"+note;
+    if(driftOffer){r.confidence=Confidence::Medium;r.basis+="; cycles drift against the grid, so it may be a recording";}
+    if(driftOffer||!powerOfTwoLength(r.length))r.alternatives.push_back(0); // one click to the recording path
     for(auto&p:passing)if(p.first!=r.length)r.alternatives.push_back(p.first);
     for(int alt:{r.length/2,r.length*2})if(alt>=MinLength&&alt<=MaxLength&&n%size_t(alt)==0&&std::find(r.alternatives.begin(),r.alternatives.end(),alt)==r.alternatives.end())r.alternatives.push_back(alt);
     return r;
@@ -157,8 +180,8 @@ inline Layout analyzeLayout(const std::vector<float>&x,int hint=0){
     r.basis="Standard 2048-sample frames assumed (frames are noisy or non-repeating)"+note;return r;
   }
   r.kind=LayoutKind::Recorded;r.confidence=Confidence::Medium;
-  r.basis=clear?"Repeats every "+std::to_string(period.lag)+" samples, which matches no frame grid: treated as a recording (pitch detection)"+note
-               :"No frame grid found: treated as a recording (pitch detection)"+note;
+  r.basis=clear?"Repeats every "+std::to_string(period.lag)+" samples, on no frame grid: a recording"+note
+               :"No frame grid found: a recording"+note;
   for(int L:{2048,1024,4096,512,256})if(n%size_t(L)==0&&n/size_t(L)<=size_t(MaxSourceFrames))r.alternatives.push_back(L);
   return r;
 }

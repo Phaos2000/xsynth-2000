@@ -94,7 +94,7 @@ inline Converted convertLayout(const std::vector<float>&x,const Layout&layout,co
   if(c.resampled)c.details+="; resampled from "+std::to_string(L);
   if(c.reduced)c.details+="; "+std::to_string(layout.frames)+" frames reduced evenly to 256";
   if(layout.repeats>1)c.details+="; "+std::to_string(layout.repeats)+" identical cycles averaged";
-  if(c.peakFitted){char text[64];std::snprintf(text,sizeof text,"; level lowered %.1f dB to avoid clipping",-20*std::log10(double(c.gain)));c.details+=text;}
+  if(c.peakFitted){char text[64];double db=-20*std::log10(double(c.gain));if(db<.05)std::snprintf(text,sizeof text,"; level lowered slightly (under 0.1 dB) to avoid clipping");else std::snprintf(text,sizeof text,"; level lowered %.1f dB to avoid clipping",db);c.details+=text;}
   return c;
 }
 }} // namespace xs::table

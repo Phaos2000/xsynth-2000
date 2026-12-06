@@ -54,6 +54,45 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
   SendMessageW(programmer,WM_COMMAND,64,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=before;}),"worker import not published");
   check(assets.slots[0]->playback.frames==(table?2:1)&&assets.slots[0]->playback.length==128,"UI frame detection");check(state[oscParam(0,0)]==1,"UI import target/source");
  }
+ // A recording (no frame grid) goes through pitch detection: 64 frames by
+ // default, FRAMES: 16 re-analyzes, IMPORT publishes 16 x 2048.
+ {std::ofstream f(path,std::ios::binary|std::ios::trunc);auto put=[&](uint32_t n,int bytes){for(int i=0;i<bytes;++i)f.put(char(n>>(i*8)));};const int n=44100;
+  f.write("RIFF",4);put(uint32_t(36+2*n),4);f.write("WAVEfmt ",8);put(16,4);put(1,2);put(1,2);put(44100,4);put(88200,4);put(2,2);put(16,2);f.write("data",4);put(uint32_t(2*n),4);
+  double ph=0;for(int i=0;i<n;++i){double v=0;for(int k=1;k*190<20000;++k)v+=std::sin(2*Pi*k*ph)/k;put(uint16_t(int16_t(std::round(9000*v))),2);ph+=190/44100.;ph-=std::floor(ph);}}
+ {auto before=assets.slots[0];SendMessageW(programmer,WM_COMMAND,10,0);
+  check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,64))!=FALSE;}),"recording analysis not ready");
+  HWND framesBox=GetDlgItem(programmer,55);check(IsWindowEnabled(GetDlgItem(programmer,53))&&IsWindowEnabled(GetDlgItem(programmer,54))&&IsWindowEnabled(framesBox),"recording options enabled");
+  SendMessageW(framesBox,CB_SETCURSEL,1,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(55,CBN_SELCHANGE),LPARAM(framesBox));
+  check(!IsWindowEnabled(GetDlgItem(programmer,64)),"import disabled while re-analyzing");
+  check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,64))!=FALSE;}),"recording re-analysis not ready");
+  // AVERAGE cycles 1 -> 2; dragging the start marker to mid-file re-analyzes the region.
+  SendMessageW(programmer,WM_COMMAND,61,0);check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,64))!=FALSE;}),"average re-analysis");
+  wchar_t avg[64]{};GetWindowTextW(GetDlgItem(programmer,61),avg,64);check(std::wstring(avg)==L"AVERAGE: 2 CYCLES","average label");
+  {auto p=programmerGrid::plot();int y=p.y+p.h-18,x0=p.x+2,x1=p.x+p.w/2;
+   SendMessageW(programmer,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x0,y));SendMessageW(programmer,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(x1,y));SendMessageW(programmer,WM_LBUTTONUP,0,MAKELPARAM(x1,y));}
+  check(!IsWindowEnabled(GetDlgItem(programmer,64)),"region drag re-analyzes");
+  check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,64))!=FALSE;}),"region re-analysis not ready");
+  SendMessageW(programmer,WM_COMMAND,64,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=before;}),"recording import not published");
+  check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"recording became 16 x 2048");
+  // The selection persists for the next file but grid imports ignore it.
+  SendMessageW(framesBox,CB_SETCURSEL,3,0);}
+ // PATCH TO TABLE: BAKE renders the current patch offline (live engine and
+ // state untouched), STORE publishes 16 frames of 2048 into the target slot.
+ {auto before=assets.slots[0];auto patchBefore=state;SendMessageW(programmer,WM_COMMAND,26,0);
+  HWND bakeFrames=GetDlgItem(programmer,72);SendMessageW(bakeFrames,CB_SETCURSEL,1,0);
+  SendMessageW(programmer,WM_COMMAND,79,0);check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"bake not ready");
+  check(state==patchBefore&&assets.slots[0]==before,"bake changed the patch or assets before STORE");
+  SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=before;}),"bake not stored");
+  check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"bake became 16 x 2048");
+  // A TO B (WAVE): SET A from the panel, change the wave, SET B, BAKE, STORE.
+  HWND mode=GetDlgItem(programmer,82);SendMessageW(mode,CB_SETCURSEL,1,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
+  check(IsWindowEnabled(GetDlgItem(programmer,77))&&!IsWindowEnabled(GetDlgItem(programmer,71)),"A/B buttons on, TIME off");
+  auto beforeAB=assets.slots[0];SendMessageW(programmer,WM_COMMAND,77,0);double savedWave=state[24];state[24]=savedWave<.5?.8:.2;SendMessageW(programmer,WM_COMMAND,78,0);state[24]=savedWave;
+  SendMessageW(programmer,WM_COMMAND,79,0);check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"A to B bake not ready");
+  SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=beforeAB;}),"A to B not stored");
+  check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"A to B became 16 x 2048");
+  SendMessageW(mode,CB_SETCURSEL,0,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
+  SendMessageW(programmer,WM_COMMAND,20,0);}
  // An already-open programmer edits latent table choices without activating
  // TABLE while its VCO is currently analytic.
  state[oscParam(0,0)]=0;state[24]=.8;auto analyticWave=state[24];HWND bank=GetDlgItem(programmer,2),list=GetDlgItem(programmer,3),slot=GetDlgItem(programmer,7);

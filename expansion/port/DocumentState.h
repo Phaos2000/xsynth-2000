@@ -6,8 +6,9 @@ inline void chunk(std::vector<uint8_t>&b,const char*name,const std::vector<uint8
 // Defined in DocumentAssets.cpp, off the audio path, using Windows SHA-256.
 std::array<uint8_t,32> contentHash(int n,int frames,const std::vector<float>&samples);
 #include "DrawMetadata.h"
+#include "EditorData.h"
 }
-inline std::vector<uint8_t> encodeDocument(const State&s,const table::Document&doc){
+inline std::vector<uint8_t> encodeDocument(const State&s,const table::Document&doc,documentState::EncodeNotes*notes=nullptr){
   using namespace documentState;
   std::vector<uint8_t>b={'X','S','E','D'};put(b,7);put(b,32);put(b,0);put(b,Count);put(b,0);put(b,0);put(b,0);
   std::vector<uint8_t>params;
@@ -30,13 +31,15 @@ inline std::vector<uint8_t> encodeDocument(const State&s,const table::Document&d
     p.insert(p.end(),t.name.begin(),t.name.end());
     for(float x:w.pcm){uint32_t v;std::memcpy(&v,&x,4);put(p,v);}chunk(b,"UTBL",p);
   }
-  // Optional authoring metadata never makes a save fail: it is omitted when
-  // it would exceed the native size cap or the 20-chunk limit that shipped
-  // versions enforce (16 UTBL + PARM + UMAP + DRW + host PROTECT).
-  auto authored=encodeDraw(doc);
-  if(!authored.empty()&&b.size()+8+authored.size()+3<=table::MaxStateBytes-12&&unique.size()+3<=19)chunk(b,"\x80" "DRW",authored);else authored.clear();
+  // Editor data (DRAW authoring, MRPH morph overlays, future sub-chunks)
+  // travels in ONE high-bit container so 16 UTBL + PARM + UMAP + EDT + host
+  // PROTECT stays within the 20 chunks shipped versions accept. Optional
+  // sub-chunks are dropped (and reported) to fit the native size cap.
+  size_t room=b.size()+8+12<=table::MaxStateBytes?table::MaxStateBytes-12-b.size()-8:0;
+  auto edit=encodeEdit(collectEdit(doc),room,notes);
+  if(!edit.empty())chunk(b,"\x80" "EDT",edit);
   if(b.size()>table::MaxStateBytes)throw std::runtime_error("state exceeds native cap");
-  uint32_t total=uint32_t(b.size()),chunks=uint32_t(unique.size()+2+(!authored.empty()));
+  uint32_t total=uint32_t(b.size()),chunks=uint32_t(unique.size()+2+(!edit.empty()));
   for(int i=0;i<4;++i){b[12+i]=uint8_t(total>>(i*8));b[20+i]=uint8_t(chunks>>(i*8));}
   return b;
 }
@@ -54,7 +57,7 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
     State s=defaults();table::Document doc;bool parm=false,mapSeen=false;
     std::vector<std::pair<int,std::array<uint8_t,32>>> mappings;
     std::vector<std::pair<std::array<uint8_t,32>,std::shared_ptr<const table::UserTable>>>tables;
-    size_t at=32,sampleBytes=0,metadata=0;std::vector<uint8_t>authored;bool drawSeen=false;
+    size_t at=32,sampleBytes=0,metadata=0;std::vector<uint8_t>authored,edit;bool drawSeen=false,editSeen=false;
     for(uint32_t c=0;c<count;++c){
       if(size-at<8)return false;const uint8_t*type=b+at;size_t len=u32(b+at+4);at+=8;
       if(len>size-at)return false;const uint8_t*p=b+at;
@@ -78,7 +81,9 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
         if(contentHash(n,frames,samples)!=hash)return false;
         tables.emplace_back(hash,table::prepareUser(std::move(samples),n,frames,std::move(name),rate,transforms));
       }else if(!std::memcmp(type,"\x80" "DRW",4)){
-        if(drawSeen||len>1100000)return false;drawSeen=true;authored.assign(p,p+len);
+        if(drawSeen||len>1100000)return false;drawSeen=true;authored.assign(p,p+len); // legacy (pre-EDT) saves
+      }else if(!std::memcmp(type,"\x80" "EDT",4)){
+        if(editSeen)return false;editSeen=true;if(len<=MaxEditBytes)edit.assign(p,p+len);
       }else if(!(type[0]&0x80))return false;
       at+=len;while(at%4){if(at>=size||b[at++]!=0)return false;}
     }
@@ -89,6 +94,9 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
     // DRAW data is optional authoring metadata: if it does not validate
     // (e.g. written by another version), load the audio and drop authorship.
     if(drawSeen&&!authored.empty()&&!decodeDraw(authored,doc))doc.draw.reset();
+    // The editor container is optional too: a malformed frame is ignored as
+    // a whole, invalid sub-chunks one by one; audio and PARM always load.
+    if(!edit.empty()){auto trial=doc;if(decodeEdit(edit.data(),edit.size(),trial))doc=std::move(trial);}
     // An intentionally empty slot is valid and silent. Every UMAP reference,
     // however, must resolve to its hash-verified UTBL above.
     out=s;assets=std::move(doc);return true;
