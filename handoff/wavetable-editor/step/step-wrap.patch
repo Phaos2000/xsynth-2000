@@ -1,0 +1,81 @@
+--- a/port/TableOscillator.h
++++ b/port/TableOscillator.h
+@@ -15,9 +15,13 @@
+   struct Head {
+     Selection selection;
+     std::array<double,4> phase{};
+-    BandChoice band{};FrameChoice frames{};
++    // frames is what plays; wanted is what the position asks for. In STEP
++    // mode a new frame starts only at a cycle wrap (approved 2026-12-05): a
++    // mid-cycle switch is a waveform discontinuity (up to 1.8x peak). MORPH
++    // and an unchanged position are unaffected and stay bit-exact.
++    BandChoice band{};FrameChoice frames{},wanted{};bool framed=false; // frames valid since assign()
+     double lastHz=-1,lastSr=-1,lastRootHz=-1,lastClockSr=-1,cycleHz=0,increment=0;float lastPosition=-1;
+-    void assign(Selection c){selection=c;lastHz=lastSr=lastRootHz=lastClockSr=-1;lastPosition=-1;}
++    void assign(Selection c){selection=c;lastHz=lastSr=lastRootHz=lastClockSr=-1;lastPosition=-1;framed=false;}
+     template<class Analytic> float read(int path,double hz,float pm,float position,float shape,double sr,bool&wrapped,Analytic analytic,bool silent=false){
+       if(hz!=lastRootHz||sr!=lastClockSr){cycleHz=hz/selection.root();increment=cycleHz/sr;lastRootHz=hz;lastClockSr=sr;}
+       double frequency=cycleHz,advanced=phase[path]+increment;
+@@ -28,7 +32,8 @@
+       if(!selection.source)return analytic(float(addressed),float(frequency/sr),selection.wave,shape,selection.renderer);
+       if(!selection.data)return 0;
+       const auto&t=*selection.data;
+-      if(position!=lastPosition){frames=chooseFrames(t,position,selection.frame);lastPosition=position;}
++      if(position!=lastPosition){wanted=chooseFrames(t,position,selection.frame);if(!framed||selection.frame!=Frame::Step||wrapped)frames=wanted;framed=true;lastPosition=position;}
++      else if(wrapped)frames=wanted;
+       if(selection.sample==Sample::Band&&(frequency!=lastHz||sr!=lastSr)){
+         band=chooseBand(t,frequency,sr);lastHz=frequency;lastSr=sr;
+       }
+@@ -61,8 +66,8 @@
+   template<class Analytic> float read(int path,double hz,float pm,float position,float shape,double sr,bool&wrapped,Analytic analytic,bool silent=false){
+     bool oldWrapped=false,newWrapped=false;float weight=active?float(progress)/(length-1):0;
+     if(!silent&&active&&current.selection.data&&target.selection.data&&current.selection.frame==target.selection.frame&&current.selection.data->frames==target.selection.data->frames){
+-      if(current.lastPosition!=position){current.frames=chooseFrames(*current.selection.data,position,current.selection.frame);current.lastPosition=position;}
+-      target.frames=current.frames;target.lastPosition=position;
++      if(current.lastPosition!=position){current.wanted=chooseFrames(*current.selection.data,position,current.selection.frame);if(!current.framed||current.selection.frame!=Frame::Step)current.frames=current.wanted;current.framed=true;current.lastPosition=position;}
++      target.frames=current.frames;target.wanted=current.wanted;target.framed=current.framed;target.lastPosition=position;
+     }
+     float a=current.read(path,hz,pm,position,shape,sr,oldWrapped,analytic,silent||(active&&weight==1));
+     if(!active){wrapped=oldWrapped;return a;}
+--- a/port/TableBatch.h
++++ b/port/TableBatch.h
+@@ -46,15 +46,20 @@
+     if(silent)return _mm_setzero_ps();
+     // A frame choice depends on note position and table metadata, not phase.
+     FrameChoice frames=chooseFrames(t,position,selection.frame);
+-    for(int i=0;i<N;++i){auto&h=*heads[i];h.frames=frames;h.lastPosition=position;addressed[i]=wrapAdvanced(addressed[i]);
++    // STEP: each member keeps its frame until its own cycle wraps (see Head).
++    bool step=selection.frame==Frame::Step,mixed=false;int lane[N];
++    for(int i=0;i<N;++i){auto&h=*heads[i];h.wanted=frames;if(!step||!h.framed||wrapped[i])h.frames=frames;h.framed=true;lane[i]=h.frames.a;mixed|=lane[i]!=lane[0];h.lastPosition=position;addressed[i]=wrapAdvanced(addressed[i]);
+       if(selection.sample==Sample::Band&&(h.cycleHz!=h.lastHz||sr!=h.lastSr)){
+         if(prepared&&prepared->lastHz==h.cycleHz&&prepared->lastSr==sr&&prepared->selection.data==&t)h.band=prepared->band;
+         else h.band=chooseBand(t,h.cycleHz,sr);
+         h.lastHz=h.cycleHz;h.lastSr=sr;
+       }
+     }
++    if(step&&!mixed)frames=heads[0]->frames;
+     __m128 result;
+-    if(selection.sample!=Sample::Band){
++    if(mixed){
++      alignas(16)float values[4]{};for(int i=0;i<N;++i)values[i]=planned(t,FrameChoice{lane[i],lane[i],0},plan(t,addressed[i],selection.sample,heads[i]->band));result=_mm_load_ps(values);
++    }else if(selection.sample!=Sample::Band){
+       Address a[N];for(int i=0;i<N;++i)a[i]=address(addressed[i],t.length);
+       if(selection.sample==Sample::Hold){result=gather<N>(t.pcm.data()+size_t(frames.a)*t.length,a);if(frames.blend!=0&&frames.a!=frames.b)result=_mm_add_ps(result,_mm_mul_ps(_mm_set1_ps(frames.blend),_mm_sub_ps(gather<N>(t.pcm.data()+size_t(frames.b)*t.length,a),result)));}
+       else {auto f=fractions<N>(a);result=linearFrame<N>(t.pcm.data(),t.length,frames.a,a,f);if(frames.blend!=0&&frames.a!=frames.b)result=_mm_add_ps(result,_mm_mul_ps(_mm_set1_ps(frames.blend),_mm_sub_ps(linearFrame<N>(t.pcm.data(),t.length,frames.b,a,f),result)));}
+--- a/port/TableHoldBatch.h
++++ b/port/TableHoldBatch.h
+@@ -40,7 +40,13 @@
+    for(int i=0;i<N;++i){double advanced=h[i]->phase[path]+h[i]->increment;wrapped[i]=advanced>=1||advanced<0;h[i]->phase[path]=MemberTableBatch::wrapAdvanced(advanced);if(!silent)indices[i]=std::min(t.length-1,int(h[i]->phase[path]*t.length));}
+    if(silent)return _mm_setzero_ps();
+   }
+-  if(!plan.assigned){for(int i=0;i<N;++i){h[i]->frames=plan.frames;h[i]->lastPosition=plan.position;}plan.assigned=true;}
++  // STEP: each member keeps its frame until its own cycle wraps (see Head).
++  if(plan.frames.blend==0&&plan.frames.a==plan.frames.b&&h[0]->selection.frame==Frame::Step){
++   alignas(16)float values[4]{};
++   for(int i=0;i<N;++i){auto&m=*h[i];m.wanted=plan.frames;if(!m.framed||wrapped[i])m.frames=plan.frames;m.framed=true;m.lastPosition=plan.position;values[i]=t.pcm[size_t(m.frames.a)*t.length+indices[i]];}
++   plan.assigned=true;return _mm_mul_ps(_mm_load_ps(values),_mm_set1_ps(plan.gain));
++  }
++  if(!plan.assigned){for(int i=0;i<N;++i){h[i]->frames=h[i]->wanted=plan.frames;h[i]->framed=true;h[i]->lastPosition=plan.position;}plan.assigned=true;}
+   auto gather=[&](int frame){const float*p=t.pcm.data()+size_t(frame)*t.length;if constexpr(N==4)return _mm_set_ps(p[indices[3]],p[indices[2]],p[indices[1]],p[indices[0]]);else return _mm_set_ps(0,p[indices[2]],p[indices[1]],p[indices[0]]);};
+   auto result=gather(plan.frames.a);
+   if(plan.frames.blend!=0&&plan.frames.a!=plan.frames.b)result=_mm_add_ps(result,_mm_mul_ps(_mm_set1_ps(plan.frames.blend),_mm_sub_ps(gather(plan.frames.b),result)));
