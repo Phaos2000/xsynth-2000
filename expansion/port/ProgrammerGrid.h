@@ -18,7 +18,11 @@ inline constexpr int Inset=Margin;                                 // canvas inn
 // Text tokens: text inside a 20 px well (controls, status, POS) is inset
 // TextPad; canvas text starts at the canvas Inset. Readouts are two columns:
 // the label at the inset, the value at ValueX.
-inline constexpr int TextPad=6,ValueX=Margin+Column+Gutter+Inset;   // 80
+inline constexpr int TextPad=6,ValueX=Margin+2*(Column+Gutter)+TextPad;   // 130: lines up with the text of column-2 controls
+// Type: controls and status use ControlType px; the canvas (readouts, hints, chart
+// labels) uses the larger CanvasType px so the panes read at a glance. Both fit their
+// line: ControlType in a Row of 20, CanvasType in a LineH of 16.
+inline constexpr int ControlType=10,CanvasType=12;
 // Frame strip: 24 cells of 20x16 with the 8 px gutter, plus a 4 px marker band.
 inline constexpr int StripCells=24,CellW=20,CellH=16,MarkerH=Row-CellH;
 
@@ -64,6 +68,6 @@ inline int scaled(int v,int dpi){return int(((long long)v*dpi+48)/96);}
 inline Rect scaled(Rect r,int dpi){int x=scaled(r.x,dpi),y=scaled(r.y,dpi);return {x,y,scaled(r.right(),dpi)-x,scaled(r.bottom(),dpi)-y};}
 static_assert(Span==664&&Width==688&&Height==492&&CanvasH==264&&ToolsY==376&&StatusY==460);
 static_assert(plot().x==24&&plot().y==108&&plot().w==640&&plot().h==240&&plot().h==15*LineH);
-static_assert(ValueX==80&&canvasValue(0).right()==plot().right());
+static_assert(ValueX==130&&canvasValue(0).right()==plot().right());
 static_assert(stripCell(StripCells-1).right()==Margin+Span);
 }

@@ -50,7 +50,7 @@ public:
   };
 private:
   using Rect=programmerGrid::Rect;
-  Editor&owner;HWND window{};HINSTANCE instance{};HFONT font{};
+  Editor&owner;HWND window{};HINSTANCE instance{};HFONT font{},canvasFont{};
   int vco=0,dpi=96;Tab tab=Browse;
   HWND drawTool{},drawStamp{},tableOps{},bakeMode{},bakeCapture{},bakeNote{},bakeTime{},bakeFrames{},bakeLevel{},bakePhase{},bank{},list{},sample{},frame{},slot{},drawFrames{},drawResolution{},copyFrame{},channel{},level{},pitch{},phase{},frames{};
   struct Child{HWND window;Rect r;unsigned tabs;bool combo;};
@@ -118,24 +118,26 @@ private:
   // font (advance widths under-report the drawn width by a few pixels, so centring on them drifts).
   struct Ink{int left=0,width=0;};
   mutable std::map<std::wstring,Ink> inkCache;
-  Ink ink(const std::wstring&t)const{if(t.empty()||!font)return {};auto f=inkCache.find(t);if(f!=inkCache.end())return f->second;
-    HDC m=CreateCompatibleDC(nullptr);HGDIOBJ of=SelectObject(m,font);SIZE e{};GetTextExtentPoint32W(m,t.c_str(),int(t.size()),&e);const int pad=z(8),w=int(e.cx)+int(e.cx)/4+2*pad,h=std::max(1,int(e.cy));
+  Ink ink(const std::wstring&t,HFONT face)const{if(t.empty()||!face)return {};const std::wstring key=std::to_wstring(reinterpret_cast<uintptr_t>(face))+L"|"+t;auto f=inkCache.find(key);if(f!=inkCache.end())return f->second;
+    HDC m=CreateCompatibleDC(nullptr);HGDIOBJ of=SelectObject(m,face);SIZE e{};GetTextExtentPoint32W(m,t.c_str(),int(t.size()),&e);const int pad=z(8),w=int(e.cx)+int(e.cx)/4+2*pad,h=std::max(1,int(e.cy));
     BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof bi.bmiHeader;bi.bmiHeader.biWidth=w;bi.bmiHeader.biHeight=-h;bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;void*bits=nullptr;
     HBITMAP b=CreateDIBSection(m,&bi,DIB_RGB_COLORS,&bits,nullptr,0);Ink out{0,int(e.cx)};
     if(b&&bits){HGDIOBJ ob=SelectObject(m,b);std::memset(bits,0,static_cast<size_t>(w)*static_cast<size_t>(h)*4);SetBkMode(m,TRANSPARENT);SetTextColor(m,RGB(255,255,255));RECT q{pad,0,w,h};
       DrawTextW(m,t.c_str(),-1,&q,DT_LEFT|DT_TOP|DT_SINGLELINE|DT_NOPREFIX|DT_NOCLIP);GdiFlush();auto px=static_cast<const uint32_t*>(bits);int lo=w,hi=-1;
       for(int x=0;x<w;++x)for(int y=0;y<h;++y)if(px[static_cast<size_t>(y)*static_cast<size_t>(w)+static_cast<size_t>(x)]&0xFFFFFFu){lo=std::min(lo,x);hi=std::max(hi,x);break;}
       if(hi>=lo)out={lo-pad,hi-lo+1};SelectObject(m,ob);}
-    if(b)DeleteObject(b);SelectObject(m,of);DeleteDC(m);if(inkCache.size()>512)inkCache.clear();inkCache[t]=out;return out;}
+    if(b)DeleteObject(b);SelectObject(m,of);DeleteDC(m);if(inkCache.size()>512)inkCache.clear();inkCache[key]=out;return out;}
   // Text that does not fit is cut at a whole glyph and ends in '...' (by ink, so it never stops mid-letter).
-  std::wstring fit(HDC,std::wstring t,int width)const{auto right=[&](const std::wstring&u){auto k=ink(u);return k.left+k.width;};if(right(t)<=width)return t;
+  std::wstring fit(HDC dc,std::wstring t,int width)const{HFONT face=HFONT(GetCurrentObject(dc,OBJ_FONT));auto right=[&](const std::wstring&u){auto k=ink(u,face);return k.left+k.width;};if(right(t)<=width)return t;
     while(!t.empty()){t.pop_back();while(!t.empty()&&t.back()==L' ')t.pop_back();std::wstring u=t+L"...";if(right(u)<=width)return u;}return t;}
   // Places text by its ink: left ink edge at the box's left, right ink edge at its right, or ink centre on the box centre.
-  void place(HDC dc,RECT box,const std::wstring&t,UINT align)const{auto shown=fit(dc,t,box.right-box.left);auto k=ink(shown);int x=box.left-k.left;
+  void place(HDC dc,RECT box,const std::wstring&t,UINT align)const{auto shown=fit(dc,t,box.right-box.left);auto k=ink(shown,HFONT(GetCurrentObject(dc,OBJ_FONT)));int x=box.left-k.left;
     if(align&DT_RIGHT)x=box.right-(k.left+k.width);else if(align&DT_CENTER)x=(box.left+box.right)/2-(k.left+k.width/2);
     RECT q{x,box.top,x+k.left+k.width+z(16),box.bottom};DrawTextW(dc,shown.c_str(),-1,&q,DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_NOCLIP);}
-  void text(HDC dc,Rect r,const std::wstring&t,uint32_t colour,UINT align=DT_LEFT,int pad=programmerGrid::TextPad){RECT box=win(zr(r));box.left+=z(pad);box.right-=z(pad);SetTextColor(dc,ref(colour));SetBkMode(dc,TRANSPARENT);
-    HGDIOBJ old=SelectObject(dc,font);place(dc,box,t,align);SelectObject(dc,old);}
+  // Canvas text (readouts, hints, chart labels) uses the larger canvas font; controls and status use the control font.
+  void ctext(HDC dc,Rect r,const std::wstring&t,uint32_t colour,UINT align=DT_LEFT,int pad=programmerGrid::TextPad){text(dc,r,t,colour,align,pad,canvasFont);}
+  void text(HDC dc,Rect r,const std::wstring&t,uint32_t colour,UINT align=DT_LEFT,int pad=programmerGrid::TextPad,HFONT face=nullptr){RECT box=win(zr(r));box.left+=z(pad);box.right-=z(pad);SetTextColor(dc,ref(colour));SetBkMode(dc,TRANSPARENT);
+    HGDIOBJ old=SelectObject(dc,face?face:font);place(dc,box,t,align);SelectObject(dc,old);}
 
   // ------------------------------------------------------------- table state
   const table::Table*current(table::Document&users)const{
@@ -391,7 +393,9 @@ private:
   static std::wstring dashes(const std::wstring&t){std::wstring o;auto sep=[&](size_t n,size_t&i){while(!o.empty()&&o.back()==L' ')o.pop_back();o+=L"  -  ";i+=n;while(i<t.size()&&t[i]==L' ')++i;};
     for(size_t i=0;i<t.size();){if(!t.compare(i,2,L"; ")||!t.compare(i,2,L": "))sep(2,i);else if(!t.compare(i,3,L" - "))sep(3,i);else o+=t[i++];}return o;}
   // CHANGES and the adaptive-frames note go on their own readout lines.
-  static void changeLines(std::vector<std::wstring>&lines,const std::wstring&details){const std::wstring key=L"; FRAMES AUTO: ";auto at=details.find(key);
+  // The level change is reported once, on the LEVEL line, so CHANGES drops it.
+  static void changeLines(std::vector<std::wstring>&lines,std::wstring details){{auto l=details.find(L"; LEVEL LOWERED");if(l!=std::wstring::npos){auto e=details.find(L";",l+2);details.erase(l,e==std::wstring::npos?std::wstring::npos:e-l);}}
+   const std::wstring key=L"; FRAMES AUTO: ";auto at=details.find(key);
     lines.push_back(L"CHANGES    "+dashes(at==std::wstring::npos?details:details.substr(0,at)+details.substr(std::min(details.size(),details.find(L";",at+key.size())))));
     if(at!=std::wstring::npos){auto end=details.find(L";",at+key.size());lines.push_back(L"FRAMES     AUTO  -  "+dashes(details.substr(at+key.size(),end==std::wstring::npos?std::wstring::npos:end-at-key.size())));}}
   std::vector<std::wstring> importReport()const{
@@ -539,11 +543,11 @@ private:
     for(int x:{a,b}){RECT m{x-z(1),r.y,x+z(1),r.y+r.h};FillRect(dc,&m,h);}
     SelectObject(dc,old);
     wchar_t t[96];swprintf_s(t,L"REGION %.2f TO %.2f S",session.regionStart,session.regionEnd);
-    auto o=overviewRect();text(dc,{o.x,o.y-programmerGrid::LineH,o.w,programmerGrid::LineH},t,s.readoutText,DT_RIGHT|DT_NOCLIP,0);}
+    auto o=overviewRect();ctext(dc,{o.x,o.y-programmerGrid::LineH,o.w,programmerGrid::LineH},t,s.readoutText,DT_RIGHT|DT_NOCLIP,0);}
   // A readout line: the label at the canvas inset, the value in the value column.
   void readout(HDC dc,int i,const std::wstring&line,uint32_t colour){auto t=normalize(line);size_t gap=t.find(L"  ");
-    if(gap==std::wstring::npos){text(dc,programmerGrid::canvasLine(i),t,colour,DT_LEFT,0);return;}size_t v=t.find_first_not_of(L' ',gap);
-    text(dc,programmerGrid::canvasLine(i),t.substr(0,gap),colour,DT_LEFT,0);if(v!=std::wstring::npos)text(dc,programmerGrid::canvasValue(i),t.substr(v),colour,DT_LEFT|DT_END_ELLIPSIS,0);}
+    if(gap==std::wstring::npos){ctext(dc,programmerGrid::canvasLine(i),t,colour,DT_LEFT,0);return;}size_t v=t.find_first_not_of(L' ',gap);
+    ctext(dc,programmerGrid::canvasLine(i),t.substr(0,gap),colour,DT_LEFT,0);if(v!=std::wstring::npos)ctext(dc,programmerGrid::canvasValue(i),t.substr(v),colour,DT_LEFT|DT_END_ELLIPSIS,0);}
   void paintStack(HDC dc,const table::Converted&c,size_t lineCount,int reserve=0){
     int shown=std::min(c.frames,24);Rect p=zr(programmerGrid::plot());
     using namespace programmerGrid;int top=p.y+z(LineH)*(int(std::min<size_t>(lineCount,8))+1),bottom=p.y+p.h-z(reserve);if(bottom-top<z(2*LineH))return;
@@ -555,17 +559,17 @@ private:
     SelectObject(dc,old);}
   void paintBake(HDC dc){
     const auto&s=style();auto lines=bakeReport();
-    if(lines.empty()&&listMode()){text(dc,programmerGrid::canvasLine(0),L"KEYFRAMES: ONE TABLE THAT MORPHS THROUGH SEVERAL PANELS",s.primaryText,DT_LEFT,0);
-      if(keyList.empty())text(dc,programmerGrid::canvasLine(1),L"ADD PANEL TAKES THE CURRENT PANEL (LOAD A PRESET FIRST); ADD FILE... TAKES A RECORDING. THEN BAKE.",s.readoutText,DT_LEFT,0);
+    if(lines.empty()&&listMode()){ctext(dc,programmerGrid::canvasLine(0),L"KEYFRAMES: ONE TABLE THAT MORPHS THROUGH SEVERAL PANELS",s.primaryText,DT_LEFT,0);
+      if(keyList.empty())ctext(dc,programmerGrid::canvasLine(1),L"ADD PANEL TAKES THE CURRENT PANEL (LOAD A PRESET FIRST); ADD FILE... TAKES A RECORDING. THEN BAKE.",s.readoutText,DT_LEFT,0);
       for(size_t i=0;i<keyList.size()&&i<7;++i){const auto&key=keyList[i];wchar_t t[160];
         if(!key.panel)swprintf_s(t,L"KEY %d   RECORDING  -  %s",int(i+1),upper(key.file.filename().wstring()).c_str());
         else{int differs=0,prev=-1;for(int j=int(i)-1;j>=0;--j)if(keyList[size_t(j)].panel){prev=j;break;}
           if(prev>=0){for(int k=0;k<Count;++k)differs+=key.state[k]!=keyList[size_t(prev)].state[k];swprintf_s(t,L"KEY %d   PANEL   -  %d CONTROLS DIFFER FROM KEY %d",int(i+1),differs,prev+1);}
           else swprintf_s(t,L"KEY %d   PANEL",int(i+1));}
         readout(dc,int(i)+1,i==6&&keyList.size()>7?std::wstring(L"MORE  ")+std::to_wstring(keyList.size()-6)+L" KEYS":std::wstring(t),s.readoutText);}
-      if(baking.valid())text(dc,programmerGrid::canvasLine(std::min<int>(8,int(keyList.size())+2)),L"RENDERING...",s.readoutText,DT_LEFT,0);return;}
+      if(baking.valid())ctext(dc,programmerGrid::canvasLine(std::min<int>(8,int(keyList.size())+2)),L"RENDERING...",s.readoutText,DT_LEFT,0);return;}
     if(lines.empty()){if(abMode()){readout(dc,0,keyA?L"A  TAKEN FROM THE PANEL":L"A  \x2014",s.readoutText);readout(dc,1,keyB?L"B  TAKEN FROM THE PANEL":L"B  \x2014",s.readoutText);}
-      text(dc,programmerGrid::plot(),baking.valid()?L"RENDERING...":L"PRESS BAKE TO PLAY ONE NOTE OF THE PANEL ON A PRIVATE ENGINE AND TURN IT INTO FRAMES",hintText(),DT_CENTER);return;}
+      ctext(dc,programmerGrid::plot(),baking.valid()?L"RENDERING...":L"PRESS BAKE TO PLAY ONE NOTE OF THE PANEL ON A PRIVATE ENGINE AND TURN IT INTO FRAMES",hintText(),DT_CENTER);return;}
     for(size_t i=0;i<lines.size()&&i<8;++i)readout(dc,int(i),lines[i],i==0?s.primaryText:s.readoutText);
     if(baked.ready&&bakeCompare&&!baked.diff.empty()){paintDifference(dc,lines.size());return;}
     if(baked.ready)paintStack(dc,baked.converted,lines.size());}
@@ -576,19 +580,19 @@ private:
     const Rect pl=plot();const int chartH=6*LineH,chartBottom=pl.bottom()-1-programmerGrid::Unit,chartTop=chartBottom-chartH;Rect p=zr({ValueX,chartTop,pl.right()-ValueX,chartH+1});
     int n=int(baked.diff.size());HBRUSH b=HBRUSH(GetStockObject(DC_BRUSH));HGDIOBJ old=SelectObject(dc,gridPen);
     const int zero=p.y+p.h-1,span=p.h-1;
-    for(int db:{0,3,6,9,12}){int y=zero-span*db/12;if(db){MoveToEx(dc,p.x,y,nullptr);LineTo(dc,p.x+p.w,y);}text(dc,{pl.x,chartBottom-chartH*db/12-LineH/2,ValueX-Gutter-pl.x,LineH},std::to_wstring(db)+L" DB",hintText(),DT_RIGHT,0);}
+    for(int db:{0,3,6,9,12}){int y=zero-span*db/12;if(db){MoveToEx(dc,p.x,y,nullptr);LineTo(dc,p.x+p.w,y);}ctext(dc,{pl.x,chartBottom-chartH*db/12-LineH/2,ValueX-Gutter-pl.x,LineH},std::to_wstring(db)+L" DB",hintText(),DT_RIGHT,0);}
     SelectObject(dc,zeroPen);MoveToEx(dc,p.x,zero,nullptr);LineTo(dc,p.x+p.w,zero);
     for(int f=0;f<n;++f){int x0=p.x+f*p.w/n,x1=p.x+(f+1)*p.w/n,h=int(std::lround(std::min(12.,baked.diff[size_t(f)])/12*span));if(h<1)continue;
       RECT r{x0+(n<=64?z(1):0),zero-h,x1-(n<=64?z(1):0),zero};SetDCBrushColor(dc,ref(s.activePrimary));if(baked.diff[size_t(f)]>6)FrameRect(dc,&r,b);else FillRect(dc,&r,b);}
     SelectObject(dc,old);}
   void paintImport(HDC dc){
     const auto&s=style();auto lines=importReport();for(size_t i=0;i<lines.size()&&i<8;++i)readout(dc,int(i),lines[i],i==0?s.primaryText:s.readoutText);
-    if(lines.empty()){text(dc,programmerGrid::plot(),L"DROP A WAV FILE HERE OR PRESS CHOOSE FILE",hintText(),DT_CENTER);return;}
+    if(lines.empty()){ctext(dc,programmerGrid::plot(),L"DROP A WAV FILE HERE OR PRESS CHOOSE FILE",hintText(),DT_CENTER);return;}
     if(!session.ready)return;
     if(showsOverview()){paintStack(dc,session.converted,lines.size(),programmerGrid::OverviewH+programmerGrid::LineH);paintOverview(dc);}
     else paintStack(dc,session.converted,lines.size());(void)s;}
   void paintEdit(HDC dc){
-    const auto&s=style();if(!drawReady){text(dc,programmerGrid::plot(),L"NO TABLE SELECTED",hintText(),DT_CENTER);return;}
+    const auto&s=style();if(!drawReady){ctext(dc,programmerGrid::plot(),L"NO TABLE SELECTED",hintText(),DT_CENTER);return;}
     Rect p=zr(programmerGrid::plot());HGDIOBJ old=SelectObject(dc,gridPen);int n=drawn.length;
     if(tool==draw::Tool::Harmonics){                                   // bars for partials 1..K, linear peak amplitude, bottom-up
       auto X=draw::spectrum(drawn);int K=draw::harmonicBars(n);HBRUSH b=HBRUSH(GetStockObject(DC_BRUSH));int gap=z(2);
@@ -602,7 +606,7 @@ private:
     SelectObject(dc,wavePen);plotLine(dc,pts.data(),int(pts.size()));
     if(drawEditable&&n<=128){HBRUSH b=HBRUSH(GetStockObject(DC_BRUSH));SetDCBrushColor(dc,ref(s.activePrimary));int h=z(2);for(int i=0;i<n;++i){RECT r{pts[size_t(i)].x-h,pts[size_t(i)].y-h,pts[size_t(i)].x+h+1,pts[size_t(i)].y+h+1};FillRect(dc,&r,b);}}
     SelectObject(dc,old);
-    if(!drawEditable)text(dc,programmerGrid::canvasLine(0),L"READ ONLY  -  COPY THIS FRAME TO A USER SLOT TO DRAW",hintText(),DT_LEFT,0);}
+    if(!drawEditable)ctext(dc,programmerGrid::canvasLine(0),L"READ ONLY  -  COPY THIS FRAME TO A USER SLOT TO DRAW",hintText(),DT_LEFT,0);}
   void paintTo(HDC target){
     if(cacheKey!=key()||!layer.dc)buildStatic();
     HDC dc=frameBuffer.dc;BitBlt(dc,0,0,layer.w,layer.h,layer.dc,0,0,SRCCOPY);const auto&s=style();
@@ -612,7 +616,7 @@ private:
     if(tab==Import){if(session.ready)paintStrip(dc,session.converted.samples.data(),session.converted.length,session.converted.frames,-1,false);}
     else if(tab==Bake){if(baked.ready)paintStrip(dc,baked.converted.samples.data(),baked.converted.length,baked.converted.frames,-1,false);}
     else paintStrip(dc,t);
-    if(tab==Browse){if(t)paintWave(dc,*t,true);else text(dc,programmerGrid::plot(),L"EMPTY USER SLOT  -  SILENT  -  IMPORT A WAV FILE OR DRAW A FRAME",hintText(),DT_CENTER);}
+    if(tab==Browse){if(t)paintWave(dc,*t,true);else ctext(dc,programmerGrid::plot(),L"EMPTY USER SLOT  -  SILENT  -  IMPORT A WAV FILE OR DRAW A FRAME",hintText(),DT_CENTER);}
     else if(tab==Edit)paintEdit(dc);
     else if(tab==Import)paintImport(dc);
     else paintBake(dc);
@@ -635,7 +639,9 @@ private:
 
   // ------------------------------------------------------------- messages
   void layout(){for(auto&c:children){Rect s=zr(c.r);SetWindowPos(c.window,nullptr,s.x,s.y,s.w,c.combo?s.h+z(220):s.h,SWP_NOZORDER|SWP_NOACTIVATE);SendMessageW(c.window,WM_SETFONT,WPARAM(font),FALSE);if(c.combo)fitCombo(c.window,s.h);}}
-  void makeFont(){inkCache.clear();if(font)DeleteObject(font);font=CreateFontW(-z(10),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");}
+  void makeFont(){inkCache.clear();for(HFONT*f:{&font,&canvasFont})if(*f)DeleteObject(*f);
+    font=CreateFontW(-z(programmerGrid::ControlType),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");
+    canvasFont=CreateFontW(-z(programmerGrid::CanvasType),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");}
   void timer(){analysisFinished();bakeFinished();importFinished();drawFinished();if(!preparing())KillTimer(window,1);}
   void command(int id,int code,HWND from){
     if(drawJob.valid())return; // a completed edit owns the frame until it publishes
@@ -717,7 +723,7 @@ private:
   ProgrammerWorker worker;
 public:
   explicit WaveProgrammer(Editor&o):owner(o){}
-  ~WaveProgrammer(){if(window)DestroyWindow(window);if(instance)UnregisterClassW(L"Xsynth2000WaveProgrammer",instance);if(font)DeleteObject(font);releasePens();}
+  ~WaveProgrammer(){if(window)DestroyWindow(window);if(instance)UnregisterClassW(L"Xsynth2000WaveProgrammer",instance);if(font)DeleteObject(font);if(canvasFont)DeleteObject(canvasFont);releasePens();}
   void refreshTheme(){cacheKey=0;if(window){InvalidateRect(window,nullptr,FALSE);for(auto&c:children)InvalidateRect(c.window,nullptr,FALSE);}}
   Tab currentTab()const{return tab;}
 #if XS_MORPH_SWEEP

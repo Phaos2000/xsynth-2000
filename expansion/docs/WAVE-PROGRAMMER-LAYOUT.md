@@ -26,13 +26,14 @@ An undeclared break is a defect.
 | 2 x Gutter | 16 | between the canvas and the control block |
 | TextPad | 6 | text inside a 20 px well: buttons, combos (closed and open), value fields, status, POS. 6 = 1.5 units: declared exception, it centres a 7 px cap in 20 px with equal side air at 100 % and stays whole at 150 % (9) |
 | Inset | 12 | canvas content inset: readout labels, plot |
-| ValueX | 80 | readout value column (margin + column + gutter + inset = 12 + 48 + 8 + 12) |
+| ValueX | 130 | readout value column: margin + 2 x (column + gutter) + TextPad = 12 + 112 + 6, so readout values line up with the text in column-2 controls below (TIME on BAKE, PITCH on IMPORT) |
 | LineH | 16 | readout line pitch, COMPARE chart scale is 1.5 lines per 3 dB (24 px) |
+| ControlType, CanvasType | 10, 12 px Tahoma | controls, title and status use 10; canvas text (readouts, hints, chart labels, region readout) uses 12 so the panes read at a glance and fill the canvas |
 | OverviewH | 32 | IMPORT recording overview (2 lines) |
 | StackAmplitude, StackLean | 6, 4 | frame stack: trace height = area / 6, lean = plot width / 4 |
 | CellW x CellH, MarkerH | 20 x 16, 4 | strip thumbnails and their marker band; thumbnail traces inset 2 on every side |
-| Type | Tahoma, 10 px height (cap 7 at 100 %, 11 at 150 %) | the one type size in the window |
-| Chart | 6 lines, 3 dB = 24 = 6 units, 0 dB tick one Unit above the plot bottom so its label stays inside the plot | COMPARE scale, labels centred on their ticks, 0 to 12 DB |
+| Type | Tahoma, two sizes: 10 px for controls, title and status (cap 7, 11 at 150 %); 12 px for canvas text (cap 9, 13-14 at 150 %) | see ControlType, CanvasType |
+| Chart | 6 lines, 3 dB = 24 = 6 units, 0 dB tick one Unit above the plot bottom so its label stays inside the plot | COMPARE scale, labels centred on their ticks, 0 to 12 DB; the chart starts at ValueX and its labels end one Gutter before it. Its 24 px tick pitch is its own scale, not the 16 px readout rhythm |
 
 ## Rows: the same job in the same place on every tab
 
@@ -76,7 +77,7 @@ An undeclared break is a defect.
 
 - Dimensions: `64 FRAMES × 2048 SAMPLES` (frames first, ×) everywhere.
 - Frame numbers: `FRAME 23/64`; the EDIT selector reads `EDITING: 23/64`.
-- Status line: `STATE  |  detail  -  detail  |  TARGET ...` (exactly two bars; strip traces are 1 px at every DPI; plot traces are clipped to the plot); warnings start with `! ` and use the
+- Status line: `STATE  |  detail  -  detail  |  TARGET ...` (at most two bars: a message with no detail has one; strip traces are 1 px at every DPI; the live plot trace is 1 unit-scaled pixel, 2 px at 150 %; plot traces are clipped to the plot); warnings start with `! ` and use the
   warning colour. Parts inside a readout value are separated by `  -  `; ranges read
   `0.02 TO 1.55 S`. Text that doesn't fit is cut at a whole glyph and ends in `...`.
 - One term per concept, in controls and readouts alike: TAP (OUTPUT, OSC, FILTER,
