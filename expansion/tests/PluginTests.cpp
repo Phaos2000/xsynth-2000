@@ -5,12 +5,14 @@
 #include <deque>
 #include "ProductIdentity.h"
 #include "pluginterfaces/base/ipluginbase.h"
+#include "pluginterfaces/base/ustring.h"
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
+#include "pluginterfaces/vst/ivstmessage.h"
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
@@ -113,6 +115,10 @@ int main(int argc, char **argv) {
                                   reinterpret_cast<void **>(&controller)) == kResultOk,
           "controller");
     check(controller->initialize(&host) == kResultOk, "controller initialize");
+    IConnectionPoint *processorLink{},*controllerLink{};
+    check(component->queryInterface(IConnectionPoint::iid.toTUID(),reinterpret_cast<void**>(&processorLink))==kResultOk,"processor connection point");
+    check(controller->queryInterface(IConnectionPoint::iid.toTUID(),reinterpret_cast<void**>(&controllerLink))==kResultOk,"controller connection point");
+    check(processorLink->connect(controllerLink)==kResultOk&&controllerLink->connect(processorLink)==kResultOk,"connect processor/controller");
     auto state = xs::defaults();
     state[0] = .35;
     state[24] = .4;
@@ -195,6 +201,39 @@ int main(int argc, char **argv) {
     }
     check(energy > 1, "render energy");
     check(controller->getParameterCount()==xs::Count,"Expanded host parameter count");
+    // Editor stepping must never quantize processor queues, host controller
+    // values or recalled state for pitch Amount parameters.
+    {
+      int recalls=0;for(int slot=0;slot<xs::MatrixSlots;++slot)for(int destination:{0,3,40})for(double value:{0.,.000123456789,.1234567890123,.49987654321,.5,.500123456789,.987654321,1.}){
+        auto fixture=xs::defaults();int amount=xs::matrixId(slot,2);fixture[xs::matrixId(slot)]=.1;
+        if(slot<6){if(destination<18)fixture[xs::matrixId(slot,1)]=destination/17.;else fixture[xs::ExpandedDestinationFirst+slot]=(destination+1)/41.;}
+        else fixture[xs::matrixId(slot,1)]=destination/41.;
+        fixture[amount]=.375;auto bytes=xs::encode(fixture);MemoryStream input(bytes.data(),bytes.size());check(component->setState(&input)==kResultOk,"Pitch Amount fixture state");
+        component->setActive(true);processor->setProcessing(true);float l[1]{},r[1]{};float*channels[]={l,r};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
+        ParameterChanges changes;int32 index=0;changes.addParameterData(xs::hostId(amount),index)->addPoint(0,value,index);ProcessData data{};data.numSamples=1;data.symbolicSampleSize=kSample32;data.numOutputs=1;data.outputs=&bus;data.inputParameterChanges=&changes;
+        check(processor->process(data)==kResultOk,"Pitch Amount automation process");processor->setProcessing(false);component->setActive(false);
+        MemoryStream saved;check(component->getState(&saved)==kResultOk,"Pitch Amount automation save");xs::State actual;check(xs::decode(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),actual)&&actual[amount]==value&&xs::routeDestination(actual,slot)==destination,"Host automation Amount was quantized or rerouted");
+        saved.seek(0,IBStream::kIBSeekSet,nullptr);check(controller->setComponentState(&saved)==kResultOk&&controller->getParamNormalized(xs::hostId(amount))==value,"Fractional controller recall changed");
+        ParameterInfo info{};check(controller->getParameterInfo(amount,info)==kResultOk&&info.stepCount==0,"Amount exposed as a discrete host parameter");
+        check(controller->setParamNormalized(xs::hostId(amount),value)==kResultOk&&controller->getParamNormalized(xs::hostId(amount))==value,"Fractional controller input changed");++recalls;
+      }
+      std::cout<<"PASS "<<recalls<<" fractional pitch Amount processor queues, save/reload/controller recalls and continuous host parameter declarations\n";
+    }
+    {int recalls=0,ratios=0;
+      for(int lfo=0;lfo<4;++lfo)for(int field=0;field<4;++field)for(int sync=0;sync<(field<2?2:1);++sync)for(double value:{0.,.000123456789,.1234567890123,.49987654321,.5,.500123456789,.987654321,1.}){
+        int id=xs::lfoFeature(lfo,field);auto fixture=xs::defaults();fixture[xs::lfoParam(lfo,4)]=sync;auto bytes=xs::encode(fixture);MemoryStream input(bytes.data(),bytes.size());check(component->setState(&input)==kResultOk,"LFO feature fixture restore");component->setActive(true);processor->setProcessing(true);
+        float left[1]{},right[1]{};float*channels[]={left,right};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;ParameterChanges changes;int32 index=0;changes.addParameterData(xs::hostId(id),index)->addPoint(0,value,index);ProcessData data{};data.numSamples=1;data.symbolicSampleSize=kSample32;data.numOutputs=1;data.outputs=&bus;data.inputParameterChanges=&changes;check(processor->process(data)==kResultOk,"LFO feature processor automation");processor->setProcessing(false);component->setActive(false);
+        MemoryStream saved;check(component->getState(&saved)==kResultOk,"LFO feature save");xs::State actual;check(xs::decode(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),actual)&&actual[id]==value,"Fractional LFO feature automation quantized");saved.seek(0,IBStream::kIBSeekSet,nullptr);check(controller->setComponentState(&saved)==kResultOk&&controller->getParamNormalized(xs::hostId(id))==value,"LFO feature controller/state mismatch");
+        for(int l=0;l<4;++l)for(int f=0;f<4;++f)if(l!=lfo||f!=field)check(actual[xs::lfoFeature(l,f)]==xs::defaults()[xs::lfoFeature(l,f)],"LFO automation leaked to hidden/other parameter");ParameterInfo info{};check(controller->getParameterInfo(id,info)==kResultOk&&info.id==xs::hostId(id)&&info.stepCount==0,"New semantic LFO parameter identity/continuity");double plain=controller->normalizedParamToPlain(xs::hostId(id),value);check(std::abs(controller->plainParamToNormalized(xs::hostId(id),plain)-value)<1.e-12,"New LFO plain/normalized mapping");++recalls;
+      }
+      int freeTextRoundtrips=0;double maxDisplayErrorMs=0;
+      for(int l=0;l<4;++l){controller->setParamNormalized(xs::hostId(xs::lfoParam(l,4)),0);for(int f=0;f<2;++f){for(int k=0;k<=1000;++k){double n=k/1000.;ParamID id=xs::hostId(xs::lfoFeature(l,f));String128 text{};ParamValue parsed=-1;check(controller->getParamStringByValue(id,n,text)==kResultOk,"Free Delay/Fade host format");char ascii[128]{};UString(text,128).toAscii(ascii,128);size_t length=std::strlen(ascii);check(length&&ascii[length-1]=='s',"Free Delay/Fade host formatter did not emit seconds");check(controller->getParamValueByString(id,text,parsed)==kResultOk,"Free Delay/Fade formatted text rejected by host parser");double error=std::abs(controller->normalizedParamToPlain(id,parsed)-xs::lfoTime(n,f)*1000.);maxDisplayErrorMs=std::max(maxDisplayErrorMs,error);check(error<=.0501,"Free Delay/Fade text roundtrip exceeds 0.1 ms display precision");++freeTextRoundtrips;}String128 legacyMs{};UString(legacyMs,128).fromAscii("123.4 ms");ParamValue parsed=-1;ParamID id=xs::hostId(xs::lfoFeature(l,f));check(controller->getParamValueByString(id,legacyMs,parsed)==kResultOk&&std::abs(controller->normalizedParamToPlain(id,parsed)-123.4)<1.e-8,"Legacy millisecond text compatibility");}}
+      for(int l=0;l<4;++l){controller->setParamNormalized(xs::hostId(xs::lfoParam(l,4)),1);for(int f=0;f<2;++f)for(int k=0;k<=30;++k){String128 text{};ParamValue parsed=-1;check(controller->getParamStringByValue(xs::hostId(xs::lfoFeature(l,f)),k/30.,text)==kResultOk&&controller->getParamValueByString(xs::hostId(xs::lfoFeature(l,f)),text,parsed)==kResultOk&&std::abs(parsed-k/30.)<1.e-12,"Synced host beat-ratio string mapping");++ratios;}controller->setParamNormalized(xs::hostId(xs::lfoFeature(l,4)),1);controller->setParamNormalized(xs::hostId(xs::lfoParam(l,5)),.5);check(controller->getParamNormalized(xs::hostId(xs::lfoFeature(l,4)))==0,"Old Phase controller automation takeover");}
+      int runQueues=0;for(int l=0;l<4;++l)for(int finite=1;finite<=4;++finite)for(int order=0;order<3;++order){auto fixture=xs::defaults();fixture[xs::lfoParam(l,5)]=.5;fixture[xs::lfoFeature(l,4)]=.25;auto bytes=xs::encode(fixture);MemoryStream input(bytes.data(),bytes.size());check(component->setState(&input)==kResultOk,"Run queue fixture restore");component->setActive(true);processor->setProcessing(true);ParameterChanges changes;auto add=[&](int id,double value){int32 index=0;changes.addParameterData(xs::hostId(id),index)->addPoint(0,value,index);};if(order==1)add(xs::lfoParam(l,5),.5);add(xs::lfoFeature(l,4),finite/4.);if(order==2)add(xs::lfoParam(l,5),.5);
+        float left[1]{},right[1]{};float*channels[]={left,right};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;ProcessData data{};data.numSamples=1;data.symbolicSampleSize=kSample32;data.numOutputs=1;data.outputs=&bus;data.inputParameterChanges=&changes;check(processor->process(data)==kResultOk,"Run queue process");processor->setProcessing(false);component->setActive(false);MemoryStream saved;component->getState(&saved);xs::State actual;check(xs::decode(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),actual)&&actual[xs::lfoFeature(l,4)]==(order?0:finite/4.)&&actual[xs::lfoParam(l,5)]==.5,"Finite selection or repeated old Phase priority depends on queue order");++runQueues;}
+      std::cout<<"PASS "<<runQueues<<" actual finite-selection/old-Phase same-offset queue checks, both insertion orders\n";
+      std::cout<<"PASS "<<recalls<<" exact fractional new LFO processor/state/controller recalls (free/sync), hidden parameter independence and plain mappings; "<<freeTextRoundtrips<<" free Delay/Fade host text roundtrips (max error "<<maxDisplayErrorMs<<" ms); "<<ratios<<" synced host ratio roundtrips; stable semantic automation identities\n";
+    }
     for(int id=34;id<xs::Count;++id) {
       ParameterInfo parameter{};check(controller->getParameterInfo(id,parameter)==kResultOk && parameter.id==xs::hostId(id),"Stable expansion parameter IDs");
       check(parameter.stepCount==xs::stepsFor(id),"Discrete step semantics");
@@ -289,6 +328,23 @@ int main(int argc, char **argv) {
       controller->setParamNormalized(xs::hostId(extension),1);controller->setParamNormalized(xs::hostId(sourceId),.1);check(controller->getParamNormalized(xs::hostId(extension))==0,"Controller source takeover");processor->setProcessing(false);component->setActive(false);
     }
     std::cout<<"PASS public source queues: 12 slots x 16 sources, both insertion orders, historical /10 writes take precedence including repeats\n";
+    {
+      auto initial=xs::defaults();initial[xs::VoiceMode]=1.;initial[xs::matrixId(0)]=.1;
+      xs::table::Document emptyDocument;auto bytes=xs::encodeDocument(initial,emptyDocument);MemoryStream restored(bytes.data(),bytes.size());check(component->setState(&restored)==kResultOk,"restore modifier-message fixture");
+      HostMessage route;route.setMessageID("XsynthMatrixTarget");route.getAttributes()->setInt("slot",0);route.getAttributes()->setInt("target",xs::LfoModifierDestinationFirst);
+      check(processorLink->notify(&route)==kResultOk,"live matrix-target handoff");
+      component->setActive(true);processor->setProcessing(true);
+      ParameterChanges changes;int32 point=0;changes.addParameterData(xs::hostId(xs::lfoFeature(0,0)),point)->addPoint(7,.4,point);
+      float left[32]{},right[32]{};float*channels[]={left,right};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
+      ProcessData data{};data.numSamples=32;data.symbolicSampleSize=kSample32;data.numOutputs=1;data.outputs=&bus;data.inputParameterChanges=&changes;
+      check(processor->process(data)==kResultOk,"live route plus host automation process");
+      MemoryStream savedRoute;check(component->getState(&savedRoute)==kResultOk,"save live matrix target");xs::State actual{};xs::table::Document document;
+      check(xs::decodeDocument(reinterpret_cast<const uint8_t*>(savedRoute.getData()),savedRoute.getSize(),actual,document),"decode live matrix target");
+      check(document.matrixTargets[0]==xs::LfoModifierDestinationFirst,"live matrix target absent from state");
+      check(std::abs(actual[xs::lfoFeature(0,0)]-.4)<1.e-9,"route-only handoff overwrote concurrent host automation");
+      processor->setProcessing(false);component->setActive(false);
+    }
+    std::cout<<"PASS live VST3 modifier destination handoff, LFMX state save and same-block host automation precedence\n";
     auto view = controller->createView(ViewType::kEditor);
     check(view != nullptr, "editor interface");
     EditHandler handler;
@@ -351,6 +407,7 @@ int main(int argc, char **argv) {
     scaling->release();
     view->release();
     controller->setComponentHandler(nullptr);
+    controllerLink->disconnect(processorLink);processorLink->disconnect(controllerLink);controllerLink->release();processorLink->release();
     controller->terminate();
     controller->release();
     processor->release();

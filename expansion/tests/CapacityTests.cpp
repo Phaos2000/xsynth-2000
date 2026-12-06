@@ -23,11 +23,11 @@ namespace xs {struct DspValidationProbe {
  static bool idGate(const Engine&e,int id){for(const auto&v:e.pool)if(v.active&&v.noteId==id)return v.gate;return false;}
  static void run(){
   static_assert(Width==173&&Sustain==174&&Sostenuto==175&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&PreAuditCount==201&&PreMorphCount==235,"parameter IDs changed");
-  static_assert(VoiceCounts[5]==128&&extraSpecs[Voices-Engine1].steps==5,"capacity metadata");
+  static_assert(VoiceCounts[5]==32&&extraSpecs[Voices-Engine1].steps==5,"capacity metadata");
   static_assert(sizeof(Engine)<768*1024,"persistent Engine budget");
   for(int old=0;old<6;++old){auto s=defaults();s[Voices]=old/5.;check(voiceCount(s)==VoiceCounts[old],"historical voice encoding changed");}
-  for(int capacity:{32,64})for(int u=0;u<4;++u){
-   auto e=std::make_unique<Engine>();auto s=defaults();s[VoiceMode]=1;s[Voices]=.6;s[VoicesExtension]=capacity==32?.5:1;s[Unison]=u/3.;e->state=s;e->reset(48000);e->next();
+  for(int capacity:{32})for(int u=0;u<4;++u){
+   auto e=std::make_unique<Engine>();auto s=defaults();s[VoiceMode]=1;s[Voices]=1;s[VoicesExtension]=0;s[Unison]=u/3.;e->state=s;e->reset(48000);e->next();
    check(e->voiceLimit==capacity,"new physical-member budget");
    for(int n=0;n<capacity/UnisonCounts[u];++n)e->note(36+n%40,true,.7f,n);e->next();
    check(e->activeVoices()==capacity&&e->steals==0,"new complete-stack capacity");verify(*e);
@@ -39,13 +39,13 @@ namespace xs {struct DspValidationProbe {
    check(e->voiceLimit==8,"legacy voice budget did not settle after bounded transition");verify(*e);
   }
   {auto e=std::make_unique<Engine>();e->state=defaults();e->state[VoicesExtension]=1;e->reset(48000);e->note(60,true);e->next();check(e->activeVoices()==1,"mono capacity allocated extra sounding members");}
-  for(int u=0;u<4;++u){auto e=std::make_unique<Engine>();e->state=defaults();e->state[VoiceMode]=1;e->state[Voices]=1;e->state[Unison]=u/3.;e->state[12]=.98;e->reset(48000);e->next();int notes=128/UnisonCounts[u];
-   for(int n=0;n<notes;++n)e->note(36+n%40,true,.7f,n);e->next();check(e->activeVoices()==128&&e->steals==0,"maximum musical capacity not available");verify(*e);
-   e->note(82,true,.7f,200);check(e->steals==1&&e->activeVoices()==128,"capacity steal count");verify(*e);
-   for(int n=0;n<notes;++n)e->note(36+n%40,false,0,n);check(idGate(*e,200),"old note-off killed replacement");e->allOff();for(int n=0;n<128;++n)e->next();verify(*e);
+  for(int u=0;u<4;++u){auto e=std::make_unique<Engine>();e->state=defaults();e->state[VoiceMode]=1;e->state[Voices]=1;e->state[Unison]=u/3.;e->state[12]=.98;e->reset(48000);e->next();int notes=Engine::MemberCapacity/UnisonCounts[u];
+   for(int n=0;n<notes;++n)e->note(36+n%40,true,.7f,n);e->next();check(e->activeVoices()==Engine::MemberCapacity&&e->steals==0,"maximum musical capacity not available");verify(*e);
+   e->note(82,true,.7f,200);check(e->steals==1&&e->activeVoices()==Engine::MemberCapacity,"capacity steal count");verify(*e);
+   for(int n=0;n<notes;++n)e->note(36+n%40,false,0,n);check(idGate(*e,200),"old note-off killed replacement");e->allOff();for(int n=0;n<Engine::MemberCapacity;++n)e->next();verify(*e);
   }
   uint64_t frames=0;for(double rate:{44100.,48000.,96000.})for(int u=0;u<4;++u){
-   auto a=std::make_unique<Engine>(),b=std::make_unique<Engine>();for(auto*e:{a.get(),b.get()}){e->state=defaults();e->state[VoiceMode]=1;e->state[Voices]=1;e->state[Unison]=u/3.;e->state[12]=.98;e->state[Width]=1;e->state[Detune]=.4;e->reset(rate);e->next();for(int n=0;n<128/UnisonCounts[u];++n)e->note(36+n%40,true,.7f,n);}
+   auto a=std::make_unique<Engine>(),b=std::make_unique<Engine>();for(auto*e:{a.get(),b.get()}){e->state=defaults();e->state[VoiceMode]=1;e->state[Voices]=1;e->state[Unison]=u/3.;e->state[12]=.98;e->state[Width]=1;e->state[Detune]=.4;e->reset(rate);e->next();for(int n=0;n<Engine::MemberCapacity/UnisonCounts[u];++n)e->note(36+n%40,true,.7f,n);}
    b->scanBoundsEnabled=false;b->retirementLanesEnabled=false;allocations=deallocations=0;watching=true;
 #ifdef XSYNTH_COMPARE_INDEPENDENT_NOTES
    b->noteSharingEnabled=false;
@@ -69,7 +69,7 @@ namespace xs {struct DspValidationProbe {
   }
   // Same pitch overlaps with free capacity. Old note IDs and pedals remain independent.
   for(int u=0;u<4;++u)for(int pedal:{Sustain,Sostenuto}){auto e=std::make_unique<Engine>();e->state=defaults();e->state[VoiceMode]=1;e->state[Voices]=1;e->state[Unison]=u/3.;e->reset(48000);e->note(60,true,.7,10);for(int n=0;n<1000;++n)e->next();e->set(pedal,1);e->note(60,true,.7,11);check(e->steals==0&&e->activeVoices()==2*UnisonCounts[u],"same-pitch overlap policy changed");e->note(60,false,0,10);check(idGate(*e,11),"old same-pitch note ID released new note");e->set(pedal,0);check(!idGate(*e,10)&&idGate(*e,11),"pedal release confused note identities");e->note(60,false,0,11);check(!idGate(*e,11),"same-pitch gate stuck");}
-  std::cout<<"PASS capacity128: U1/U2/U4/U8=128/64/32/16 musical notes; "<<frames<<" exact stereo frames at3 rates; full-capacity lane masks, transitions, release tails, pedals, note IDs, bounded scans; zero allocations/frees. Engine="<<sizeof(Engine)<<" bytes\n";
+  std::cout<<"PASS capacity32: U1/U2/U4/U8=32/16/8/4 musical notes; "<<frames<<" exact stereo frames at3 rates; full-capacity lane masks, transitions, release tails, pedals, note IDs, bounded scans; zero allocations/frees. Engine="<<sizeof(Engine)<<" bytes\n";
  }
 };}
 int main(){try{_mm_setcsr(_mm_getcsr()|0x8040);xs::DspValidationProbe::run();return 0;}catch(const std::exception&e){watching=false;std::cerr<<e.what()<<'\n';return 1;}}

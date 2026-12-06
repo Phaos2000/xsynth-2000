@@ -1,0 +1,13 @@
+## Decision 1 (modulation every 8 samples): worst case in plain words
+Still off in the main candidate. A separate candidate with it on, built from the current source, is at `<cpu-cut>\work\build-ctrlrate\VST3\Release\Xsynth 2000.vst3` (not installed). On top of this round's other cuts it now saves less than before: one note -9.7%, 8-note chord -15.1%, worst case -13.0%, song unchanged (same run, `logs\60-ctrlrate-vs-main-audit.log`). Across the route stress test the median route goes from 30.3% to 26.2%; three routes get slightly slower (`EXPERIMENTS.md` section 10).
+Worst case for the sound: the first few milliseconds of hard zero-attack hits are 0.2 dB softer, with the difference 30 dB below the sound. Fast LFOs at maximum rate differ 64 dB below the sound. Patches without matrix routes are identical. Big self-modulating patches differ in fine waveform detail by about as much as playing the same note 1 sample later. Note timing at -40 dBFS moves by at most 1 sample (0.02 ms) on percussion and 4 samples (0.08 ms) inside a dense chord. It fails one existing test by design (the test asserts modulation follows the LFO on every sample). Listening examples and measurements: `<cpu-cut>\decision-1-examples-2026-12-05\README.md`.
+
+## Worker threads (measured upper limit; design written, prototype next)
+Offline, on this laptop chip, worst-case patch: today one core carries 26.6% of real time; splitting the 4 notes over 2 threads gives 17.8% on the busiest core, over 4 threads 14.7%. Total CPU across cores rises about 2.2x. The notes are balanced (each alone 7.6%); 4 threads reach only 2.1x because the chip lowers its clock with 4 cores busy. A desktop chip would do better. Design, including what couples the notes and when it falls back to today's path: `<cpu-cut>\WORKER-THREADS-DESIGN.md`.
+
+## What it would take to get near 5% (your decisions; none applied)
+- Worker threads: about -45% on the busiest core at the worst case on this machine, more on desktop chips; total CPU goes up. Risky in hosts that already spread tracks over all cores.
+- Modulation every 8 samples (decision 1): -10% to -15% now.
+- Lower unison per note, shared filter state between members, removing per-member Direction, single-precision distortion: each roughly 10-20% on patches that use it, each changes the sound. Not approved.
+Threads plus modulation every 8 samples would put the worst case near 13% of the busiest core on this machine (in the thread measurement, where today is 26.6%). 5% at 32 members of the worst-case patch is not reachable without changing the sound substantially; in the same measurement run one note of the high-CPU patch is 6.2%, the song 13.0% and the worst case 38.8% of one core.
+

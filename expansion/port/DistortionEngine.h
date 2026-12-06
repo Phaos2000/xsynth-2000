@@ -23,10 +23,10 @@
     if(a>=0&&b>=0&&a!=b)(*distortionBank)[a]=(*distortionBank)[b];
   }
   void resetDistortion(){
-    distortionControl.reset(sr,discrete(DistMode,state[DistMode]),state[DistDrive],state[DistMix],discrete(DistPlace,state[DistPlace]),discrete(DistLaw,state[DistLaw]),discrete(DistQuality,state[DistQuality]),state[DistOutput]);
+    distortionControl.reset(sr,discrete(DistMode,state[DistMode]),effectiveDrive(state),state[DistMix],discrete(DistPlace,state[DistPlace]),discrete(DistLaw,state[DistLaw]),discrete(DistQuality,state[DistQuality]),state[DistOutput]);
     for(auto&s:*distortionBank)s.clear();
   }
-  void requestDistortion(){distortionControl.request(discrete(DistMode,state[DistMode]),state[DistDrive],state[DistMix],discrete(DistPlace,state[DistPlace]),discrete(DistLaw,state[DistLaw]),discrete(DistQuality,state[DistQuality]),state[DistOutput]);}
+  void requestDistortion(){distortionControl.request(discrete(DistMode,state[DistMode]),effectiveDrive(state),state[DistMix],discrete(DistPlace,state[DistPlace]),discrete(DistLaw,state[DistLaw]),discrete(DistQuality,state[DistQuality]),state[DistOutput]);}
   float distortedSample(Voice&v,float x){
     // Preserve Engine's existing logical-note fault retirement and counters.
     // A shaper must not conceal a nonfinite upstream filter/oscillator frame.

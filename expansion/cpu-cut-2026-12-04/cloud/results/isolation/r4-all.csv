@@ -1,0 +1,78 @@
+kind,source,destination,name,percent_one_core,shared_fraction
+base,0,-1,"no route",15.07,1.000
+dest,1,0,"LFO 1 -> VCO1 Pitch",15.77,1.000
+dest,1,1,"LFO 1 -> VCO1 Shape / Position",15.74,1.000
+dest,1,2,"LFO 1 -> VCO1 Level",16.19,1.000
+dest,1,3,"LFO 1 -> VCO2 Pitch",16.28,1.000
+dest,1,4,"LFO 1 -> VCO2 Shape / Position",14.97,1.000
+dest,1,5,"LFO 1 -> VCO2 Level",15.72,1.000
+dest,1,6,"LFO 1 -> XMOD Depth",14.56,1.000
+dest,1,7,"LFO 1 -> Mixer Balance",15.98,1.000
+dest,1,8,"LFO 1 -> VCF Cutoff",15.66,1.000
+dest,1,9,"LFO 1 -> VCF Resonance",15.61,1.000
+dest,1,10,"LFO 1 -> LFO Rate",16.56,1.000
+dest,1,11,"LFO 1 -> LFO Depth (Legacy Both)",16.01,1.000
+dest,1,12,"LFO 1 -> EG1 Attack",16.12,1.000
+dest,1,13,"LFO 1 -> EG1 Decay",15.93,1.000
+dest,1,14,"LFO 1 -> EG1 Release",15.82,1.000
+dest,1,15,"LFO 1 -> EG2 Attack",15.95,1.000
+dest,1,16,"LFO 1 -> EG2 Decay",15.97,1.000
+dest,1,17,"LFO 1 -> EG2 Release",16.32,1.000
+dest,1,18,"LFO 1 -> VCO1 Wave",18.16,1.000
+dest,1,19,"LFO 1 -> VCO2 Wave",18.05,1.000
+dest,1,20,"LFO 1 -> XMOD Mode",14.95,1.000
+dest,1,21,"LFO 1 -> XMOD Direction",16.59,1.000
+dest,1,22,"LFO 1 -> Mixer Mode",16.46,1.000
+dest,1,23,"LFO 1 -> VCF Type",18.53,1.000
+dest,1,24,"LFO 1 -> VCF Slope",18.09,1.000
+dest,1,25,"LFO 1 -> VCF Keytrack",16.02,1.000
+dest,1,26,"LFO 1 -> LFO Phase",16.19,1.000
+dest,1,27,"LFO 1 -> LFO Polarity",16.56,1.000
+dest,1,28,"LFO 1 -> LFO Pitch Depth",16.11,1.000
+dest,1,29,"LFO 1 -> LFO Filter Depth",16.14,1.000
+dest,1,30,"LFO 1 -> EG1 Pitch Depth",15.45,1.000
+dest,1,31,"LFO 1 -> EG1 Filter Depth",15.54,1.000
+dest,1,32,"LFO 1 -> EG1 Velocity",16.09,1.000
+dest,1,33,"LFO 1 -> EG1 Curve",16.58,1.000
+dest,1,34,"LFO 1 -> EG2 Pitch Depth",15.50,1.000
+dest,1,35,"LFO 1 -> EG2 Filter Depth",15.63,1.000
+dest,1,36,"LFO 1 -> EG2 Velocity",16.16,1.000
+dest,1,37,"LFO 1 -> EG2 Curve",16.52,1.000
+dest,1,38,"LFO 1 -> EG2 Loop",16.24,1.000
+dest,1,39,"LFO 1 -> Glide Time",16.21,1.000
+dest,1,40,"LFO 1 -> Master Tune",16.26,1.000
+dest,1,41,"LFO 1 -> Unison Detune",15.76,1.000
+dest,1,42,"LFO 1 -> VCO1 Shape / Position",15.92,1.000
+dest,1,43,"LFO 1 -> VCO2 Shape / Position",15.89,1.000
+dest,1,44,"LFO 1 -> VCF B Cutoff",16.04,1.000
+dest,1,45,"LFO 1 -> VCF B Resonance",16.53,1.000
+dest,1,46,"LFO 1 -> LFO 1 Delay",17.40,1.000
+dest,1,47,"LFO 1 -> LFO 1 Fade In",17.08,1.000
+dest,1,48,"LFO 1 -> LFO 1 Skew",16.68,1.000
+dest,1,49,"LFO 1 -> LFO 1 Start Phase",16.82,1.000
+dest,1,50,"LFO 1 -> LFO 2 Delay",16.70,1.000
+dest,1,51,"LFO 1 -> LFO 2 Fade In",17.33,1.000
+dest,1,52,"LFO 1 -> LFO 2 Skew",16.69,1.000
+dest,1,53,"LFO 1 -> LFO 2 Start Phase",16.63,1.000
+dest,1,54,"LFO 1 -> LFO 3 Delay",16.75,1.000
+dest,1,55,"LFO 1 -> LFO 3 Fade In",17.40,1.000
+dest,1,56,"LFO 1 -> LFO 3 Skew",16.78,1.000
+dest,1,57,"LFO 1 -> LFO 3 Start Phase",16.98,1.000
+dest,1,58,"LFO 1 -> LFO 4 Delay",16.88,1.000
+dest,1,59,"LFO 1 -> LFO 4 Fade In",17.85,1.000
+dest,1,60,"LFO 1 -> LFO 4 Skew",17.53,1.000
+dest,1,61,"LFO 1 -> LFO 4 Start Phase",16.59,1.000
+src,1,8,"LFO 1 -> VCF Cutoff",15.32,1.000
+src,2,8,"EG1 -> VCF Cutoff",15.23,1.000
+src,3,8,"EG2 -> VCF Cutoff",15.25,1.000
+src,4,8,"Velocity -> VCF Cutoff",15.26,1.000
+src,5,8,"Key -> VCF Cutoff",15.58,1.000
+src,6,8,"Mod Wheel -> VCF Cutoff",15.62,1.000
+src,7,8,"Pressure -> VCF Cutoff",15.53,1.000
+src,8,8,"Pitch Bend -> VCF Cutoff",15.65,1.000
+src,9,8,"Note Random -> VCF Cutoff",15.76,1.000
+src,10,8,"Constant -> VCF Cutoff",15.30,1.000
+src,11,8,"LFO 2 -> VCF Cutoff",15.86,1.000
+src,12,8,"LFO 3 -> VCF Cutoff",15.75,1.000
+src,13,8,"LFO 4 -> VCF Cutoff",15.77,1.000
+all,0,-1,"12 routes spread over destinations",20.78,1.000

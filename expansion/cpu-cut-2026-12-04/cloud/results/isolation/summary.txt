@@ -1,0 +1,6 @@
+no1 median 0.999 slower>2%: 17 faster>2%: 10 of 75
+no2 median 0.910 slower>2%: 0 faster>2%: 75 of 75
+no3 median 1.001 slower>2%: 19 faster>2%: 1 of 75
+no4 median 1.005 slower>2%: 13 faster>2%: 2 of 75
+no5 median 1.008 slower>2%: 10 faster>2%: 3 of 75
+no6 median 1.018 slower>2%: 33 faster>2%: 0 of 75

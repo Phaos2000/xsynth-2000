@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Prepared USER data are owned and prepared only off render.
 #pragma once
+#include "ExpansionParameters.h"
 #include "TableReader.h"
 #include <memory>
 #include <string>
@@ -26,6 +27,7 @@ struct DrawDocument {std::array<DrawSlot,UserSlots> slots{};};
 struct Document {
   std::array<std::shared_ptr<const UserTable>,UserSlots> slots{};
   std::shared_ptr<const DrawDocument> draw;
+  std::array<uint8_t,MatrixSlots> matrixTargets{}; // LFO modifier destination per matrix slot (0 = parameter route)
   std::shared_ptr<const morph::Set> morph; // MRPH sub-chunk (EDT container); null = no morph
 };
 const Bank& factoryBank(); // Constructed before audio starts; never lazy-called by render.

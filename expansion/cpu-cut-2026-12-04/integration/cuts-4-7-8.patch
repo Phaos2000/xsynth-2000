@@ -1,0 +1,172 @@
+--- a/expansion/port/ExpandedEngine.h
++++ b/expansion/port/ExpandedEngine.h
+@@ -521,6 +521,18 @@
+       else updateFilterControl(v,lfoSample,v.mod,float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
+       return;
+     }
++    // CPU cut 2026-12-05: no matrix routes and no step tails. Between full
++    // evaluations of the same prepare generation every value below except the
++    // filter control is constant (choices, curves, depths, rates; pitch and
++    // envelope-rate steps are zero), so only the filter recursion runs.
++    // Bit-identical; any prepare() changes the generation and forces the full path.
++    if(routeCount==0&&v.controlDestinations==0&&v.control&&!v.firstSample&&v.choicesGeneration==choicesGeneration){
++      static const std::array<float,DestinationCount> none{};
++      v.modSmoothing=false;
++      float s0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],s1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
++      updateFilterControl(v,lfoSample,none,float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
++      return;
++    }
+     std::array<float,DestinationCount> destinations{},continuous{};
+     float sensitivity0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0];
+     float sensitivity1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
+@@ -810,6 +822,17 @@
+     alignas(16) float lanes[4];_mm_store_ps(lanes,x);
+     for(int i=0;i<N;++i)v[i]->highFilter[field]=lanes[i];
+   }
++  // All four filter-state fields of N members as field vectors: one 16-byte
++  // load and store per member plus a 4x4 transpose (pure data movement, same
++  // bits as the per-field gather/store). Untouched fields store back unchanged.
++  template<int N,class V> struct FilterLanes {
++    __m128 f[4];V**v;
++    explicit FilterLanes(V**members):v(members){
++      f[0]=_mm_loadu_ps(v[0]->highFilter);f[1]=_mm_loadu_ps(v[1]->highFilter);f[2]=_mm_loadu_ps(v[2]->highFilter);
++      f[3]=N==4?_mm_loadu_ps(v[N-1]->highFilter):_mm_setzero_ps();_MM_TRANSPOSE4_PS(f[0],f[1],f[2],f[3]);}
++    void store(){__m128 a=f[0],b=f[1],c=f[2],d=f[3];_MM_TRANSPOSE4_PS(a,b,c,d);
++      _mm_storeu_ps(v[0]->highFilter,a);_mm_storeu_ps(v[1]->highFilter,b);_mm_storeu_ps(v[2]->highFilter,c);if constexpr(N==4)_mm_storeu_ps(v[3]->highFilter,d);}
++  };
+   static __m128 filterOutput4(int kind,__m128 low,__m128 high,__m128 band){switch(kind){case 0:return low;case 1:return high;case 2:return band;default:return _mm_add_ps(low,high);}}
+   template<int N,class V> static void filterBatch(V**v,const PreparedVoice*p,const V&note,float*output){
+     __m128 input;
+@@ -821,19 +844,22 @@
+     if(note.resonanceStrength<=0){
+       // Preserve the accepted hot loop verbatim below the approved boundary.
+       auto denominator=_mm_add_ps(_mm_set1_ps(1.f),_mm_mul_ps(g,_mm_add_ps(g,damping)));
+-      for(int i=0;i<stages;++i){auto oldBand=gatherFilter<N>(v,i*2),oldLow=gatherFilter<N>(v,i*2+1);
++      FilterLanes<N,V> state(v);
++      for(int i=0;i<stages;++i){auto oldBand=state.f[i*2],oldLow=state.f[i*2+1];
+         auto band=_mm_div_ps(_mm_add_ps(oldBand,_mm_mul_ps(g,_mm_sub_ps(highInput,oldLow))),denominator);
+         auto low=_mm_add_ps(oldLow,_mm_mul_ps(g,band));
+-        storeFilter<N>(v,i*2,_mm_sub_ps(_mm_mul_ps(two,band),oldBand));storeFilter<N>(v,i*2+1,_mm_sub_ps(_mm_mul_ps(two,low),oldLow));
++        state.f[i*2]=_mm_sub_ps(_mm_mul_ps(two,band),oldBand);state.f[i*2+1]=_mm_sub_ps(_mm_mul_ps(two,low),oldLow);
+         auto high=_mm_sub_ps(_mm_sub_ps(highInput,_mm_mul_ps(damping,band)),low);highInput=filterOutput4(kind,low,high,band);
+       }
++      state.store();
+       alignas(16)float result[4];_mm_store_ps(result,highInput);for(int i=0;i<N;++i)output[i]=result[i];return;
+     }
+     double alpha=note.resonanceStrength>0?highcut::radialAlpha(note.highG,note.resonanceStrength):0;
++    FilterLanes<N,V> state(v);
+     for(int i=0;i<stages;++i){
+       auto stageDamping=(i==0&&stages==2)?_mm_set1_ps(std::max(.005f,note.damping)):damping;
+       auto denominator=_mm_add_ps(_mm_set1_ps(1.f),_mm_mul_ps(g,_mm_add_ps(g,stageDamping)));
+-      auto oldBand=gatherFilter<N>(v,i*2),oldLow=gatherFilter<N>(v,i*2+1);
++      auto oldBand=state.f[i*2],oldLow=state.f[i*2+1];
+       auto band=_mm_div_ps(_mm_add_ps(oldBand,_mm_mul_ps(g,_mm_sub_ps(highInput,oldLow))),denominator);
+       auto low=_mm_add_ps(oldLow,_mm_mul_ps(g,band));
+       auto nextBand=_mm_sub_ps(_mm_mul_ps(two,band),oldBand),nextLow=_mm_sub_ps(_mm_mul_ps(two,low),oldLow);
+@@ -844,10 +870,11 @@
+         auto lo=pair(nextBand,nextLow),hi=pair(_mm_movehl_ps(nextBand,nextBand),_mm_movehl_ps(nextLow,nextLow));
+         auto contraction=_mm_movelh_ps(lo,hi);nextBand=_mm_mul_ps(nextBand,contraction);nextLow=_mm_mul_ps(nextLow,contraction);
+       }
+-      storeFilter<N>(v,i*2,nextBand);storeFilter<N>(v,i*2+1,nextLow);
++      state.f[i*2]=nextBand;state.f[i*2+1]=nextLow;
+       auto high=_mm_sub_ps(_mm_sub_ps(highInput,_mm_mul_ps(stageDamping,band)),low);
+       highInput=filterOutput4(kind,low,high,band);
+     }
++    state.store();
+     auto result=highInput;
+     alignas(16) float lanes[4];_mm_store_ps(lanes,result);for(int i=0;i<N;++i)output[i]=lanes[i];
+   }
+--- a/expansion/port/TableReader.h
++++ b/expansion/port/TableReader.h
+@@ -1,6 +1,7 @@
+ // GPL-2.0-or-later. Production PCM8/USER reader; immutable prepared storage.
+ #pragma once
+ #include <algorithm>
++#include <limits>
+ #include <array>
+ #include <cmath>
+ #include <cstdint>
+@@ -56,7 +57,9 @@
+   uint64_t heads=0,frameSelections=0,frameReads=0,bandSelections=0,addresses=0,loads=0;
+ };
+ struct FrameChoice {int a=0,b=0;float blend=0;};
+-struct BandChoice {const Level*high=nullptr;const Level*low=nullptr;float blend=0;};
++// floor/ceiling: the range of `available` for which a full scan returns the
++// same level pair (floor<=available<ceiling). Pure memo; never changes a value.
++struct BandChoice {const Level*high=nullptr;const Level*low=nullptr;float blend=0;const Table*table=nullptr;double floor=1,ceiling=0;};
+ P8_INLINE FrameChoice chooseFrames(const Table&t,float position,Frame frame,ReadStats*s=nullptr){
+   if(s)++s->frameSelections;
+   float u=std::clamp(position,0.f,1.f)*(t.frames-1);
+@@ -66,9 +69,20 @@
+ P8_INLINE BandChoice chooseBand(const Table&t,double frequency,double sr,ReadStats*s=nullptr){
+   if(s)++s->bandSelections;
+   double available=frequency==0?1e300:.45*sr/std::abs(frequency);
+-  for(size_t i=0;i+1<t.levels.size();++i){const auto&a=t.levels[i];if(a.harmonic>available)continue;
+-    return {&a,&t.levels[i+1],float(std::clamp(available/a.harmonic-1.,0.,1.))};}
+-  return {nullptr,&t.levels.back(),0};
++  // prefix = smallest harmonic skipped so far; the scan picks the same level
++  // for every available in [harmonic, prefix).
++  double prefix=std::numeric_limits<double>::infinity();
++  for(size_t i=0;i+1<t.levels.size();++i){const auto&a=t.levels[i];if(a.harmonic>available){prefix=std::min(prefix,double(a.harmonic));continue;}
++    return {&a,&t.levels[i+1],float(std::clamp(available/a.harmonic-1.,0.,1.)),&t,double(a.harmonic),prefix};}
++  return {nullptr,&t.levels.back(),0,&t,-std::numeric_limits<double>::infinity(),prefix};
++}
++// Same result as chooseBand, reusing the previous level pair while the
++// frequency stays inside its validity range (pitch modulation, vibrato).
++P8_INLINE BandChoice chooseBandNear(const Table&t,double frequency,double sr,const BandChoice&previous){
++  double available=frequency==0?1e300:.45*sr/std::abs(frequency);
++  if(previous.table==&t&&available>=previous.floor&&available<previous.ceiling){
++    BandChoice b=previous;if(b.high)b.blend=float(std::clamp(available/b.high->harmonic-1.,0.,1.));return b;}
++  return chooseBand(t,frequency,sr);
+ }
+ struct Address {int a,b;float fraction;};
+ P8_INLINE Address address(double wrapped,int length,ReadStats*s=nullptr){
+@@ -126,7 +140,7 @@
+ struct ClockHead {
+   Config config{};double phase=0,frequency=0,lastFrequency=-1,lastSr=-1;BandChoice band{};
+   double lastRootHz=-1,lastClockSr=-1,increment=0;
+-  void assign(Config c,double p){config=c;phase=p;lastFrequency=lastSr=lastRootHz=lastClockSr=-1;}
++  void assign(Config c,double p){config=c;phase=p;band.table=nullptr;lastFrequency=lastSr=lastRootHz=lastClockSr=-1;}
+   P8_INLINE void clock(double rootHz,double sr){
+     if(rootHz!=lastRootHz||sr!=lastClockSr){frequency=cycleRate(rootHz,*config.table);increment=frequency/sr;lastRootHz=rootHz;lastClockSr=sr;}
+     double advanced=phase+increment;
+@@ -137,7 +151,7 @@
+   P8_INLINE float evaluate(FrameChoice frames,double sr,ReadStats*s=nullptr){
+     if(s)++s->heads;
+     if(config.sample==Sample::Band&&(frequency!=lastFrequency||sr!=lastSr)){
+-      band=chooseBand(*config.table,frequency,sr,s);lastFrequency=frequency;lastSr=sr;}
++      band=s?chooseBand(*config.table,frequency,sr,s):chooseBandNear(*config.table,frequency,sr,band);lastFrequency=frequency;lastSr=sr;}
+     return planned(*config.table,frames,plan(*config.table,phase,config.sample,band,s),s);
+   }
+ };
+--- a/expansion/port/TableBatch.h
++++ b/expansion/port/TableBatch.h
+@@ -59,7 +59,7 @@
+     for(int i=0;i<N;++i){auto&h=*heads[i];h.wanted=frames;if(!step||!h.framed||wrapped[i])h.frames=frames;h.framed=true;lane[i]=h.frames.a;mixed|=lane[i]!=lane[0];h.lastPosition=position;addressed[i]=wrapAdvanced(addressed[i]);
+       if(selection.sample==Sample::Band&&(h.cycleHz!=h.lastHz||sr!=h.lastSr)){
+         if(prepared&&prepared->lastHz==h.cycleHz&&prepared->lastSr==sr&&prepared->selection.data==&t)h.band=prepared->band;
+-        else h.band=chooseBand(t,h.cycleHz,sr);
++        else h.band=chooseBandNear(t,h.cycleHz,sr,h.band);
+         h.lastHz=h.cycleHz;h.lastSr=sr;
+       }
+     }
+--- a/expansion/port/TableOscillator.h
++++ b/expansion/port/TableOscillator.h
+@@ -21,7 +21,7 @@
+     // and an unchanged position are unaffected and stay bit-exact.
+     BandChoice band{};FrameChoice frames{},wanted{};bool framed=false; // frames valid since assign()
+     double lastHz=-1,lastSr=-1,lastRootHz=-1,lastClockSr=-1,cycleHz=0,increment=0;float lastPosition=-1;
+-    void assign(Selection c){selection=c;lastHz=lastSr=lastRootHz=lastClockSr=-1;lastPosition=-1;framed=false;}
++    void assign(Selection c){selection=c;band.table=nullptr;lastHz=lastSr=lastRootHz=lastClockSr=-1;lastPosition=-1;framed=false;}
+     template<class Analytic> float read(int path,double hz,float pm,float position,float shape,double sr,bool&wrapped,Analytic analytic,bool silent=false){
+       if(hz!=lastRootHz||sr!=lastClockSr){cycleHz=hz/selection.root();increment=cycleHz/sr;lastRootHz=hz;lastClockSr=sr;}
+       double frequency=cycleHz,advanced=phase[path]+increment;
+@@ -39,7 +39,7 @@
+       if(position!=lastPosition){wanted=chooseFrames(t,position,selection.frame);if(!framed||selection.frame!=Frame::Step||tableWrapped)frames=wanted;framed=true;lastPosition=position;}
+       else if(tableWrapped)frames=wanted;
+       if(selection.sample==Sample::Band&&(frequency!=lastHz||sr!=lastSr)){
+-        band=chooseBand(t,frequency,sr);lastHz=frequency;lastSr=sr;
++        band=chooseBandNear(t,frequency,sr,band);lastHz=frequency;lastSr=sr;
+       }
+       // Common HOLD/LINEAR reads do not need a BAND ReadPlan or unused
+       // interpolation addresses. Arithmetic order matches plannedFrame/planned.

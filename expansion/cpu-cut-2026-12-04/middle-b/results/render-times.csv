@@ -1,0 +1,9 @@
+scene,seconds_every_sample,seconds_middle_b,saving_percent
+1-high-cpu-patch-one-note,0.0758744,0.0753733,0.660339
+2-song-patch-melody,0.264268,0.264782,-0.194454
+3-worst-case-64-member-chord,0.472008,0.477792,-1.22532
+4-fast-lfo-max-rate,0.0230473,0.0230351,0.0529693
+5-zero-attack-percussion,0.0163848,0.0164228,-0.231861
+6-slow-lfo-unison-pad,0.285749,0.256463,10.2488
+7-vibrato-edge-case,0.101861,0.0883863,13.2285
+8-plucked-sequence,0.0424578,0.0339559,20.0244

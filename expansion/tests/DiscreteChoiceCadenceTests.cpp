@@ -6,9 +6,9 @@
 void check(bool b,const char*m){if(!b)throw std::runtime_error(m);}
 namespace xs{struct DspValidationProbe{
  static void independent(Engine&e){e.noteSharingEnabled=false;}
- static void snapshot(const Engine&e,std::array<std::array<int,23>,128>&prior){for(int i=0;i<128;++i)std::copy(e.pool[i].selection.begin(),e.pool[i].selection.end(),prior[i].begin());}
+ static void snapshot(const Engine&e,std::array<std::array<int,23>,128>&prior){for(int i=0;i<Engine::MemberCapacity;++i)std::copy(e.pool[i].selection.begin(),e.pool[i].selection.end(),prior[i].begin());}
  static bool fullChoiceOracle(const Engine&e,const std::array<std::array<int,23>,128>&prior){
-  for(int voice=0;voice<128;++voice)if(e.pool[voice].active){const auto&v=e.pool[voice];
+  for(int voice=0;voice<Engine::MemberCapacity;++voice)if(e.pool[voice].active){const auto&v=e.pool[voice];
    for(int i=0;i<23;++i){int id=DestinationParams[18+i],steps=stepsFor(id);if(!steps)continue;
     float input=std::clamp(float(e.state[id])+v.mod[18+i],0.f,1.f);
     if(v.selection[i]!=stableChoice(input,steps,prior[voice][i])){std::cerr<<"voice="<<voice<<" choice="<<i<<" id="<<id<<" input="<<input<<" mod="<<v.mod[18+i]<<" prior="<<prior[voice][i]<<" actual="<<int(v.selection[i])<<" expected="<<stableChoice(input,steps,prior[voice][i])<<"\n";return false;}
@@ -16,7 +16,7 @@ namespace xs{struct DspValidationProbe{
   }return true;
  }
  static bool fullCadence(const Engine&e){return e.sampleControl&&!e.globalPositionOnly&&!e.globalXmodOnly&&!e.noteSharingEnabled;}
- static bool selections(const Engine&a,const Engine&b){for(int i=0;i<128;++i)if(a.pool[i].active!=b.pool[i].active||a.pool[i].selection!=b.pool[i].selection)return false;return true;}
+ static bool selections(const Engine&a,const Engine&b){for(int i=0;i<Engine::MemberCapacity;++i)if(a.pool[i].active!=b.pool[i].active||a.pool[i].selection!=b.pool[i].selection)return false;return true;}
 };}
 int main(){try{_mm_setcsr(_mm_getcsr()|0x8040);int cases=0;
  for(int destination=18;destination<41;++destination){int parameter=xs::DestinationParams[destination];if(!xs::stepsFor(parameter))continue;

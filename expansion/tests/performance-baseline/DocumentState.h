@@ -29,6 +29,8 @@ inline std::vector<uint8_t> encodeDocument(const State&s,const table::Document&d
   }
   if(sampleBytes>table::MaxCanonicalBytes)throw std::runtime_error("USER payload exceeds8MiB");
   chunk(b,"UMAP",map);
+  const bool hasMatrixTargets=std::any_of(doc.matrixTargets.begin(),doc.matrixTargets.end(),[](uint8_t target){return target!=0;});
+  if(hasMatrixTargets){std::vector<uint8_t>targets{1,uint8_t(MatrixSlots)};for(uint8_t target:doc.matrixTargets){if(target&&(target<LfoModifierDestinationFirst||target>=DestinationCount))throw std::runtime_error("invalid LFO modifier matrix destination");targets.push_back(target);}chunk(b,"LFMX",targets);}
   for(size_t i=0;i<unique.size();++i){auto&t=*unique[i];const auto&w=t.playback;std::vector<uint8_t>p(hashes[i].begin(),hashes[i].end());
     put(p,w.positions.empty()?1:2);put(p,w.length);put(p,w.frames);put(p,t.sourceRate);put(p,t.transforms);put(p,uint32_t(t.name.size()));
     p.insert(p.end(),t.name.begin(),t.name.end());
@@ -44,7 +46,7 @@ inline std::vector<uint8_t> encodeDocument(const State&s,const table::Document&d
   auto edit=encodeEdit(collectEdit(doc),room,notes);
   if(!edit.empty())chunk(b,"\x80" "EDT",edit);
   if(b.size()>table::MaxStateBytes)throw std::runtime_error("state exceeds native cap");
-  uint32_t total=uint32_t(b.size()),chunks=uint32_t(unique.size()+2+(!edit.empty()));
+  uint32_t total=uint32_t(b.size()),chunks=uint32_t(unique.size()+2+(!edit.empty())+(hasMatrixTargets?1:0));
   for(int i=0;i<4;++i){b[12+i]=uint8_t(total>>(i*8));b[20+i]=uint8_t(chunks>>(i*8));}
   return b;
 }
@@ -54,12 +56,12 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
   if(size<8)return false;
   if(std::memcmp(b,"XSED\7\0\0\0",8)){State s;if(!decodeHistorical(b,size,s))return false;out=s;assets={};return true;}
   try{
-    if(size<32||size>table::MaxStateBytes||u32(b+8)!=32||u32(b+12)!=size||(u32(b+16)!=Count&&u32(b+16)!=PreMorphCount&&u32(b+16)!=PreAuditCount&&u32(b+16)!=PreVoicesCount&&u32(b+16)!=PreDistortionCount&&u32(b+16)!=PreWidthCount&&u32(b+16)!=PrePedalCount&&u32(b+16)!=PreDualCount)||u32(b+24)||u32(b+28))return false;
+    if(size<32||size>table::MaxStateBytes||u32(b+8)!=32||u32(b+12)!=size||(u32(b+16)!=Count&&u32(b+16)!=PreMatrixLineCount&&u32(b+16)!=PreMorphCount&&u32(b+16)!=PreAuditCount&&u32(b+16)!=PreVoicesCount&&u32(b+16)!=PreDistortionCount&&u32(b+16)!=PreWidthCount&&u32(b+16)!=PrePedalCount&&u32(b+16)!=PreDualCount)||u32(b+24)||u32(b+28))return false;
     const int parameterCount=int(u32(b+16)); // Original XSED7 defaults appended WIDTH to0.
     //16 unique USER tables + PARM/UMAP + optional ancillary chunks (PROTECT,
-    // DRAW and future high-bit authoring data). Shipped versions accept 20.
+    // DRAW, LFMX matrix targets and future high-bit authoring data). Shipped versions accept 20.
     uint32_t count=u32(b+20);if(count<2||count>64)return false;
-    State s=defaults();table::Document doc;bool parm=false,mapSeen=false;
+    State s=defaults();table::Document doc;bool parm=false,mapSeen=false,matrixTargetsSeen=false;
     std::vector<std::pair<int,std::array<uint8_t,32>>> mappings;
     std::vector<std::pair<std::array<uint8_t,32>,std::shared_ptr<const table::UserTable>>>tables;
     size_t at=32,sampleBytes=0,metadata=0;std::vector<uint8_t>authored,edit;bool drawSeen=false,editSeen=false;
@@ -73,6 +75,9 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
         if(mapSeen||len%36||len>16*36)return false;mapSeen=true;unsigned used=0;
         for(size_t pos=0;pos<len;pos+=36){int slot=int(u32(p+pos));if(slot<0||slot>=16||(used&(1u<<slot)))return false;used|=1u<<slot;
           std::array<uint8_t,32> hash;std::copy_n(p+pos+4,32,hash.begin());mappings.emplace_back(slot,hash);}
+      }else if(!std::memcmp(type,"LFMX",4)){
+        if(matrixTargetsSeen||len!=2+MatrixSlots||p[0]!=1||p[1]!=MatrixSlots)return false;matrixTargetsSeen=true;
+        for(int slot=0;slot<MatrixSlots;++slot){uint8_t target=p[slot+2];if(target&&(target<LfoModifierDestinationFirst||target>=DestinationCount))return false;doc.matrixTargets[slot]=target;}
       }else if(!std::memcmp(type,"UTBL",4)){
         if(len<56||tables.size()>=16)return false;
         std::array<uint8_t,32>hash;std::copy_n(p,32,hash.begin());for(auto&t:tables)if(t.first==hash)return false;

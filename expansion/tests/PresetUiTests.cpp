@@ -51,7 +51,7 @@ int main() {
               ui::HeaderRight - ui::SavePatch.x - ui::SavePatch.w == ui::HeaderGap,
           "Repeated right header gaps");
     check(ui::ThemeButton.x * 2 + ui::ThemeButton.w == xs::NativeWidth &&
-              ui::ThemeButton.y >= ui::CreditY[11] + 16 + 16,
+              ui::ThemeButton.y >= ui::CreditY[12] + 16 + 16,
           "Theme separation/center");
     check(ui::ThemeButton.y + ui::ThemeButton.h == 504, "Theme bottom margin");
     check(ui::CreditY[2]+16<=ui::AboutEmailY && ui::AboutEmailY+16<=ui::CreditY[3],

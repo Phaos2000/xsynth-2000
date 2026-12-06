@@ -31,5 +31,5 @@ int main(){try{using namespace xs;const auto&bank=table::factoryBank();table::Do
  }
  auto s=defaults();s[VoiceMode]=1;s[oscParam(0,0)]=.5;route(s,0,0,false);s[matrixId(0)]=.1;
  Engine e;e.setAssets(&bank);set(e,s);e.reset(48000);e.note(60,true);e.next();check(DspValidationProbe::positionFast(e),"combined route bypassed Position optimization");
- check(Count==202&&DestinationCount==46,"host schema changed");std::cout<<"PASS "<<traces<<" source-aware Shape/Position traces: WAVE/ROM/USER,both VCOs,old/new matrix slots,U1/U8,all sample modes,live switches,state and exact alias audio\n";return 0;
+ check(LfoFeaturesEnd==266&&HistoricalDestinationCount==48&&DestinationCount==64,"host schema/history destination changed");std::cout<<"PASS "<<traces<<" source-aware Shape/Position traces: WAVE/ROM/USER,both VCOs,old/new matrix slots,U1/U8,all sample modes,live switches,state and exact alias audio\n";return 0;
  }catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

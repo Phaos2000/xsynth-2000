@@ -47,7 +47,7 @@ std::shared_ptr<const UserTable> prepareUser(std::vector<float>samples,int lengt
   std::copy_n(result->name.c_str(),std::min(result->name.size(),t.name.size()-1),t.name.data());
   int density=256;while(density<length)density*=2;
   for(int h=(length-1)/2;h>0;h/=2)t.levels.push_back({density,h,std::vector<float>(size_t(density)*frames)});
-  t.levels.push_back({1,0,std::vector<float>(frames)});
+  t.levels.push_back({1,0,std::vector<float>(frames)});markLevels(t);
   std::vector<std::complex<double>>spectrum(density),filtered(density);
   for(int frame=0;frame<frames;++frame){
     for(int i=0;i<density;++i){double x=double(i)*length/density;int a=int(x);double f=x-a;const float*p=t.pcm.data()+size_t(frame)*length;spectrum[i]=p[a]+f*(p[(a+1)%length]-p[a]);}

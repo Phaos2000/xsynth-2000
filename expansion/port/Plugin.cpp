@@ -164,6 +164,10 @@ public:
       auto prepared=std::async(std::launch::async,[&]{return xs::decodeDocument(static_cast<const uint8_t*>(data),bytes,restored,doc);});if(!prepared.get())return kInvalidArgument;
       return states.restore(restored,doc,true)?kResultOk:kResultFalse;
     }
+    if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthMatrixTarget")){
+      int64 slot=0,target=0;if(message->getAttributes()->getInt("slot",slot)!=kResultOk||message->getAttributes()->getInt("target",target)!=kResultOk)return kInvalidArgument;
+      return states.restoreMatrixTarget(int(slot),int(target))?kResultOk:kResultFalse;
+    }
     return AudioEffect::notify(message);
   }
   tresult PLUGIN_API setState(IBStream *s) override {
@@ -191,9 +195,9 @@ public:
     xs::StateMessage restored;
     const xs::table::Document* restoredAssets=nullptr;int assetOwner=-1;
     if(states.audioRestore(restored,restoredAssets,assetOwner)) {
-      engine.setAssets(factory,restoredAssets,assetOwner);
-      for(int i=0;i<xs::Count;++i)if(!restored.preservePerformance || (i!=30&&i!=31&&i!=xs::AllNotesOff&&i!=xs::AllSoundsOff&&i!=xs::Pressure&&i!=xs::Sustain&&i!=xs::Sostenuto))engine.set(i,restored.value[i]);
-      morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);
+      if(restored.applyParameters){engine.setAssets(factory,restoredAssets,assetOwner);for(int i=0;i<xs::Count;++i)if(!restored.preservePerformance || (i!=30&&i!=31&&i!=xs::AllNotesOff&&i!=xs::AllSoundsOff&&i!=xs::Pressure&&i!=xs::Sustain&&i!=xs::Sostenuto))engine.set(i,restored.value[i]);
+        morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);}
+      else if(restoredAssets)engine.setMatrixTargets(restoredAssets->matrixTargets);
       arp.panic();arpSlot=-1;
       stateGeneration=restored.generation;numericChanged=true;
     }
@@ -229,7 +233,7 @@ public:
         if(!queue || xs::parameterIndex(queue->getParameterId())<0)continue;
         auto &lane=lanes[active++];lane={};lane.previousOffset=-1; lane.queue=queue; lane.id=xs::parameterIndex(queue->getParameterId());
         lane.count=queue->getPointCount(); lane.previousValue=morph.hostValue(engine.state.data(),lane.id);
-        lane.priority=lane.id==xs::Voices||xs::legacyDestination(lane.id)||xs::matrixSource(lane.id)?2:xs::expandedDestination(lane.id)?1:0;
+        lane.priority=lane.id==xs::Voices||xs::lfoBase(lane.id)==xs::LfoPhase||xs::legacyDestination(lane.id)||xs::matrixSource(lane.id)?2:xs::expandedDestination(lane.id)?1:0;
         lane.continuous=xs::stepsFor(lane.id)==0 && lane.id!=AllNotesOff && lane.id!=AllSoundsOff;
         lane.advance();
       }
@@ -426,6 +430,7 @@ public:
   tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue value) override {
     int index=xs::parameterIndex(id);
     if(index<0 || !xs::valid(value))return kInvalidArgument;
+    if(xs::lfoBase(index)==xs::LfoPhase)EditControllerEx1::setParamNormalized(xs::hostId(xs::lfoFeature(xs::lfoOwner(index),4)),0.);
     if(index==xs::Voices)EditControllerEx1::setParamNormalized(xs::hostId(xs::VoicesExtension),0.);
     if(index>=xs::PositionRouteFirst&&index<xs::RasterFirst){EditControllerEx1::setParamNormalized(xs::hostId(xs::BFilterRouteFirst+index-xs::PositionRouteFirst),0.);EditControllerEx1::setParamNormalized(xs::hostId(xs::SustainRouteFirst+index-xs::PositionRouteFirst),0.);}
     if(index>=xs::BFilterRouteFirst&&index<xs::PreDistortionCount)EditControllerEx1::setParamNormalized(xs::hostId(xs::SustainRouteFirst+index-xs::BFilterRouteFirst),0.);
@@ -474,7 +479,9 @@ public:
     parameters.addParameter(STR16("MIDI All Sounds Off"), nullptr, 0, 0, ParameterInfo::kIsHidden, xs::hostId(AllSoundsOff));
     for(int i=34;i<xs::Count;++i) {
       char label[96]{};
-      if(i>=xs::MorphFirst&&i<xs::MorphEnd){const char*names[]={"Morph position","Morph source","Morph depth","Morph curve","Morph snapshots","Morph switch","Morph glide","Morph impulse","Morph Y position","Morph Y source"};std::snprintf(label,sizeof label,"%s",names[i-xs::MorphFirst]);}
+      if(i>=xs::LfoFeaturesFirst&&i<xs::LfoFeaturesEnd){int f=(i-xs::LfoFeaturesFirst)%5;std::snprintf(label,sizeof label,"LFO%d %s",(i-xs::LfoFeaturesFirst)/5+1,f<4?xs::LfoFeatureNames[f]:"Run cycles");}
+      else if(i==xs::DriveExtension)std::snprintf(label,sizeof label,"Drive extension (additional %%)");
+      else if(i>=xs::MorphFirst&&i<xs::MorphEnd){const char*names[]={"Morph position","Morph source","Morph depth","Morph curve","Morph snapshots","Morph switch","Morph glide","Morph impulse","Morph Y position","Morph Y source"};std::snprintf(label,sizeof label,"%s",names[i-xs::MorphFirst]);}
       else if(i==xs::VoicesExtension)std::snprintf(label,sizeof label,"Voice count extension");
       else if(i>=xs::SustainRouteFirst&&i<xs::PitchLimit)std::snprintf(label,sizeof label,"Matrix %d sustain destination",i-xs::SustainRouteFirst+1);
       else if(i==xs::PitchLimit)std::snprintf(label,sizeof label,"%s","Clean pitch limit");
@@ -516,9 +523,15 @@ public:
     }
     // Legacy-only patches can still travel through ordinary parameter edits
     // when a minimal host has no component messaging connection.
-    if(!delivered){for(const auto&t:doc.slots)if(t)return false;for(int slot=0;slot<6;++slot)if(state[xs::ExpandedDestinationFirst+slot]>0||state[xs::DetuneRouteFirst+slot]>0)return false;for(int slot=0;slot<xs::MatrixSlots;++slot)if(state[xs::SourceExtensionFirst+slot]>0||state[xs::BFilterRouteFirst+slot]>0||state[xs::SustainRouteFirst+slot]>0)return false;}
+    if(!delivered){for(const auto&t:doc.slots)if(t)return false;for(uint8_t target:doc.matrixTargets)if(target)return false;for(int slot=0;slot<6;++slot)if(state[xs::ExpandedDestinationFirst+slot]>0||state[xs::DetuneRouteFirst+slot]>0)return false;for(int slot=0;slot<xs::MatrixSlots;++slot)if(state[xs::SourceExtensionFirst+slot]>0||state[xs::BFilterRouteFirst+slot]>0)return false;}
     publishAssets(doc);for(int i=0;i<xs::Count;++i)setParamNormalized(xs::hostId(i),state[i]);
     return true;
+  }
+  bool setMatrixDestination(int slot,int destination){
+    if(slot<0||slot>=xs::MatrixSlots||(destination!=0&&(destination<xs::LfoModifierDestinationFirst||destination>=xs::DestinationCount)))return false;
+    auto*message=allocateMessage();if(!message)return false;message->setMessageID("XsynthMatrixTarget");message->getAttributes()->setInt("slot",slot);message->getAttributes()->setInt("target",destination);bool delivered=sendMessage(message)==kResultOk;message->release();if(!delivered)return false;
+    {std::lock_guard<std::mutex>lock(assetsOnly);assets.matrixTargets[slot]=uint8_t(destination);++assetsRevision;}
+    setDirty(true);return true;
   }
   IPlugView *PLUGIN_API createView(FIDString name) override {
     return name && std::strcmp(name, ViewType::kEditor) == 0 ? new View(this) : nullptr;
@@ -563,6 +576,7 @@ public:
     value = xs::stepped(id, value);
     char b[64]{};auto context=textContext();
     if (xs::text::format(id,value,context,b,sizeof b)) {}
+    else if(id>=xs::LfoFeaturesFirst&&id<xs::LfoFeaturesEnd&&(id-xs::LfoFeaturesFirst)%5<2&&getParamNormalized(xs::hostId(xs::lfoParam((id-xs::LfoFeaturesFirst)/5,4)))>=.5)xs::lfoTimeRatioText(value,b,sizeof b);
     else if (id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst&&xs::lfoBase(id)==6&&context.hzLaw) xs::text::format(6,value,context,b,sizeof b);
     else if (id >= 34) xs::extraText(id,value,b,sizeof b);
     else if (id < 27) {
@@ -590,6 +604,7 @@ public:
     if(id==xs::VcfBResonance||id==xs::VcfBKeytrack){char*e=nullptr;double v=std::strtod(b,&e);if(e==b||!std::isfinite(v)||!xs::text::unit(e,{"%"}))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
     if(id==xs::DistOutput){char*e=nullptr;double v=std::strtod(b,&e);if(e==b||!std::isfinite(v)||!xs::text::unit(e,{"dB"}))return kResultFalse;value=std::clamp((v+12)/24,0.,1.);return kResultOk;}
     if(id>=xs::OscSourceFirst&&id<xs::PositionRouteFirst&&((id-xs::OscSourceFirst)%6==1||(id-xs::OscSourceFirst)%6==2)){char*end=nullptr;long number=std::strtol(b,&end,10);if(end==b||*end||number<0||number>xs::stepsFor(id))return kResultFalse;value=number/double(xs::stepsFor(id));return kResultOk;}
+    if(id>=xs::LfoFeaturesFirst&&id<xs::LfoFeaturesEnd&&(id-xs::LfoFeaturesFirst)%5<2&&getParamNormalized(xs::hostId(xs::lfoParam((id-xs::LfoFeaturesFirst)/5,4)))>=.5){for(int k=0;k<=30;++k){char label[32]{};xs::lfoTimeRatioText(k/30.,label,sizeof label);if(!std::strcmp(b,label)){value=k/30.;return kResultOk;}}return kResultFalse;}
     if(id>=34 && xs::stepsFor(id)>0) {
       for(int i=0;i<=xs::stepsFor(id);++i) { char choice[96]{};xs::extraText(id,double(i)/xs::stepsFor(id),choice,sizeof choice);
         if(!std::strcmp(b,choice)){value=double(i)/xs::stepsFor(id);return kResultOk;} }
@@ -610,13 +625,14 @@ public:
     }
     char *end{};
     double v = std::strtod(b, &end);
+    if(id>=xs::LfoFeaturesFirst&&id<xs::LfoFeaturesEnd){int f=(id-xs::LfoFeaturesFirst)%5;if(end==b||!std::isfinite(v))return kResultFalse;if(f<2){double milliseconds=v;if(*end){if(!std::strcmp(end,"s")||!std::strcmp(end," s"))milliseconds=v*1000.;else if(std::strcmp(end," ms"))return kResultFalse;}value=std::clamp(std::log1p(std::clamp(milliseconds,0.,f?10000.:5000.))/std::log(f?10001.:5001.),0.,1.);}else{const char*unit=f==2?"%":" deg";if(*end&&std::strcmp(end,unit))return kResultFalse;value=f==2?std::clamp(v/200+.5,0.,1.):std::clamp(v/360,0.,1.);}return kResultOk;}
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst&&!xs::stepsFor(id)){
       int base=xs::lfoBase(id);if(end==b||!std::isfinite(v))return kResultFalse;
       if(base==4&&std::strcmp(end," Hz")==0){value=xs::normalized(4,std::max(.1,v));return kResultOk;}
       if((base==5||base==6)&&std::strcmp(end,"%")==0){value=std::clamp(v/100,0.,1.);return kResultOk;}
       return kResultFalse;
     }
-    if(id==xs::Width||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3)){if(end==b||!std::isfinite(v)||(*end&&std::strcmp(end,"%")))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
+    if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3)){if(end==b||!std::isfinite(v)||(*end&&std::strcmp(end,"%")))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
     if(id==xs::Detune && end && std::strcmp(end," ct")==0)end+=3;
     if(id==xs::MasterTune && end && std::strcmp(end," ct")==0)end+=3;
     if (end == b || *end || !std::isfinite(v))
@@ -634,7 +650,8 @@ public:
     if(id==xs::DistOutput)return v*24-12;
     if(id>=34 && xs::stepsFor(id))return xs::discrete(id,v);
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return xs::lfoBase(id)==4?xs::physical(4,v):v*100;
-    if(id==xs::Width||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return v*100;
+    if(id>=xs::LfoFeaturesFirst&&id<xs::LfoFeaturesEnd){int f=(id-xs::LfoFeaturesFirst)%5;if(f<2)return xs::lfoTime(v,f)*1000;if(f==2)return (v*2-1)*100;if(f==3)return v*360;}
+    if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return v*100;
     if(id==xs::Detune)return v*50;
     if(id==xs::MasterTune)return (v*2-1)*100;
     if(isMatrixAmount(id))return (v*2-1)*100;
@@ -649,7 +666,8 @@ public:
     if(id==xs::DistOutput)return std::clamp((v+12)/24,0.,1.);
     if(id>=34 && xs::stepsFor(id))return std::round(std::clamp(v,0.,double(xs::stepsFor(id))))/xs::stepsFor(id);
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return xs::lfoBase(id)==4?xs::normalized(4,std::max(.1,v)):std::clamp(v/100,0.,1.);
-    if(id==xs::Width||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return std::clamp(v/100,0.,1.);
+    if(id>=xs::LfoFeaturesFirst&&id<xs::LfoFeaturesEnd){int f=(id-xs::LfoFeaturesFirst)%5;if(f<2)return std::log1p(std::clamp(v,0.,f?10000.:5000.))/std::log(f?10001.:5001.);if(f==2)return std::clamp(v/200+.5,0.,1.);if(f==3)return std::clamp(v/360,0.,1.);}
+    if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return std::clamp(v/100,0.,1.);
     if(id==xs::Detune)return std::clamp(v/50,0.,1.);
     if(id==xs::MasterTune || isMatrixAmount(id))return std::clamp(v/200+.5,0.,1.);
     if(id>=34)return std::clamp(v/100,0.,1.);
@@ -685,6 +703,7 @@ View::View(Controller *c) : controller(c) {
   editor.readMorphPosition=[this]{if(!controller->documentAssets().morph)return -1.;controller->requestMorph();return controller->latestMorph.load(std::memory_order_relaxed);};
   editor.auditionMorph=[this](int point){controller->auditionMorph(point);};
   editor.readMorphY=[this]{return controller->latestMorphY.load(std::memory_order_relaxed);};
+  editor.setMatrixDestination=[this](int slot,int destination){return controller->setMatrixDestination(slot,destination);};
   editor.restorePatch = [this](const xs::State &state){return controller->restorePatch(state);};
   editor.begin = [this](int id) { controller->beginEdit(xs::hostId(id)); };
   editor.end = [this](int id) { controller->endEdit(xs::hostId(id)); };
@@ -724,4 +743,5 @@ DEF_CLASS2(INLINE_UID_FROM_FUID(ControllerID), PClassInfo::kManyInstances,
            kVstComponentControllerClass, XSYNTH_PRODUCT_NAME " Controller", 0, "", XSYNTH_VERSION, kVstVersionString,
            Controller::create)
 END_FACTORY
+
 
