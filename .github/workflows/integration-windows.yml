@@ -1,30 +1,17 @@
-name: Audit batch (Windows, MSVC) base vs patch
+name: Integration full build and tests (Windows, MSVC)
 on:
   workflow_dispatch:
   push:
-    branches: [ 'claude/project-thread-xoq78w' ]
+    branches: [ 'integration/xsynth2000' ]
 permissions:
   contents: read
 jobs:
   build:
-    name: ${{ matrix.tree }}
+    name: msvc-x64
     runs-on: windows-latest
     timeout-minutes: 300
-    strategy:
-      fail-fast: false
-      matrix:
-        tree: [ base, patch ]
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Use the unpatched base tree
-        if: matrix.tree == 'base'
-        shell: bash
-        run: |
-          base=$(git log --format=%H --grep='^PC current 2026-12-06' -1)
-          git checkout "$base" -- expansion
-          rm -f expansion/port/ParamText.h
       - name: Configure
         run: cmake -S expansion -B build -A x64
       - name: Build all targets (one compiler process)
@@ -38,7 +25,7 @@ jobs:
         run: grep -E ' error (C|LNK)[0-9]+' build.log | sort -u | head -200 || true
       - name: Self-made DSSI test bank (licensed banks are not redistributable)
         shell: bash
-        run: python expansion/ci/gui/make-test-bank.py expansion/tests/dssi/banks/XsynthBank1
+        run: mkdir -p expansion/tests/dssi/banks && python expansion/ci/gui/make-test-bank.py expansion/tests/dssi/banks/XsynthBank1
       - name: Test
         shell: bash
         run: |
@@ -47,7 +34,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: logs-${{ matrix.tree }}
+          name: logs-msvc-x64
           path: |
             build.log
             ctest.log

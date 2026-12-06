@@ -147,9 +147,9 @@ int main(int argc, char **argv) {
         scaledClick(60, 24);
         check(capture(w, width, height) != closed, "About first click failed");
         auto start = editor.currentTheme();
-        for (int n = 0; n < 6; ++n) {
+        for (int n = 0; n < int(theme::Count); ++n) {
           scaledClick(xs::ui::ThemeButton.x+xs::ui::ThemeButton.w/2, xs::ui::ThemeButton.y+xs::ui::ThemeButton.h/2, n % 2);
-          check(unsigned(editor.currentTheme()) == (unsigned(start) + n + 1) % 6,
+          check(unsigned(editor.currentTheme()) == (unsigned(start) + n + 1) % theme::Count,
                 "THEME rapid click lost or doubled");
           check(GetCapture() != w, "Theme retained capture");
         }
@@ -430,8 +430,10 @@ int main(int argc, char **argv) {
     dragAmount(10,-10,-20,90,true);dragAmount(1,-10,80,20,true);
     dragAmount(10,5,-20,80,false);
     for(unsigned material=0;material<theme::Count;++material){editor.setTheme(theme::Id(material));state[amountControl.id]=.75;
-      auto shown=capture(w,xs::NativeWidth,568);check((shown[(ay-5)*xs::NativeWidth+amountControl.x+3]&0xffffff)==0xf5f5eb,"Amount field is not pale/opaque");
-      int black=0;for(int y=amountControl.y+49;y<amountControl.y+63;++y)for(int x=amountControl.x+3;x<amountControl.x+amountControl.w-3;++x)black+=(shown[y*xs::NativeWidth+x]&0xffffff)==0;
+      auto shown=capture(w,xs::NativeWidth,568);const bool dark=theme::Id(material)==theme::Id::Graphite; // Graphite draws AMOUNT as a dark field with lit text (approved 2026-12-05)
+      const uint32_t face=dark?theme::style(theme::Id(material)).fieldFace:0xf5f5eb,ink=dark?theme::style(theme::Id(material)).readoutText:0;
+      check((shown[(ay-5)*xs::NativeWidth+amountControl.x+3]&0xffffff)==face,"Amount field is not opaque in its theme colour");
+      int black=0;for(int y=amountControl.y+49;y<amountControl.y+63;++y)for(int x=amountControl.x+3;x<amountControl.x+amountControl.w-3;++x)black+=(shown[y*xs::NativeWidth+x]&0xffffff)==ink;
       check(black>10,"Amount black text missing");
     }
     editor.setTheme(theme::Id::Steel);
