@@ -23,6 +23,11 @@ struct FakeUi {
   void patch(bool save) { if (save) ++exports; else ++imports; }
   void importDssi() {}
   void factoryPreset(int) { ++inits; state = factory::initState(); }
+  // Module menus: the bridge hosts them; picks come back here.
+  int lastSection = -1, lastCommand = 0; bool pasteReady = false;
+  bool canPaste(int) const { return pasteReady; }
+  presets::layout::Rect moduleIcon(int section) const { return menu::iconBox(100 + 120 * section, 59); }
+  void sectionCommand(int section, int command) { lastSection = section; lastCommand = command; }
 };
 static LPARAM at(int x, int y) { return MAKELPARAM(x, y); }
 
@@ -128,6 +133,17 @@ int main() {
     check(ui.doc.morph && ui.doc.morph->overlays[0].count == diffs && diffs > 0 && ui.state[21] == origin[21] && morph::sourceIndex(ui.state[MorphSource]) == morph::Wheel, "INTO MORPH B writes snapshot B and keeps the source");
     bridge.message(WM_KEYDOWN, VK_ESCAPE, 0, r); (void)ms::CandidateCount; }
   (void)at;
+  { // Module menu: opens themed at the click, Escape closes; a click on an item comes back as the command.
+    LRESULT r = 0;
+    bridge.moduleMenu(0, 300, 200); check(bridge.active(), "module menu opens");
+    bridge.draw(); bridge.drawModuleIcons(); GdiFlush();
+    bridge.message(WM_KEYDOWN, VK_ESCAPE, 0, r); check(!bridge.active() && ui.lastCommand == 0, "Escape closes the module menu without a command");
+    bridge.moduleMenu(2, 300, 200); bridge.message(WM_KEYDOWN, VK_DOWN, 0, r); bridge.message(WM_KEYDOWN, VK_RETURN, 0, r);
+    check(!bridge.active() && ui.lastSection == 2 && ui.lastCommand == 1, "Down + Enter picks Copy for EG1");
+    bridge.moduleMenu(4, 300, 200); bridge.message(WM_RBUTTONUP, 0, at(5, 5), r); check(!bridge.active(), "a right-click outside closes it");
+    bridge.moduleMenu(5, 300, 200); bridge.message(WM_LBUTTONDOWN, 0, at(5, 5), r); check(!bridge.active() && ui.lastSection == 2, "a click outside closes it without a command");
+    check(!bridge.message(WM_KEYDOWN, VK_DOWN, 0, r), "closed module menu takes no input");
+  }
 
   std::filesystem::remove_all(root, ec);
   DeleteDC(ui.dc); DeleteObject(bmp); DestroyWindow(ui.window);

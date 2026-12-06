@@ -2,7 +2,8 @@
 // Included by Editor.cpp after Editor::Impl's helpers; `Ui` is Editor::Impl. Uses only
 // what Impl already has: owner (read/readAssets/restoreDocument), applyPatch, patch,
 // importDssi, factoryPreset, presets (header label), window, dc, scale, style(),
-// unscaled(), preferenceKey. Everything runs on the UI thread, off the audio path.
+// unscaled(), preferenceKey; for the module menus canPaste(), moduleIcon(), sectionCommand().
+// Everything runs on the UI thread, off the audio path.
 #pragma once
 #include "PresetDocument.h"
 #include "PresetEditorWin.h"
@@ -11,6 +12,7 @@
 #include "PresetBrowser.h"
 #include "MutateController.h"
 #include "MutateGuard.h"
+#include "ModuleMenus.h"
 #include <atomic>
 #include <mutex>
 #include <optional>
@@ -67,7 +69,20 @@ public:
     h.partner = [this](const presets::Entry &e) { setPartner(e); };
     h.mutateEvent = [this](const presets::mutatesheet::Outcome &o) { mutateEvent(o); };
   }
-  bool active() const { return host.isOpen() || host.menu.isOpen(); }
+  bool active() const { return host.isOpen() || host.menu.isOpen() || module.isOpen(); }
+
+  // ---- Module menus (VCO1, VCO2, EG1, EG2, VCF, DIST): themed, non-modal, opened by a
+  // right-click on the module or a click on its header's ≡ icon (x, y in window coordinates) ----
+  void moduleMenu(int section, int x, int y) {
+    if (section < 0 || section > 5) return;
+    host.menu.close(); presets::GdiPainter p(editor.dc, editor.scale);
+    module.open(p, moduleItems(section), x, y); moduleSection = section; SetFocus(editor.window); changed();
+  }
+  // The ≡ icons: accent when a sound-changing option is away from its default, white while open.
+  void drawModuleIcons() {
+    presets::GdiPainter p(editor.dc, editor.scale); auto pal = presets::win::palette(editor.style());
+    for (int s = 0; s < 6; ++s) menu::drawIcon(p, pal, editor.moduleIcon(s), menu::changed(moduleItems(s)), module.isOpen() && moduleSection == s);
+  }
 
   // ---- Header actions ----
   void openBrowser() { start(); host.openBrowser(); SetFocus(editor.window); changed(); }
@@ -79,6 +94,7 @@ public:
   void draw() {
     if (!active()) return;
     presets::GdiPainter p(editor.dc, editor.scale);
+    if (module.isOpen()) { menu::drawMenu(p, presets::win::palette(editor.style()), module); return; }
     host.draw(p, presets::win::palette(editor.style()));
   }
 
@@ -86,6 +102,7 @@ public:
   bool message(UINT msg, WPARAM wp, LPARAM lp, LRESULT &result) {
     if (msg == MutateDone) { result = 0; finishGenerate(); return true; }
     if (!active()) return false;
+    if (module.isOpen()) return moduleMessage(msg, wp, lp, result);
     result = 0; presets::GdiPainter p(editor.dc, editor.scale); bool redraw = false;
     int x = editor.unscaled(GET_X_LPARAM(lp)), y = editor.unscaled(GET_Y_LPARAM(lp));
     switch (msg) {
@@ -107,6 +124,31 @@ public:
 
 private:
   Ui &editor;
+  menu::MenuState module; int moduleSection = -1;
+  static constexpr int SectionPanel[6] = {0, 2, 8, 9, 4, 5}; // context::panels index per module-menu section
+  menu::Menu moduleItems(int section) { return menu::moduleMenu(SectionPanel[section], editor.owner->read(), editor.canPaste(section)); }
+  bool moduleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT &result) {
+    result = 0; presets::GdiPainter p(editor.dc, editor.scale); menu::MenuResult r;
+    int x = editor.unscaled(GET_X_LPARAM(lp)), y = editor.unscaled(GET_Y_LPARAM(lp));
+    switch (msg) {
+    case WM_GETDLGCODE: result = DLGC_WANTALLKEYS | DLGC_WANTCHARS; return true;
+    case WM_MOUSEMOVE: r = module.mouseMove(p, x, y); break;
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: r = module.click(p, x, y); break;
+    case WM_RBUTTONUP: { bool in = false; for (size_t l = 0; l < module.depth(); ++l) in |= module.rect(l).contains(x, y); if (!in) { module.close(); r.kind = menu::MenuResult::Closed; } break; }
+    case WM_KEYDOWN: {
+      menu::MenuKey k;
+      switch (wp) { case VK_UP: k = menu::MenuKey::Up; break; case VK_DOWN: k = menu::MenuKey::Down; break; case VK_LEFT: k = menu::MenuKey::Left; break;
+                    case VK_RIGHT: k = menu::MenuKey::Right; break; case VK_RETURN: k = menu::MenuKey::Enter; break; case VK_ESCAPE: k = menu::MenuKey::Escape; break; default: return true; }
+      r = module.key(p, k); break;
+    }
+    case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_MOUSEWHEEL: case WM_MOUSELEAVE: case WM_KEYUP: case WM_CHAR: case WM_SYSCHAR: return true;
+    default: return false;
+    }
+    if (r.kind == menu::MenuResult::Picked) { int section = moduleSection; moduleSection = -1; changed(); editor.sectionCommand(section, r.command); return true; }
+    if (!module.isOpen()) moduleSection = -1;
+    if (r.kind != menu::MenuResult::None || !module.isOpen()) changed();
+    return true;
+  }
   bool started = false;
   std::vector<presets::BankSlice> bank;
   presets::win::CharDecoder chars;
