@@ -38,17 +38,22 @@ int main() {
   // ---- Alignment across groups
   check(InfoCol.x == ColumnBrowse && Import.x == ColumnBrowse && Cancel.x == ColumnBrowse, "info pane, IMPORT and CANCEL sit under BROWSE");
   check(Folder.x == ColumnSave && Keep.x == ColumnSave && Keep.r() == ContentRight && InfoCol.r() == ContentRight, "FOLDER/KEEP under SAVE, right edges at 982");
-  check(Search.x == LeftCol.x && Search.w == LeftCol.w && scope(0).x == MidCol.x, "search = left column width; scope starts at the middle column");
+  check(Search.x == LeftCol.x && Search.w == LeftCol.w && scope(0).x == stripChip(0).x, "search = left column width; scope starts on the first chip column");
+  check(scope(1).x == stripChip(1).x && FavouritesOnly.x == stripChip(3).x && SortButton.x == stripChip(4).x && SortButton.r() == stripChip(5).r() && CountX == stripChip(6).x, "top bar on the chip columns");
+  check(ColCategory == stripChip(3).x && ColAuthor == stripChip(5).x && ColTags == stripChip(6).x && ColStar == starHit(0).x + starHit(0).w / 2, "list columns on the chip columns; star centred on its hit area");
+  check(List.y == TagStrip.b() + Gap && listRow(ListRows - 1).b() == List.b() - Gap && Scrollbar.b() == List.b() - Gap && listRow(0).r() + Gap == Scrollbar.x, "list: 4 px inset, rows stop before the scrollbar");
+  check(facetRow(CategoryRowY, 0).x == facetBar(CategoryBarY).x && facetRow(CategoryRowY, 0).w == facetBar(CategoryBarY).w && infoChip(0).x == InfoX, "facet rows = bar edges; info chips on the info column");
   check(MidCol.r() + Pad == InfoCol.x && LeftCol.r() + Pad == MidCol.x, "regions separated by one 8 px gap");
   check(stripChip(StripChips - 1).r() == TagStrip.r() - Pad, "tag strip chips fill the strip exactly");
   check(InfoX + InfoChips * ChipW + (InfoChips - 1) * Gap == InfoCol.r() - Pad, "info chips fill the pane exactly");
   // Sheet grid: 9 columns of 64 on the 68 pitch; column 0 = labels; every control spans whole columns.
   check(SheetW == 624 && sheetCol(0) == Sheet.x + Pad && sheetCol(8) + ChipW == Sheet.r() - Pad && SheetLabelW == ChipW, "sheet = 2 pads + 9 columns");
   auto onColumns = [](Rect r) { int c = (r.x - sheetCol(0)) / ChipPitchX, n = (r.w + Gap) / ChipPitchX; return r.x == sheetCol(c) && r.w == sheetSpan(n) && n >= 1; };
-  for (Rect r : {SheetAuthor, SheetCategory, SheetFolder, SheetNewFolder, SheetModWheel, SheetNotes, SheetSave, SheetExport, SheetCancel, SheetError, SheetTagField, sheetChip(0), sheetChip(23), sheetTitle(Sheet.y)})
+  for (Rect r : {SheetAuthor, SheetCategory, SheetFolder, SheetNewFolder, SheetModWheel, SheetNotes, SheetBased, SheetSave, SheetExport, SheetCancel, SheetError, SheetTagField, sheetChip(0), sheetChip(23), sheetTitle(Sheet.y)})
     check(onColumns(r), "save sheet control spans whole columns");
   check(sheetChip(SheetChips - 1).r() == Sheet.r() - Pad && SheetNotes.r() == Sheet.r() - Pad && SheetSave.r() == Sheet.r() - Pad, "save sheet right edges align");
-  check(SheetAuthor.r() == SheetNewFolder.r() && SheetCategory.r() == SheetModWheel.r() && SheetAuthor.r() == SheetCategory.r() && SheetAuthor.r() == sheetCol(5) - Gap && SheetCounterX == sheetCol(4) && SheetName.r() <= SheetCounterX - Gap, "one-line fields all end on column 4; the name counter starts column 4");
+  check(SheetAuthor.r() == SheetNewFolder.r() && SheetCategory.r() == SheetModWheel.r() && SheetAuthor.r() == SheetCategory.r() && SheetAuthor.r() == Sheet.r() - Pad && SheetBased.r() == SheetNotes.r() && SheetFolder.r() + Gap == SheetNewFolder.x && SheetCounterX == sheetCol(4) && SheetName.r() <= SheetCounterX - Gap, "fields span the 8 control columns; the name counter starts column 4");
+  check(SheetBasedY - (SheetNotesY + SheetNotesH) == Pad && SheetButtonsY - SheetBasedY == SheetRowPitch && SheetNotesY - (SheetTagsY + SheetChipRows * Row - Gap) == Pad, "8 px between every group");
   check(SheetCancel.x == sheetChip(2).x && SheetExport.x == sheetChip(4).x && SheetSave.x == sheetChip(6).x, "sheet buttons sit on the tag chip columns");
   check(SheetAuthorY - SheetNameY == SheetRowPitch && SheetModWheelY - SheetFolderY == SheetRowPitch && sheetTitle(Sheet.y).y - Sheet.y == Pad, "row rhythm 32, title bar one pad in");
   check(listRow(ListRows - 1).b() <= List.b() && PackRowY + PackRows * Row <= RegionBottom - Gap, "rows fit their regions");
@@ -85,7 +90,7 @@ int main() {
   check(click(Mutate).kind == BrowserOutcome::Mutate, "MUTATE button");
   o = browserRightClick(s, listRow(2).x + 50, listRow(2).y + 5); check(o.kind == BrowserOutcome::RowMenu && s.selected == s.list[size_t(s.scroll + 2)], "right-click selects and asks for the row menu");
   { auto m = menus::rowMenu(lib, o.entry); check(m[1].command == menus::MoreLikeThis && m[2].command == menus::BreedWithCurrent, "row menu starts with the mutation entries");
-    bool factory = lib.entries[size_t(o.entry)].source == Source::Factory; check(m[6].enabled == !factory, "delete only for user presets");
+    bool factory = lib.entries[size_t(o.entry)].source == Source::Factory; check(factory ? m.size() == 5 : (m.size() == 8 && m[6].command == menus::Delete && m[6].enabled), "file actions only for user presets (left out for factory rows)");
     auto n = menus::nameMenu(false, false, true); check(!n[3].enabled && n[4].enabled, "header menu: Save needs a user preset, Save as new always works"); }
   check(click(Cancel).kind == BrowserOutcome::Cancel && click(Keep).kind == BrowserOutcome::Keep && click(Import).kind == BrowserOutcome::Import, "footer and import buttons");
 

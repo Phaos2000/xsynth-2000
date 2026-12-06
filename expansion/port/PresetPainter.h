@@ -30,15 +30,23 @@ inline void well(Painter &p, const Palette &c, Rect r) { p.fill(r, c.field); p.b
 inline void sectionBar(Painter &p, const Palette &c, Rect r, const char *title) {
   p.gradient(r, c.barTop, c.barBottom); p.text(r.x + r.w / 2, r.y + r.h / 2, title, layout::Text9, true, c.barText, Align::Center);
 }
+inline void outline(Painter &p, Rect r, uint32_t rgb) { p.fill({r.x, r.y, r.w, 1}, rgb); p.fill({r.x, r.b() - 1, r.w, 1}, rgb); p.fill({r.x, r.y, 1, r.h}, rgb); p.fill({r.r() - 1, r.y, 1, r.h}, rgb); }
+// Roles: `on` = selected (1 px accent outline, readout text) for mode/scope choices;
+// primaryButton = the sheet's default action (2 px accent bottom edge), never an outline.
 inline void button(Painter &p, const Palette &c, Rect r, const std::string &label, bool on = false) {
   p.gradient(r, c.buttonTop, c.buttonBottom); p.bevel(r, true);
-  if (on) { p.fill({r.x, r.y, r.w, 1}, c.accent); p.fill({r.x, r.b() - 1, r.w, 1}, c.accent); p.fill({r.x, r.y, 1, r.h}, c.accent); p.fill({r.r() - 1, r.y, 1, r.h}, c.accent); }
+  if (on) outline(p, r, c.accent);
   p.text(r.x + r.w / 2, r.y + r.h / 2, label, layout::Text11, false, on ? c.readout : c.text, Align::Center, r.w - 8);
+}
+inline void primaryButton(Painter &p, const Palette &c, Rect r, const std::string &label) {
+  p.gradient(r, c.buttonTop, c.buttonBottom); p.bevel(r, true);
+  p.fill({r.x + 1, r.b() - 3, r.w - 2, 2}, c.accent);
+  p.text(r.x + r.w / 2, r.y + r.h / 2, label, layout::Text11, true, c.text, Align::Center, r.w - 8);
 }
 inline void chip(Painter &p, const Palette &c, Rect r, const std::string &label, bool on) {
   p.fill(r, on ? c.accentFill : c.buttonBottom);
   uint32_t edge = on ? c.accent : c.bevelDark;
-  p.fill({r.x, r.y, r.w, 1}, edge); p.fill({r.x, r.b() - 1, r.w, 1}, edge); p.fill({r.x, r.y, 1, r.h}, edge); p.fill({r.r() - 1, r.y, 1, r.h}, edge);
+  outline(p, r, edge);
   p.text(r.x + r.w / 2, r.y + r.h / 2, label, layout::Text9, false, on ? 0xFFFFFF : c.text, Align::Center, r.w - 4);
 }
 inline void textField(Painter &p, const Palette &c, Rect r, const std::string &value, const std::string &placeholder, bool focused) {
@@ -50,12 +58,22 @@ inline void textField(Painter &p, const Palette &c, Rect r, const std::string &v
     int w = empty ? 0 : p.textWidth(value, layout::Text11, false);
     int x = std::min(r.x + layout::Pad + w + 1, r.r() - layout::Pad);
     p.fill({x, r.y + 4, 1, r.h - 8}, c.readout);
-    p.fill({r.x, r.y, r.w, 1}, c.accent);
+    outline(p, r, c.accent); // focus: full 1 px accent outline (every editable field)
   }
 }
-inline void dropdown(Painter &p, const Palette &c, Rect r, const std::string &value) {
-  well(p, c, r); p.text(r.x + layout::Pad, r.y + r.h / 2, value, layout::Text11, false, c.text, Align::Left, r.w - 2 * layout::Pad - 8);
+// Dropdown: a well with the caret on the right. 24 high = 11 px text; 16 high (setting
+// dropdown in a chip row) = 9 px text. Clicking opens a themed menu or cycles the value.
+inline void caret(Painter &p, const Palette &c, Rect r) {
   int cx = r.r() - layout::Pad, cy = r.y + r.h / 2; for (int i = 0; i < 3; ++i) p.fill({cx - 3 + i, cy - 1 + i, 7 - 2 * i, 1}, c.readout);
+}
+inline void dropdown(Painter &p, const Palette &c, Rect r, const std::string &value) {
+  well(p, c, r); bool small = r.h < layout::Button;
+  p.text(r.x + (small ? layout::Gap : layout::Pad), r.y + r.h / 2, value, small ? layout::Text9 : layout::Text11, false, c.text, Align::Left, r.w - (small ? layout::Gap : layout::Pad) - 16);
+  caret(p, c, r);
+}
+// Read-only readout: a well with plain text (RESULT, BASED ON).
+inline void readout(Painter &p, const Palette &c, Rect r, const std::string &value, bool dim = false) {
+  well(p, c, r); p.text(r.x + layout::Pad, r.y + r.h / 2, value, layout::Text11, false, dim ? c.dim : c.text, Align::Left, r.w - 2 * layout::Pad);
 }
 
 // Text entry shared by the search box and the save sheet's fields (UTF-8, code-point aware).

@@ -6,6 +6,7 @@
 #pragma once
 #include "PresetMutateSheet.h"
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -41,22 +42,23 @@ template <class Spec> void toSpec(const Request &r, Spec &g) {
   g.guard.harsh = r.harsh; g.guard.tooClose = r.tooClose; g.guard.tooFar = r.tooFar;
   g.render.note = r.note; g.render.hold = r.hold;
 }
-// RESULT readout: "8 kept of 17 tried: 3 harsh, 4 too close" (+ "stopped" / "time limit").
-template <class Result> std::string summary(const Result &r, const char *const *names, int count) {
-  std::string s = std::to_string(r.kept.size()) + " kept of " + std::to_string(r.tried) + " tried"; bool first = true;
-  for (int i = 1; i < count; ++i) if (r.rejected[size_t(i)]) { s += first ? ": " : ", "; s += std::to_string(r.rejected[size_t(i)]) + " " + names[i]; first = false; }
-  if (r.cancelled) s += " (stopped)"; else if (r.timedOut) s += " (time limit)";
-  return s;
+// Engine reject reasons 1..7 (Silent..TooFar) are the sheet's GUARD chips 0..6.
+struct Outcome { std::array<int, ms::GuardCount> rejected{}; int kept = 0, tried = 0; std::string note; };
+template <class Result> Outcome outcome(const Result &r) {
+  Outcome o; o.kept = int(std::min<size_t>(r.kept.size(), ms::CandidateCount)); o.tried = r.tried;
+  for (int i = 0; i < ms::GuardCount; ++i) o.rejected[size_t(i)] = r.rejected[size_t(i + 1)];
+  if (r.cancelled) o.note = "STOPPED"; else if (r.timedOut && r.kept.empty()) o.note = "TIME LIMIT";
+  return o;
 }
 
 template <class Patch> class Session {
 public:
-  struct Generation { std::vector<Patch> patches; std::vector<ms::Tile> tiles; std::string summary; uint64_t seed = 1; };
+  struct Generation { std::vector<Patch> patches; std::vector<ms::Tile> tiles; Outcome result; uint64_t seed = 1; };
   ms::State sheet;
   // Opens the sheet on the current patch. `from` is the preset name for the title bar.
   void begin(const Patch &origin, std::string from) {
     origin_ = origin; history_.clear(); auditioning_ = false;
-    sheet.from = std::move(from); sheet.tiles.clear(); sheet.selected = -1; sheet.generations = 0; sheet.summary.clear(); sheet.busy = false;
+    sheet.from = std::move(from); sheet.tiles.clear(); sheet.selected = -1; sheet.generations = 0; sheet.busy = false; sheet.ran = false; sheet.note.clear();
   }
   const Patch &origin() const { return origin_; }
   bool auditioning() const { return auditioning_; }
@@ -64,18 +66,18 @@ public:
   Request start() { sheet.busy = true; sheet.seedFocused = false; return request(sheet); }
   // The worker's answer. Candidates are kept as a new generation; the next GENERATE continues
   // from the next unused seed, so pressing it again always gives new candidates.
-  template <class Result> void accept(const Result &r, const char *const *rejectNames, int rejectCount) {
+  template <class Result> void accept(const Result &r) {
     sheet.busy = false;
-    Generation g; g.seed = sheet.seed; g.summary = summary(r, rejectNames, rejectCount);
+    Generation g; g.seed = sheet.seed; g.result = outcome(r);
     for (auto &c : r.kept) {
       if (int(g.patches.size()) == ms::CandidateCount) break;
       g.patches.push_back(c.state); ms::Tile t; t.thumb = c.thumb; t.distance = c.distance; t.seed = c.seed; g.tiles.push_back(t);
     }
-    if (g.patches.empty() && !history_.empty()) { sheet.summary = g.summary; } // nothing new: keep the previous tiles, show why
+    if (g.patches.empty() && !history_.empty()) showResult(g.result); // nothing new: keep the previous tiles, show why
     else { history_.push_back(std::move(g)); show(); }
     sheet.setSeed(sheet.seed + uint64_t(std::max(1, r.tried)));
   }
-  void failed(const std::string &why) { sheet.busy = false; sheet.summary = why; }
+  void failed(const std::string &why) { sheet.busy = false; sheet.note = why; }
   // UNDO: back to the previous generation. Returns false when there is none.
   bool undo() { if (history_.size() < 2) return false; history_.pop_back(); show(); return true; }
   // Click on a tile: the patch to play live (the editor restores origin() on cancel).
@@ -88,8 +90,9 @@ public:
   int generations() const { return int(history_.size()); }
 private:
   void show() {
-    auto &g = history_.back(); sheet.tiles = g.tiles; sheet.summary = g.summary; sheet.selected = -1; sheet.generations = int(history_.size());
+    auto &g = history_.back(); sheet.tiles = g.tiles; showResult(g.result); sheet.selected = -1; sheet.generations = int(history_.size());
   }
+  void showResult(const Outcome &o) { sheet.ran = true; sheet.rejected = o.rejected; sheet.kept = o.kept; sheet.tried = o.tried; sheet.note = o.note; }
   Patch origin_{}; std::vector<Generation> history_; bool auditioning_ = false;
 };
 } // namespace xs::presets::mutatectl

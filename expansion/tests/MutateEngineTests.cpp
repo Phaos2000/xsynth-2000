@@ -23,9 +23,10 @@ int main() {
   mutate::GenerateSpec g; mc::toSpec(rq, g);
   check(g.count == 3 && g.options.seed == 7 && g.options.strength == .4 && g.guard.strict == mutate::Strict::Mid && !g.guard.tooFar && g.render.note == 48, "spec from the sheet");
   table::Document users; auto r = mutate::generate(init, users, g);
-  s.accept(r, mutate::RejectNames, mutate::RejectCount);
+  s.accept(r);
   check(!r.kept.empty() && int(s.sheet.tiles.size()) == int(r.kept.size()) && s.sheet.generations == 1, "real candidates become tiles");
-  check(s.sheet.summary.find(std::to_string(r.kept.size()) + " kept of " + std::to_string(r.tried)) == 0, "RESULT readout");
+  check(s.sheet.kept == int(r.kept.size()) && s.sheet.tried == r.tried && s.sheet.rejected[4] == r.rejected[mutate::Harsh] && s.sheet.rejected[0] == r.rejected[mutate::Silent], "RESULT readout and GUARD counts");
+  static_assert(mutate::Silent == 1 && mutate::TooFar == 7, "GUARD chips 0..6 = Reject 1..7");
   bool envelopes = true; for (auto &t : s.sheet.tiles) for (float v : t.thumb) envelopes = envelopes && v >= 0 && v <= 1 && std::isfinite(v);
   check(envelopes, "thumbnails are 0..1 level envelopes");
   for (int i = 0; i < int(r.kept.size()); ++i) { auto *p = s.candidate(i); check(p && (*p)[21] == init[21], "VCF lock holds"); }

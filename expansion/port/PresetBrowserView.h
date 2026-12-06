@@ -80,7 +80,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
     bool on = std::any_of(s.query.tags.begin(), s.query.tags.end(), [&](const std::string &t) { return lower(t) == lower(tags[size_t(i)]); });
     chip(p, c, stripChip(i), tags[size_t(i)], on);
   }
-  if (pages > 1) chip(p, c, stripChip(StripSlots - 1), "more " + std::to_string(s.tagPage % pages + 1) + "/" + std::to_string(pages), false);
+  if (pages > 1) dropdown(p, c, stripChip(StripSlots - 1), "PAGE " + std::to_string(s.tagPage % pages + 1) + "/" + std::to_string(pages)); // cycles, like every setting dropdown
   // List
   well(p, c, List);
   widgets::listHeader(p, c, ListHeader, {{ColName, "NAME"}, {ColCategory, "CATEGORY"}, {ColAuthor, "AUTHOR"}, {ColTags, "TAGS"}}, ColStar);
@@ -93,7 +93,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
     p.text(ColCategory, cy, CategoryNames[int(e.meta.category)], Text11, false, c.dim, Align::Left, ColAuthor - ColCategory - Pad);
     p.text(ColAuthor, cy, e.meta.author, Text11, false, c.dim, Align::Left, ColTags - ColAuthor - Pad);
     std::string t; for (auto &x : e.meta.tags) t += (t.empty() ? "" : ", ") + x;
-    p.text(ColTags, cy, t, Text9, false, c.dim, Align::Left, Scrollbar.x - ColTags - Gap);
+    p.text(ColTags, cy + 1, t, Text9, false, c.dim, Align::Left, r.r() - Pad - ColTags); // 9 px on the 11 px baseline
   }
   widgets::drawScroll(p, c, Scrollbar, s.scroll, ListRows, int(s.list.size()), Row);
   // Info pane
@@ -119,7 +119,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
     for (int i = 0; i < 3; ++i) { if (i < int(lines.size())) p.text(InfoX, y + Line / 2, lines[size_t(i)], Text11, false, c.text, Align::Left, InfoW); y += Line; }
     y += Pad; sectionBar(p, c, {InfoX, y, InfoW, Bar}, "TAGS"); y += Bar + Gap;
     for (int i = 0; i < std::min<int>(int(m.tags.size()), 2 * InfoChips); ++i)
-      chip(p, c, {InfoX + (i % InfoChips) * ChipPitchX, y + (i / InfoChips) * ChipPitchY, ChipW, ChipH}, m.tags[size_t(i)], false);
+      chip(p, c, infoChip(i), m.tags[size_t(i)], std::any_of(s.query.tags.begin(), s.query.tags.end(), [&](const std::string &t) { return lower(t) == lower(m.tags[size_t(i)]); })); // click = filter by this tag, like the strip
     y += 2 * Row + Gap; sectionBar(p, c, {InfoX, y, InfoW, Bar}, "PERFORMANCE"); y += Bar + Gap;
     auto kv = [&](const char *k, const std::string &v) { p.text(InfoX, y + Row / 2, k, Text11, false, c.dim, Align::Left); p.text(InfoValueX, y + Row / 2, v.empty() ? "-" : v, Text11, false, c.text, Align::Left, InfoCol.r() - Pad - InfoValueX); y += Row; };
     kv("Mod wheel", m.hints.modWheel); kv("Aftertouch", m.hints.aftertouch); kv("Velocity", m.hints.velocity);
@@ -129,7 +129,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
   // Footer
   button(p, c, Mutate, "MUTATE...");
   p.text(FooterHintX, FooterY + Button / 2, "Click a preset to hear it. CANCEL restores the sound you had before opening the browser.", Text11, false, c.dim, Align::Left, ColumnBrowse - Pad - FooterHintX);
-  button(p, c, Cancel, "CANCEL"); button(p, c, Keep, "KEEP", true);
+  button(p, c, Cancel, "CANCEL"); primaryButton(p, c, Keep, "KEEP");
 }
 
 // What a click or key in the browser asks the editor to do.
@@ -165,6 +165,14 @@ inline BrowserOutcome browserClick(BrowserState &s, Library &lib, int x, int y, 
     int index = s.list[size_t(s.scroll + i)];
     if (starHit(i).contains(x, y)) { lib.setFavourite(lib.entries[size_t(index)], !lib.isFavourite(lib.entries[size_t(index)])); s.refresh(lib); return {BrowserOutcome::FavouriteChanged, index}; }
     if (listRow(i).contains(x, y)) { s.selected = index; return {doubleClick ? BrowserOutcome::Keep : BrowserOutcome::Load, index}; }
+  }
+  if (s.selected >= 0 && s.selected < int(lib.entries.size())) { // info-pane tag chips filter by that tag, like the strip
+    const auto &info = lib.entries[size_t(s.selected)].meta.tags;
+    for (int i = 0; i < std::min<int>(int(info.size()), 2 * InfoChips); ++i) if (infoChip(i).contains(x, y)) {
+      auto &q = s.query.tags; auto it = std::find_if(q.begin(), q.end(), [&](const std::string &t) { return lower(t) == lower(info[size_t(i)]); });
+      if (it == q.end()) q.insert(info[size_t(i)]); else q.erase(it);
+      s.refresh(lib); return redraw;
+    }
   }
   if (InfoStar.contains(x, y) && s.selected >= 0) { auto &e = lib.entries[size_t(s.selected)]; lib.setFavourite(e, !lib.isFavourite(e)); s.refresh(lib); return {BrowserOutcome::FavouriteChanged, s.selected}; }
   return {};
@@ -230,16 +238,16 @@ inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s)
   label(SheetLabelX, SheetFolder, "FOLDER");
   dropdown(p, c, SheetFolder, s.folder > 0 && s.folder < int(s.folders.size()) ? s.folders[size_t(s.folder)] : std::string(UserPack));
   button(p, c, SheetNewFolder, "NEW...");
-  label(SheetLabelX, SheetModWheel, "MOD WHEEL"); textField(p, c, SheetModWheel, s.meta.hints.modWheel, "", s.focus == SheetField::ModWheel);
+  label(SheetLabelX, SheetModWheel, "WHEEL"); textField(p, c, SheetModWheel, s.meta.hints.modWheel, "", s.focus == SheetField::ModWheel);
   p.text(SheetLabelX, SheetTagsY + ChipH / 2, "TAGS", Text11, false, c.dim, Align::Left);
   bool editing = s.focus == SheetField::Tag;
   auto tags = sheetTags(s.meta, editing);
   for (int i = 0; i < int(tags.size()); ++i)
     chip(p, c, sheetChip(i), tags[size_t(i)], std::any_of(s.meta.tags.begin(), s.meta.tags.end(), [&](const std::string &t) { return lower(t) == lower(tags[size_t(i)]); }));
-  if (editing) { // chip-height entry field, 9 px type like the chips, accent edge while focused
-    well(p, c, SheetTagField); p.fill({SheetTagField.x, SheetTagField.b() - 1, SheetTagField.w, 1}, c.accent);
+  if (editing) { // chip-height entry field, 9 px type like the chips; focus = the same 1 px outline as every field
+    well(p, c, SheetTagField); outline(p, SheetTagField, c.accent);
     bool empty = s.tagDraft.empty();
-    p.text(SheetTagField.x + Gap, SheetTagField.y + ChipH / 2, empty ? std::string("new tag, Enter") : s.tagDraft + "|", Text9, false, empty ? c.dim : c.text, Align::Left, SheetTagField.w - 2 * Gap);
+    p.text(SheetTagField.x + Pad, SheetTagField.y + ChipH / 2, empty ? std::string("new tag, Enter") : s.tagDraft + "|", Text9, false, empty ? c.dim : c.text, Align::Left, SheetTagField.w - 2 * Pad);
   } else chip(p, c, sheetChip(SheetChips * SheetChipRows - 1), "+ custom", false);
   p.text(SheetLabelX, SheetNotes.y + Button / 2, "NOTES", Text11, false, c.dim, Align::Left);
   well(p, c, SheetNotes);
@@ -256,12 +264,12 @@ inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s)
     flush();
     int first = std::max(0, int(lines.size()) - 2);
     for (int i = 0; i < 2 && first + i < int(lines.size()); ++i) p.text(SheetNotes.x + Pad, SheetNotes.y + 4 + Line / 2 + i * Line, lines[size_t(first + i)], Text11, false, c.text, Align::Left, SheetNotes.w - 2 * Pad);
-    if (s.focus == SheetField::Notes) p.fill({SheetNotes.x, SheetNotes.y, SheetNotes.w, 1}, c.accent);
+    if (s.focus == SheetField::Notes) outline(p, SheetNotes, c.accent);
   }
-  p.text(SheetLabelX, SheetBasedY + Bar / 2, "BASED ON", Text11, false, c.dim, Align::Left);
-  p.text(SheetFieldX, SheetBasedY + Bar / 2, s.meta.basedOn.empty() ? std::string("-") : s.meta.basedOn.name + " by " + s.meta.basedOn.author + ", kept automatically", Text11, false, c.readout, Align::Left, SheetFieldW);
+  label(SheetLabelX, SheetBased, "BASED ON");
+  readout(p, c, SheetBased, s.meta.basedOn.empty() ? std::string("-") : s.meta.basedOn.name + " by " + s.meta.basedOn.author + " (kept automatically)", s.meta.basedOn.empty());
   if (!s.error.empty()) p.text(SheetError.x, SheetError.y + Button / 2, s.error, Text11, false, c.star, Align::Left, SheetError.w);
-  button(p, c, SheetCancel, "CANCEL"); button(p, c, SheetExport, "EXPORT FILE..."); button(p, c, SheetSave, s.canOverwrite ? "SAVE" : "SAVE NEW", true);
+  button(p, c, SheetCancel, "CANCEL"); button(p, c, SheetExport, "EXPORT FILE..."); primaryButton(p, c, SheetSave, s.canOverwrite ? "SAVE" : "SAVE NEW");
 }
 
 struct SheetOutcome { enum Kind { None, Redraw, Cancel, Save, Export, CategoryMenu, FolderMenu, NewFolder, CustomTag } kind = None; };

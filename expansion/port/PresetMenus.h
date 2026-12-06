@@ -7,11 +7,11 @@ enum Command { MoreLikeThis = 1, BreedWithCurrent, Favourite, Rename, Delete, Sh
                Save, SaveAsNew, Init, ImportFile, ImportDssi, ExportFile, Browse };
 inline xs::menu::Menu rowMenu(const Library &lib, int entry) {
   using xs::menu::MenuItem; const auto &e = lib.entries[size_t(entry)]; bool user = e.source == Source::User;
-  return {MenuItem::header(e.meta.name), MenuItem::action("More like this", MoreLikeThis), MenuItem::action("Breed with current", BreedWithCurrent),
-          MenuItem::separator(), MenuItem::check("Favourite", Favourite, lib.isFavourite(e)),
-          user ? MenuItem::action("Rename...", Rename) : MenuItem::action("Rename...", Rename).disabled(),
-          user ? MenuItem::action("Delete", Delete) : MenuItem::action("Delete", Delete).disabled(),
-          user ? MenuItem::action("Show in Explorer", ShowInExplorer) : MenuItem::action("Show in Explorer", ShowInExplorer).disabled()};
+  // File actions exist only for user presets; factory rows leave them out instead of greying them.
+  xs::menu::Menu m{MenuItem::header(e.meta.name), MenuItem::action("More like this", MoreLikeThis), MenuItem::action("Breed with current", BreedWithCurrent),
+                   MenuItem::separator(), MenuItem::check("Favourite", Favourite, lib.isFavourite(e))};
+  if (user) for (auto item : {MenuItem::action("Rename...", Rename), MenuItem::action("Delete", Delete), MenuItem::action("Show in Explorer", ShowInExplorer)}) m.push_back(item);
+  return m;
 }
 // Right-click on the header's preset name (design 3.1).
 inline xs::menu::Menu nameMenu(bool favourite, bool userPreset, bool hasPreset) {

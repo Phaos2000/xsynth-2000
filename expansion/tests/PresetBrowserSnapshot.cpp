@@ -52,8 +52,8 @@ int main(int argc, char **argv) {
           namespace ms = xs::presets::mutatesheet; ms::State s; s.from = "DYSON SWARM"; s.setSeed(41377);
           s.locks = (1u << 4) | (1u << 6) | (1u << 8);
           if (which == 3) {
-            s.summary = "8 kept of 17 tried: 3 harsh, 4 too close, 2 silent";
-            for (int i = 0; i < 8; ++i) { ms::Tile t; t.distance = .05 + .09 * i; for (int k = 0; k < 64; ++k) { double x = k / 63.; double att = std::min(1., x * (3 + i)); t.thumb[size_t(k)] = float(att * std::exp(-x * (.5 + .4 * (i % 4))) * (.75 + .25 * std::sin(x * (6 + 2 * i)))); } s.tiles.push_back(t); }
+            s.ran = true; s.kept = 8; s.tried = 17; s.rejected[0] = 2; s.rejected[4] = 3; s.rejected[5] = 4;
+            for (int i = 0; i < 8; ++i) { ms::Tile t; t.distance = .05 + .07 * i; for (int k = 0; k < 64; ++k) { double x = k / 63.; double att = std::min(1., x * (3 + i)); t.thumb[size_t(k)] = float(att * std::exp(-x * (.5 + .4 * (i % 4))) * (.75 + .25 * std::sin(x * (6 + 2 * i)))); } s.tiles.push_back(t); }
             s.selected = 2; s.generations = 2;
           } else { s.mode = ms::Mode::Breed; s.partner = "Reese Cathedral"; s.target = ms::Target::MorphB; s.strength = 20; }
           ms::draw(p, pal, s);
