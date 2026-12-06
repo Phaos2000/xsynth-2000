@@ -19,7 +19,7 @@ namespace xs::morph {
 
 inline constexpr int MaxOverlays = 3;           // B, C, D
 inline constexpr int MaxPoints = MaxOverlays + 1; // A..D
-inline constexpr int MaxEntries = 256;          // per overlay; >= Count
+inline constexpr int MaxEntries = 512;          // per overlay; >= Count
 inline constexpr int TickSamples = 16;          // control period of the morph stage
 inline constexpr uint16_t FormatVersion = 1;    // MRPH sub-chunk version
 inline constexpr size_t MaxPayloadBytes = 8192; // reserved in the EDT budget
@@ -27,9 +27,9 @@ static_assert(Count <= MaxEntries, "overlay capacity must cover every parameter 
 
 // Source list (normalized selector order; appended only).
 enum Source : int { Off, Wheel, PressureSource, Bend, Expression, Lfo1, Lfo2, Lfo3, Lfo4,
-                    Velocity, KeySource, NoteRandom, Eg1, Eg2, SourceCount };
+                    Velocity, KeySource, NoteRandom, Eg1, Eg2, ArpModA, ArpModB, SourceCount };
 inline constexpr const char *SourceNames =
-  "OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2";
+  "OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2|Arp Mod A|Arp Mod B";
 enum Curve : int { Linear, Exp, Log, SCurve };
 inline constexpr const char *CurveNames = "LINEAR|EXP|LOG|S-CURVE";
 enum Switch : int { HoldA, AtHalf, AtNoteOn };
@@ -43,6 +43,8 @@ enum class Kind : uint8_t { Excluded, Continuous, Discrete };
 constexpr Kind kind(int id) {
   if(id < 0 || id >= Count) return Kind::Excluded;
   if(id >= MorphFirst && id < MorphEnd) return Kind::Excluded;
+  if(arpSourceExtension(id)) return Kind::Excluded;
+  if(arpParameter(id)) return id == ArpGate || id == ArpSwing || id == ArpChance || id == ArpAccent ? Kind::Continuous : Kind::Excluded;
   if(id == 29 || id == 30 || id == 31 || id == AllNotesOff || id == AllSoundsOff) return Kind::Excluded; // power, bend, wheel, panic
   if(id == Pressure || id == Sustain || id == Sostenuto) return Kind::Excluded;
   if(id == Voices || id == VoicesExtension || id == VoiceMode || id == Unison || id == BendRange) return Kind::Excluded;
@@ -194,6 +196,7 @@ struct Inputs {
   double lfo[4]{};                                             // engine LFO outputs (bipolar or unipolar)
   double velocity = 0, key = 0, random = 0;                    // newest note, 0..1 (per-voice in M2)
   double eg[2]{};                                              // newest voice, 0..1 (M2; 0 until then)
+  double arp[2]{};                                             // ARP mod lanes A, B (-1..1)
 };
 inline double sourceValue(int src, const Inputs &in) {
   switch(src) {
@@ -202,6 +205,7 @@ inline double sourceValue(int src, const Inputs &in) {
     case Lfo1: case Lfo2: case Lfo3: case Lfo4: return in.lfo[src - Lfo1];
     case Velocity: return in.velocity; case KeySource: return in.key; case NoteRandom: return in.random;
     case Eg1: return in.eg[0]; case Eg2: return in.eg[1];
+    case ArpModA: return in.arp[0]; case ArpModB: return in.arp[1];
     default: return 0;
   }
 }
@@ -248,7 +252,7 @@ public:
   template<class E> void tick(E &engine, const Inputs &in, bool force = false) {
     lastInputs.wheel = in.wheel; lastInputs.pressure = in.pressure; lastInputs.bend = in.bend; lastInputs.expression = in.expression;
     for(int l = 0; l < 4; ++l) lastInputs.lfo[l] = in.lfo[l];
-    lastInputs.eg[0] = in.eg[0]; lastInputs.eg[1] = in.eg[1];
+    lastInputs.eg[0] = in.eg[0]; lastInputs.eg[1] = in.eg[1]; lastInputs.arp[0] = in.arp[0]; lastInputs.arp[1] = in.arp[1];
     if(!active) return;
     const int src = sourceIndex(host[MorphSource]);
     double target = std::clamp(host[MorphPosition] + depth(host[MorphDepth]) * sourceValue(src, lastInputs), 0., 1.);

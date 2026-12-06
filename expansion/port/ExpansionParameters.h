@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include "ArpChords.h"
 namespace xs {
 enum Param : int {
   Engine1=34, Engine2, XMode, XDirection, XDepth, MixerMode, FilterType, Keytrack,
@@ -13,19 +14,24 @@ enum Param : int {
   // 2026-12 audit appendix. Every decoder default below reproduces the previous sound.
   CutoffLaw=PreAuditCount, VcfBFollow, DistLaw, DistQuality, DistOutput, Eg1Shape, Eg2Shape, Eg1Range, Eg2Range, SustainRouteFirst, PitchLimit=SustainRouteFirst+12, LfoTargetFirst, PreMorphCount=LfoTargetFirst+12,
   // MORPH (2026-12): host parameters of the snapshot morph; inert until a snapshot exists.
-  MorphFirst=PreMorphCount, MorphPosition=MorphFirst, MorphSource, MorphDepth, MorphCurve, MorphSnapshots, MorphSwitch, MorphGlide, MorphImpulse, MorphYPosition, MorphYSource, MorphEnd, Count=MorphEnd
+  MorphFirst=PreMorphCount, MorphPosition=MorphFirst, MorphSource, MorphDepth, MorphCurve, MorphSnapshots, MorphSwitch, MorphGlide, MorphImpulse, MorphYPosition, MorphYSource, MorphEnd,
+  // ARP: per-slot matrix source extension (0 follow, 1 Arp Mod A, 2 Arp Mod B), then the arp's host parameters.
+  ArpSourceFirst=MorphEnd, ArpFirst=ArpSourceFirst+12, ArpState=ArpFirst, ArpOrder, ArpRate, ArpOctaves, ArpOctOrder, ArpGate, ArpSwing, ArpChance,
+  ArpVelocity, ArpRestart, ArpFill, ArpTranspose, ArpScaleRoot, ArpScale, ArpNoteMode, ArpAccent, ArpSlot,
+  ArpChord, ArpChordMode, ArpChordShape, ArpChordVoice, ArpChordInv, ArpEnd, Count=ArpEnd
 };
 constexpr int oscParam(int oscillator,int field){return OscSourceFirst+oscillator*6+field;}
 static_assert(PreDistortionCount==196&&DistMode==196&&DistPlace==199&&PreVoicesCount==200&&VoicesExtension==200&&PreAuditCount==201,"appended IDs preserve all existing encodings");
 static_assert(CutoffLaw==201&&SustainRouteFirst==210&&PitchLimit==222&&LfoTargetFirst==223&&PreMorphCount==235,"audit appendix IDs are permanent");
-static_assert(MorphFirst==235&&MorphEnd-MorphFirst==10&&Count==MorphEnd,"MORPH block: position, source, depth, curve, snapshots, switch, glide, impulse, Y position, Y source");
+static_assert(MorphFirst==235&&MorphEnd-MorphFirst==10,"MORPH block: position, source, depth, curve, snapshots, switch, glide, impulse, Y position, Y source");
+static_assert(ArpSourceFirst==245&&ArpFirst==257&&ArpEnd-ArpFirst==22&&Count==ArpEnd,"ARP block: 12 source extensions, then state..slot, then chord mode");
 constexpr int LegacyCount=32, AllNotesOff=32, AllSoundsOff=33;
 constexpr int NativeWidth=992, NativeHeight=568;
-constexpr int LegacySourceCount=11, SourceCount=14, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, DestinationCount=48;
+constexpr int LegacySourceCount=11, SourceCount=16, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, DestinationCount=48;
 // Matrix-only targets after the per-voice destinations: LFO2..4 Rate/Phase/Polarity.
 // They are global (not per voice), so the per-voice arrays stay DestinationCount wide.
 constexpr int RouteDestinationCount=DestinationCount+9;
-inline constexpr const char *Sources[]={"OFF","LFO 1","EG1","EG2","Velocity","Key","Mod Wheel","Pressure","Pitch Bend","Note Random","Constant","LFO 2","LFO 3","LFO 4"};
+inline constexpr const char *Sources[]={"OFF","LFO 1","EG1","EG2","Velocity","Key","Mod Wheel","Pressure","Pitch Bend","Note Random","Constant","LFO 2","LFO 3","LFO 4","Arp Mod A","Arp Mod B"};
 inline constexpr const char *Destinations[]={"VCO1 Pitch","VCO1 Shape","VCO1 Level","VCO2 Pitch","VCO2 Shape","VCO2 Level","XMOD Depth","Mixer Balance","VCF Cutoff","VCF Resonance","LFO1 Rate (global)","LFO Depth (Legacy Both)","EG1 Attack","EG1 Decay","EG1 Release","EG2 Attack","EG2 Decay","EG2 Release",
  "VCO1 Wave","VCO2 Wave","XMOD Mode","XMOD Direction","Mixer Mode","VCF Type","VCF Slope","VCF Keytrack","LFO1 Phase (global)","LFO1 Polarity (global)","LFO Pitch Depth","LFO Filter Depth","EG1 Pitch Depth","EG1 Filter Depth","EG1 Velocity","EG1 Curve","EG2 Pitch Depth","EG2 Filter Depth","EG2 Velocity","EG2 Curve","EG2 Loop","Glide Time","Master Tune","Unison Detune","VCO1 Position","VCO2 Position","VCF B Cutoff","VCF B Resonance","EG1 Sustain","EG2 Sustain","LFO2 Rate","LFO2 Phase","LFO2 Polarity","LFO3 Rate","LFO3 Phase","LFO3 Polarity","LFO4 Rate","LFO4 Phase","LFO4 Polarity"};
 inline constexpr int DestinationParams[]={0,1,-1,2,3,-1,XDepth,7,21,22,4,5,9,10,12,15,16,18,
@@ -72,7 +78,7 @@ constexpr int matrixId(int slot,int field=0){return (slot<6?MatrixFirst+slot*3:N
 constexpr int matrixSlot(int id){return id>=MatrixFirst&&id<PreviousCount?(id-MatrixFirst)/3:id>=NewMatrixFirst&&id<NewDestinationFirst?6+(id-NewMatrixFirst)/3:-1;}
 constexpr bool matrixSource(int id){int slot=matrixSlot(id);return slot>=0&&id==matrixId(slot);}
 constexpr bool matrixDestination(int id){int slot=matrixSlot(id);return slot>=0&&id==matrixId(slot,1);}
-template<class S> inline int effectiveSource(const S&s,int slot){int ext=int(std::round(s[SourceExtensionFirst+slot]*3));return ext?10+ext:int(std::round(s[matrixId(slot)]*10));}
+template<class S> inline int effectiveSource(const S&s,int slot){int arp=int(std::round(s[ArpSourceFirst+slot]*2));if(arp)return 13+arp;int ext=int(std::round(s[SourceExtensionFirst+slot]*3));return ext?10+ext:int(std::round(s[matrixId(slot)]*10));}
 template<class S> inline int baseRouteDestination(const S&s,int slot){int sustain=int(std::round(s[SustainRouteFirst+slot]*2));if(sustain)return 45+sustain;int secondary=int(std::round(s[BFilterRouteFirst+slot]*2));if(secondary)return 43+secondary;int position=int(std::round(s[PositionRouteFirst+slot]*2));return position?41+position:slot<6?effectiveDestination(s,slot):int(std::round(s[matrixId(slot,1)]*41));}
 // LFO targets: a Rate/Phase/Polarity route may point at LFO2..4 instead of the global LFO1.
 template<class S> inline int routeDestination(const S&s,int slot){int d=baseRouteDestination(s,slot);if(d!=10&&d!=26&&d!=27)return d;int lfo=int(std::round(std::clamp(double(s[LfoTargetFirst+slot]),0.,1.)*3));return lfo?DestinationCount+(lfo-1)*3+(d==10?0:d==26?1:2):d;}
@@ -80,8 +86,26 @@ constexpr int lfoTargetBase(int destination){constexpr int base[]={10,26,27};ret
 constexpr int lfoTargetIndex(int destination){return destination>=DestinationCount?(destination-DestinationCount)/3+1:0;}
 constexpr int routeTargetParam(int destination){constexpr int field[]={0,5,6};return lfoParam(lfoTargetIndex(destination),field[(destination-DestinationCount)%3]);}
 constexpr bool sourceExtension(int id){return id>=SourceExtensionFirst&&id<PreWavetableCount;}
+constexpr bool arpSourceExtension(int id){return id>=ArpSourceFirst&&id<ArpFirst;}
+constexpr bool arpParameter(int id){return id>=ArpFirst&&id<ArpEnd;}
+// One place that turns a source identity (0..SourceCount-1) into parameter writes: legacy /10 value,
+// LFO 2..4 extension, Arp Mod A/B extension. change(id, normalized).
+template<class F> inline void writeSource(F &&change,int slot,int source){
+ if(source>=14){change(SourceExtensionFirst+slot,0.);change(ArpSourceFirst+slot,(source-13)/2.);return;}
+ change(ArpSourceFirst+slot,0.);
+ if(source<LegacySourceCount){change(SourceExtensionFirst+slot,0.);change(matrixId(slot),source/10.);}
+ else change(SourceExtensionFirst+slot,(source-10)/3.);
+}
+inline constexpr const char *ArpRateNames="1/2|1/4|1/4T|1/8D|1/8|1/8T|1/16D|1/16|1/16T|1/32|1/32T|1/64";
+inline constexpr double ArpRateBeats[]={2,1,2./3,.75,.5,1./3,.375,.25,1./6,.125,1./12,.0625};
+inline constexpr const char *ArpOrderNames="UP|DOWN|UP-DOWN|UP-DN INCL|DOWN-UP|AS PLAYED|RANDOM|RANDOM ONCE|WALK|CONVERGE|DIVERGE|THUMB|PINKY|CHORD|SEQ";
+inline constexpr const char *ArpScaleNames="CHROMATIC|MAJOR|MINOR|DORIAN|PHRYGIAN|LYDIAN|MIXOLYDIAN|LOCRIAN|HARM MINOR|MEL MINOR|PENTA MAJOR|PENTA MINOR|BLUES|WHOLE TONE|HIRAJOSHI";
+inline double arpGate(double n){return .01+1.99*n;}     // global gate scale 1 %..200 %
+inline double arpSwing(double n){return .5+.25*n;}      // 50 %..75 %
 inline constexpr int stepsFor(int id) {
- if(id>=MorphFirst&&id<MorphEnd){constexpr int steps[]={0,13,0,3,3,2,0,9,0,13};return steps[id-MorphFirst];}
+ if(id>=ArpSourceFirst&&id<ArpFirst)return 2;
+ if(id>=ArpFirst&&id<ArpEnd){constexpr int steps[]={2,14,11,3,3,0,0,0,2,2,1,48,11,14,1,0,3,arp::chords::Count+arp::chords::UserSlots,1,arp::chords::ShapeCount-1,int(arp::chords::Voicing::Count)-1,6};return steps[id-ArpFirst];}
+ if(id>=MorphFirst&&id<MorphEnd){constexpr int steps[]={0,15,0,3,3,2,0,9,0,15};return steps[id-MorphFirst];}
  if(id>=LfoTargetFirst&&id<PreMorphCount)return 3;
  if(id>=SustainRouteFirst&&id<PitchLimit)return 2;
  if(id==PitchLimit)return 1;
@@ -115,9 +139,11 @@ inline constexpr int stepsFor(int id) {
  return 0;
 }
 inline double extraDefault(int id) {
+ // ARP: off; rate 1/16; gate 100 %; swing 50 %; chance 100 %; transpose 0; accent 50 %.
+ if(id>=ArpFirst&&id<ArpEnd){constexpr double d[]={0,0,7./11,0,0,.99/1.99,0,1,0,0,0,.5,0,0,0,.5,0,0,0,1./(arp::chords::ShapeCount-1),0,0};return d[id-ArpFirst];}
  if(id==DistOutput)return .5; // 0 dB trim; every other audit-appendix default is the legacy behavior (0).
  // MORPH: inert until a snapshot exists. Source Mod Wheel, depth +100 %, glide 5 ms, impulse 1/16.
- if(id>=MorphFirst&&id<MorphEnd){constexpr double d[]={0,1./13,1,0,0,0,.1,6./9,0,0};return d[id-MorphFirst];}
+ if(id>=MorphFirst&&id<MorphEnd){constexpr double d[]={0,1./15,1,0,0,0,.1,6./9,0,0};return d[id-MorphFirst];}
  if(id==DistDrive)return .5;
  if(id==DistMix||id==DistPlace)return 1;
  if(id==Eg2Rate)return 5./9;
@@ -156,16 +182,39 @@ inline void cutoffText(double hz,bool tracked,char*out,size_t size){
 }
 inline double envelopeRangeScale(double n){return n>=.5?3.:1.;}
 inline void extraText(int id,double n,char *out,size_t size) {
+ if(id>=ArpSourceFirst&&id<ArpFirst){choiceText("Follow source|Arp Mod A|Arp Mod B",discrete(id,n),out,size);return;}
+ if(id>=ArpFirst&&id<ArpEnd){int k=discrete(id,n);switch(id-ArpFirst){
+  case 0:choiceText("OFF|ON|LATCH",k,out,size);return;
+  case 1:choiceText(ArpOrderNames,k,out,size);return;
+  case 2:choiceText(ArpRateNames,k,out,size);return;
+  case 3:std::snprintf(out,size,"%d OCT",k+1);return;
+  case 4:choiceText("UP|DOWN|UP-DOWN|ALTERNATE",k,out,size);return;
+  case 5:std::snprintf(out,size,"%.0f%%",arpGate(n)*100);return;
+  case 6:std::snprintf(out,size,"%.0f%%",arpSwing(n)*100);return;
+  case 7:case 15:std::snprintf(out,size,"%.0f%%",n*100);return;
+  case 8:choiceText("PATTERN|PLAYED|MIX",k,out,size);return;
+  case 9:choiceText("KEY|BAR|SONG",k,out,size);return;
+  case 10:choiceText("OFF|FILL",k,out,size);return;
+  case 11:std::snprintf(out,size,"%+d st",k-24);return;
+  case 12:choiceText("C|C#|D|D#|E|F|F#|G|G#|A|A#|B",k,out,size);return;
+  case 13:choiceText(ArpScaleNames,k,out,size);return;
+  case 14:choiceText("SEMITONES|DEGREES",k,out,size);return;
+  case 17:if(k==0)std::snprintf(out,size,"OFF");else if(k<=arp::chords::Count)std::snprintf(out,size,"%s",arp::chords::Table[k-1].name);else std::snprintf(out,size,"USER %d",k-arp::chords::Count);return;
+  case 18:choiceText("FIXED|SCALE",k,out,size);return;
+  case 19:std::snprintf(out,size,"%s",arp::chords::Shapes[std::clamp(k,0,arp::chords::ShapeCount-1)].name);return;
+  case 20:std::snprintf(out,size,"%s",arp::chords::VoicingNames[std::clamp(k,0,int(arp::chords::Voicing::Count)-1)]);return;
+  case 21:std::snprintf(out,size,k?"INV %d":"ROOT",k);return;
+  default:choiceText("A|B|C|D",k,out,size);return;}}
  if(id>=MorphFirst&&id<MorphEnd){int k=discrete(id,n);switch(id-MorphFirst){
   case 0:std::snprintf(out,size,"%.1f%%",n*100);return;
-  case 1:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2",k,out,size);return;
+  case 1:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2|Arp Mod A|Arp Mod B",k,out,size);return;
   case 2:std::snprintf(out,size,"%+.1f%%",(n*2-1)*100);return;
   case 3:choiceText("LINEAR|EXP|LOG|S-CURVE",k,out,size);return;
   case 4:choiceText("A > B|A > B > C|A > B > C > D|VECTOR XY",k,out,size);return;
   case 5:choiceText("HOLD A|AT 50%|AT NOTE-ON",k,out,size);return;
   case 6:std::snprintf(out,size,"%.1f ms",500*n*n);return;
   case 8:std::snprintf(out,size,"%.1f%%",n*100);return;
-  case 9:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2",k,out,size);return;
+  case 9:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2|Arp Mod A|Arp Mod B",k,out,size);return;
   default:choiceText("4/1|2/1|1/1|1/2|1/4|1/8|1/16|1/32|1/64|1/128",k,out,size);return;}}
  if(id>=PreAuditCount){int k=discrete(id,n);
   if(id==CutoffLaw)choiceText("x NOTE|HZ",k,out,size);

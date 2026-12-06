@@ -206,6 +206,7 @@ class Engine : public LegacyEngine {
     for(int o=0;o<2;++o)if(state[oscParam(o,0)]!=0||state[RasterFirst+o]>=.5)expansionBits=1;
     if(state[VcfRoute]!=0||(state[Eg2Sync]!=0&&state[Loop2]!=0)||state[DistMode]!=0||state[VoicesExtension]!=0)expansionBits=1;
     for(int i=PreAuditCount;i<PreMorphCount;++i)if(i!=DistLaw&&i!=DistQuality&&i!=DistOutput&&state[i]!=extraDefault(i))expansionBits=1;
+    for(int i=ArpSourceFirst;i<ArpFirst;++i)if(state[i]!=0)expansionBits=1;   // Arp Mod A/B routes need the expanded matrix
     expanded=expansionBits!=0;
   }
   int highest() const { for(int n=96;n>=21;--n)if(held[n])return n; return 0; }
@@ -365,7 +366,7 @@ class Engine : public LegacyEngine {
  uint32_t seed=0x4c464f32;
  };
  std::array<LfoRuntime,3> extraLfos{};
- std::array<float,4> lfoValues{};
+ std::array<float,6> lfoValues{};   // LFO 1..4, then Arp Mod A, Arp Mod B (global, set by the plugin)
  std::array<float,3> extraLfoRates{.1f,.1f,.1f};
   // One matrix source for one note, as the per-voice control pass computes it.
   float routeSource(const Voice&v,int source)const{
@@ -373,7 +374,7 @@ class Engine : public LegacyEngine {
     switch(source){case 1:return lfoValues[0];case 2:return float(v.eg[0].value*(1-sensitivity0+sensitivity0*v.velocity));
       case 3:return float(v.eg[1].value*(1-sensitivity1+sensitivity1*v.velocity));case 4:return v.velocity;case 5:return (v.note-60)/36.f;
       case 6:return float(state[31]);case 7:return float(state[Pressure]);case 8:return float(state[30]*2-1);case 9:return v.random;case 10:return 1;
-      default:return source>=11&&source<=13?lfoValues[source-10]:0;}
+      default:return source>=11&&source<=15?lfoValues[source-10]:0;}
   }
  float lfo(int index=0) {
  auto &runtime=extraLfos[index?index-1:0];
@@ -531,7 +532,7 @@ class Engine : public LegacyEngine {
     float sensitivity1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
     const float source[]={0,lfoSample,float(v.eg[0].value*(1-sensitivity0+sensitivity0*v.velocity)),
       float(v.eg[1].value*(1-sensitivity1+sensitivity1*v.velocity)),v.velocity,(v.note-60)/36.f,
-      float(state[31]),float(state[Pressure]),float(state[30]*2-1),v.random,1,lfoValues[1],lfoValues[2],lfoValues[3]};
+      float(state[31]),float(state[Pressure]),float(state[30]*2-1),v.random,1,lfoValues[1],lfoValues[2],lfoValues[3],lfoValues[4],lfoValues[5]};
     for(int i=0;i<routeCount;++i) {
       const auto &route=activeRoutes[i];
       (route.source>=1&&route.source<=3||route.source>=11?continuous:destinations)[route.destination]+=source[route.source]*route.amount;
@@ -1121,6 +1122,9 @@ class Engine : public LegacyEngine {
 
 public:
   float morphLfo(int lfo) const {return lfoValues[std::clamp(lfo,0,3)];} // MORPH source (LFO 1..4 global value)
+  // ARP mod lanes (-1..1), written by the plugin when the arp emits them; matrix sources 14/15 and MORPH sources.
+  void setArpMods(float a,float b){lfoValues[4]=a;lfoValues[5]=b;}
+  float arpMod(int lane) const {return lfoValues[4+(lane&1)];}
   // MORPH source (M2): the newest sounding note's envelope, scaled by velocity
   // sensitivity exactly as the matrix EG sources are. Shared unison groups read
   // their leader voice. Read-only; called every 16 samples only for EG sources.
@@ -1161,6 +1165,9 @@ public:
     if(id>=PreDistortionCount&&id<PreVoicesCount){if(state[id]!=value){state[id]=value;requestDistortion();if(id==DistMode)classify();}return;}
     if(id==DistLaw||id==DistQuality||id==DistOutput){if(state[id]!=value){state[id]=value;requestDistortion();}return;}
     if(id==Sustain||id==Sostenuto){unshareNotes();setPedal(id,value);return;}
+    if(arpParameter(id)){state[id]=value;return;}   // the plugin's arp reads these; no voice or route effect
+    if(arpSourceExtension(id)){if(state[id]!=value){state[id]=value;changed=true;routesDirty=true;classify();}return;}
+    if((matrixSource(id)||sourceExtension(id))&&state[ArpSourceFirst+(matrixSource(id)?matrixSlot(id):id-SourceExtensionFirst)]!=0){state[ArpSourceFirst+(matrixSource(id)?matrixSlot(id):id-SourceExtensionFirst)]=0;changed=true;routesDirty=true;}
     if(id==Width){state[id]=value;widthTargets();return;}
     if(id==oscParam(0,3)||id==oscParam(1,3)){state[id]=value;return;}
     auto releaseS=[&](int slot){if(state[SustainRouteFirst+slot]!=0){state[SustainRouteFirst+slot]=0;changed=true;routesDirty=true;}};

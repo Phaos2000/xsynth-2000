@@ -607,7 +607,7 @@ struct Editor::Impl {
     auto change=[&](int p,double value){owner->begin(p);edit(p,value);owner->end(p);};
     if(id==Voices)chooseVoices(chosen);
     else if(wave)chooseLfoShape(id,chosen);
-    else if(source){int sourceId=sourceMenu::identity(chosen);if(sourceId<LegacySourceCount){change(SourceExtensionFirst+slot,0);change(id,sourceId/10.);}else change(SourceExtensionFirst+slot,(sourceId-10)/3.);}
+    else if(source){writeSource([&](int p,double v){change(p,v);},slot,sourceMenu::identity(chosen));}
     else if(destination){
       change(LfoTargetFirst+slot,lfoTargetIndex(chosen)/3.);chosen=lfoTargetBase(chosen);
       change(SustainRouteFirst+slot,chosen>=46?(chosen-45)/2.:0.);if(chosen>=46)return;
@@ -1654,7 +1654,7 @@ struct Editor::Impl {
         if(matrixSource(id)){
           auto state=self->shown();int slot=matrixSlot(id),position=std::clamp(sourceMenu::position(effectiveSource(state,slot))+selectorStep,0,SourceCount-1),next=sourceMenu::identity(position);
           auto change=[&](int p,double v){self->owner->begin(p);self->edit(p,v);self->owner->end(p);};
-          if(next<LegacySourceCount){change(SourceExtensionFirst+slot,0);change(id,next/10.);}else change(SourceExtensionFirst+slot,(next-10)/3.);return 0;
+          writeSource([&](int p,double v){change(p,v);},slot,next);return 0;
         }
         if(matrixDestination(id)){
           auto state=self->shown();int slot=matrixSlot(id),next=std::clamp(routeDestination(state,slot)+selectorStep,0,RouteDestinationCount-1);
