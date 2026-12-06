@@ -40,6 +40,7 @@ public:
   bool snapshotProgrammer(const wchar_t*path,int oscillator=0);
   void close();
   void setTheme(theme::Id id); // Preview/testing override; does not write preferences.
+  void factoryPreset(int index); // Load a historical factory preset (factory::Init = INIT); hosts and tests.
   theme::Id currentTheme() const;
 
 private:

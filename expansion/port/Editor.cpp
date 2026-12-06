@@ -1724,6 +1724,7 @@ struct Editor::Impl {
 };
 Editor::Editor(const wchar_t *key) : impl(std::make_unique<Impl>(this,key)) {}
 void Editor::setTheme(theme::Id id){impl->themeOverride=true;impl->changeTheme(id,false);}
+void Editor::factoryPreset(int index){impl->factoryPreset(index);}
 theme::Id Editor::currentTheme() const {return impl->themeId;}
 Editor::~Editor() { close(); }
 HWND Editor::open(HWND parent, int w, int h) {

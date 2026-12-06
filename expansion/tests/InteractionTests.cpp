@@ -78,9 +78,7 @@ int main(int argc, char **argv) {
       }
     };
     auto factory = [&](int index) {
-      factorySelection = index;
-      click(w, 550, 28);
-      factorySelection = -1;
+      editor.factoryPreset(index); // the preset field now opens the browser overlay
     };
     // Canonical generated INIT state, audio stability, and one-oscillator proof.
     auto init = factory::initState();
@@ -468,10 +466,12 @@ int main(int argc, char **argv) {
     saveNamed(L"Converted Lead.XseDev", "Converted Lead");
     auto savedLabel=capture(w,xs::NativeWidth,568);DialogRun cancel;cancel.operation=2;cancel.cancel=true;cancel.path=(art/"Cancelled.XseDev").wstring();fileAction(instance,cancel);check(capture(w,xs::NativeWidth,568)==savedLabel,"Cancelled save changed display name");
     fs::create_directories(art/"Unwritable.XseDev");DialogRun fail;fail.operation=2;fail.path=(art/"Unwritable.XseDev").wstring();expectFileError=true;fileAction(instance,fail);expectFileError=false;check(fileErrors==1&&capture(w,xs::NativeWidth,568)==savedLabel,"Failed save changed name or did not report failure");
-    click(w, ui::PresetNext.x + 12, 28);
-    check(factory::sameSound(state, init), "External next did not go INIT");
-    click(w, ui::PresetNext.x + 12, 28, true);
-    check(factory::sameSound(state, factory::presetState(0)), "First factory after INIT");
+    { // After an external file load the arrows still walk the library (here the Legacy pack).
+      click(w, ui::PresetNext.x + 12, 28); int k = -1;
+      for (int i = 0; i < factory::Count; ++i) if (factory::sameSound(state, factory::presetState(i))) { k = i; break; }
+      check(k >= 0, "External next did not load a library preset");
+      click(w, ui::PresetNext.x + 12, 28, true);
+      check(k >= 0 && factory::sameSound(state, factory::presetState((k + 1) % factory::Count)), "Next after an external load"); }
     editor.close();
     DestroyWindow(parent);
     std::cout << "PASS: Windows rapid-click sequence; About/THEME/links, INIT menu/audio, "

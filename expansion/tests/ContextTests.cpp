@@ -316,13 +316,12 @@ int main(int argc, char **argv) {
     inject = true;
     right(editorWindow, 350, 90); // Reentrant menu messages suppressed.
     inject = true;
-    click(editorWindow, 550, 28); // Factory popup.
-    inject = true;
     click(editorWindow, 70, xs::MatrixFirstRow+48+8); // Existing long oscillator Wave popup.
-    inject = true;
-    click(editorWindow, 770, 28); // Load menu.
-    click(editorWindow, 880, 28); // Native save picker (returns Cancel).
     check(!inject, "Popup fixture did not execute");
+    { // Preset field, BROWSE and SAVE open the themed preset overlay, never a native popup.
+      int nativeBefore = popups;
+      for (int x : {550, 770, 880}) { click(editorWindow, x, 28); SendMessageW(editorWindow, WM_KEYDOWN, VK_ESCAPE, 0); }
+      check(popups == nativeBefore, "Preset header opened a native popup"); }
     // Disabled editor and active knob drag must not open section menus either.
     int before = popups;
     EnableWindow(editorWindow, FALSE);

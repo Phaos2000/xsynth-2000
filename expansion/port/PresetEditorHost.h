@@ -112,9 +112,13 @@ public:
     current = entry; return true;
   }
   // Header < > arrows: next/previous in the browser's current filter (wraps). Loads and keeps.
+  // With nothing visible at all (no bank, no user presets) they walk the hidden Legacy pack in
+  // its historical order, so the arrows never go dead.
   bool stepPreset(int direction) {
     if (browser.list.empty()) { reload(); }
-    int next = step(browser.list, current, direction); if (next < 0 || !audition(next)) return false;
+    std::vector<int> legacy; const std::vector<int> *list = &browser.list;
+    if (list->empty()) { for (int i = 0; i < int(lib.entries.size()); ++i) if (isLegacy(lib.entries[size_t(i)])) legacy.push_back(i); list = &legacy; }
+    int next = step(*list, current, direction); if (next < 0 || !audition(next)) return false;
     browser.selected = next; browser.reveal(); lib.touch(lib.entries[size_t(next)].meta.id); persist(); return true;
   }
 

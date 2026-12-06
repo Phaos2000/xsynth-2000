@@ -86,14 +86,14 @@ int main() {
     };
     HWND child = editor.open(parent);
     capture(child, xs::NativeWidth, 568);
-    click(child,ui::PresetNext.x+12,28);
-    check(factory::sameSound(state,factory::initState()),"INIT before first factory");
+    // The arrows walk the library list; with no bank or user presets (this test binary) that
+    // is the Legacy pack in its historical order. No INIT stop: INIT lives in the name menu.
     for (int index = 0; index < factory::Count; ++index) {
       click(child, ui::PresetNext.x + 12, 28);
       check(factory::sameSound(state, factory::presetState(index)), "Next preset state");
     }
     click(child, ui::PresetNext.x + 12, 28);
-    check(factory::sameSound(state, factory::initState()), "Bank wrap");
+    check(factory::sameSound(state, factory::presetState(0)), "Bank wrap");
     click(child, ui::PresetPrevious.x + 12, 28);
     check(factory::sameSound(state, factory::presetState(factory::Count - 1)),
           "Previous bank wrap");
