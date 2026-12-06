@@ -72,6 +72,10 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
    SendMessageW(programmer,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x0,y));SendMessageW(programmer,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(x1,y));SendMessageW(programmer,WM_LBUTTONUP,0,MAKELPARAM(x1,y));}
   check(!IsWindowEnabled(GetDlgItem(programmer,64)),"region drag re-analyzes");
   check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,64))!=FALSE;}),"region re-analysis not ready");
+  {auto prior=assets.slots[0];check(IsWindowEnabled(GetDlgItem(programmer,66))!=FALSE,"IMPORT NOISE not offered for a recording");
+   SendMessageW(programmer,WM_COMMAND,66,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"noise import not published");
+   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->name.rfind("NOISE",0)==0,"noise table shape/name");
+   check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,64))!=FALSE;}),"recording closed after the noise import");before=assets.slots[0];}
   SendMessageW(programmer,WM_COMMAND,64,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=before;}),"recording import not published");
   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"recording became 16 x 2048");
   // The selection persists for the next file but grid imports ignore it.

@@ -23,6 +23,7 @@
 #include "DrawFrame.h"
 #include "DrawTools.h"
 #include "TableOps.h"
+#include "WaveNoise.h"
 #include "SelectorGeometry.h"
 #include "ProgrammerGrid.h"
 #include "ProgrammerWorker.h"
@@ -39,7 +40,7 @@ public:
   // Control ids. Stable: tests and the main editor address controls by id.
   enum : int {
     IdVco1=1,IdBank=2,IdTable=3,IdSample=4,IdFrame=5,IdSlot=7,IdChoose=10,IdVco2=13,
-    IdTabBrowse=20,IdTabEdit=21,IdDrawFrames=22,IdPoints=23,IdCopyFrame=24,IdTabImport=25,IdTabBake=26,IdTool=28,IdStamp=29,IdShape=90,IdTableOps=95,
+    IdTabBrowse=20,IdTabEdit=21,IdDrawFrames=22,IdPoints=23,IdCopyFrame=24,IdTabImport=25,IdTabBake=26,IdTool=28,IdStamp=29,IdShape=90,IdTableOps=95,IdImportNoise=66,
     IdTransform=30,IdUndo=36,IdRedo=37,
     IdCopyTable=40,IdPrevious=41,IdNext=42,IdAudition=43,IdExport=44,IdRename=45,IdClear=46,IdPreviousFrame=47,IdNextFrame=48,
     IdChannel=50,IdDc=51,IdLevel=52,IdPitch=53,IdPhase=54,IdFrames=55,IdLayout=60,IdCancel=63,IdImport=64,
@@ -227,7 +228,7 @@ private:
     double regionStart=0,regionEnd=0,duration=0;std::vector<std::pair<float,float>>overview; // recording region and file overview
     bool ready=false;std::string error;
   } session;
-  std::future<Session> analysis;std::future<std::shared_ptr<const table::UserTable>> preparation;uint64_t importRevision=0;int importSlot=0,importVco=0;
+  std::future<Session> analysis;std::future<std::shared_ptr<const table::UserTable>> preparation;uint64_t importRevision=0;int importSlot=0,importVco=0;bool noiseImport=false;
   static Session analyze(Session s){
     s.notes.clear();s.error.clear();s.ready=false;s.autoLeft=false;
     try{
@@ -283,15 +284,25 @@ private:
     if(!analysis.valid()||analysis.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
     session=analysis.get();describeImport();}
   void startImport(){
-    if(!importReady())return;importRevision=owner.readAssetsRevision?owner.readAssetsRevision():0;importSlot=importTarget();importVco=vco;
+    if(!importReady())return;noiseImport=false;importRevision=owner.readAssetsRevision?owner.readAssetsRevision():0;importSlot=importTarget();importVco=vco;
     auto c=session.converted;auto name=tableName(session.file);uint32_t rate=session.info.rate;bool dc=session.removeDC;
     preparation=worker.submit([c,name,rate,dc]()mutable{return table::prepareUser(std::move(c.samples),c.length,c.frames,name,rate,dc?1u:0u);});
     setStatus(L"PREPARING USER TABLE OFF THE AUDIO THREAD...");SetTimer(window,1,40,nullptr);describeImport(false);}
+  // IMPORT NOISE: the parts between the harmonics of the same region, as a table of its own (§12.2).
+  void startNoiseImport(){
+    if(!importReady()||!session.recording)return;noiseImport=true;importRevision=owner.readAssetsRevision?owner.readAssetsRevision():0;importSlot=importTarget();importVco=vco;
+    auto mono=session.info.mono;double rate=session.info.rate;auto o=session.resynth;o.regionStart=session.regionStart;o.regionEnd=session.regionEnd;
+    std::string name=limitName("NOISE "+tableName(session.file));
+    preparation=worker.submit([mono,rate,o,name]()mutable{auto n=table::noiseTable(mono,rate,o);return table::prepareUser(std::move(n.samples),n.length,n.frames,name,uint32_t(rate),1u);});
+    setStatus(L"SEPARATING THE NOISE AND PREPARING ITS TABLE OFF THE AUDIO THREAD...");SetTimer(window,1,40,nullptr);describeImport(false);}
   void importFinished(){
     if(!preparation.valid()||preparation.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
     try{auto t=preparation.get();if(owner.readAssetsRevision&&owner.readAssetsRevision()!=importRevision)throw std::runtime_error("Patch changed while importing; import cancelled");
       int savedVco=vco;vco=importVco;wchar_t done[160];swprintf_s(done,L"IMPORTED TO VCO%d, USER %d | %d x %d",importVco+1,importSlot+1,t->playback.length,t->playback.frames);
-      publish(t,importSlot,done);vco=savedVco;session={};selectTab(Browse);setStatus(done);
+      publish(t,importSlot,done);vco=savedVco;
+      // The noise table keeps the recording open, so the tonal table can follow into another slot.
+      if(noiseImport){noiseImport=false;describeImport(false);setStatus(std::wstring(done)+L"  |  NOISE TABLE  |  PICK ANOTHER SLOT FOR THE TONAL TABLE");}
+      else{session={};selectTab(Browse);setStatus(done);}
     }catch(const std::exception&e){setStatus(e.what(),true);describeImport(false);}}
   void describeImport(bool status=true){
     auto users=owner.readAssets?owner.readAssets():table::Document{};int target=importTarget();
@@ -306,7 +317,7 @@ private:
       if(shown){int L=session.choices[size_t(choice)];size_t n=session.info.mono.size();std::wstring label=L==0?std::wstring(L"AS A RECORDING"):std::to_wstring(L)+L" \x00D7 "+std::to_wstring(n/size_t(L));
         if(choice==0&&session.layoutChoice<=1)label+=L"  (DETECTED)";SetWindowTextW(b,label.c_str());}
       else SetWindowTextW(b,L"");EnableWindow(b,shown&&!busy);InvalidateRect(b,nullptr,FALSE);}
-    wchar_t importLabel[64];swprintf_s(importLabel,L"IMPORT TO USER %d",target+1);HWND go=GetDlgItem(window,IdImport);SetWindowTextW(go,importLabel);EnableWindow(go,importReady());InvalidateRect(go,nullptr,FALSE);
+    wchar_t importLabel[64];swprintf_s(importLabel,L"IMPORT TO USER %d",target+1);HWND go=GetDlgItem(window,IdImport);SetWindowTextW(go,importLabel);EnableWindow(go,importReady());EnableWindow(GetDlgItem(window,IdImportNoise),importReady()&&session.recording);InvalidateRect(go,nullptr,FALSE);
     EnableWindow(GetDlgItem(window,IdCancel),have&&!busy);for(HWND c:{channel,level})EnableWindow(c,have&&!busy);EnableWindow(GetDlgItem(window,IdDc),have&&!busy);
     // Recording options apply to the sample-to-wavetable path only.
     bool recordingOptions=have&&!busy&&(session.recording||(session.layout.kind==table::LayoutKind::Recorded&&!session.error.empty()));
@@ -579,7 +590,7 @@ private:
         if(recordingRow&&i==2&&session.choices.size()<=1){s.resynth.regionStart=s.resynth.regionEnd=-1;startAnalysis(std::move(s));return;}
         s.layoutChoice=(recordingRow&&i==2?1:i)+1;startAnalysis(std::move(s));}return;
       case IdCancel:session={};describeImport();return;
-      case IdImport:startImport();return;
+      case IdImport:startImport();return;case IdImportNoise:startNoiseImport();return;
       case IdBake:startBake();return;case IdBakeStore:storeBake();return;case IdBakeCancel:if(listMode()&&!baked.ready&&baked.error.empty())keyList.clear();baked={};bakeCompare=false;describeBake();InvalidateRect(window,nullptr,FALSE);return;case IdBakeCompare:bakeCompare=!bakeCompare;describeBake();InvalidateRect(window,nullptr,FALSE);return;
       case IdBakeDc:bakeDc=!bakeDc;InvalidateRect(from,nullptr,FALSE);return;
       case IdBakeMode:if(code==CBN_SELCHANGE){describeBake();InvalidateRect(window,nullptr,FALSE);}return;
@@ -682,7 +693,7 @@ public:
       if(table::bake::tapAvailable)add(bakeCapture,{L"CAPTURE: OUTPUT",L"CAPTURE: OSC",L"CAPTURE: FILTER",L"CAPTURE: AMP"});else add(bakeCapture,{L"CAPTURE: OUTPUT"});bakeMode=child(L"COMBOBOX",L"",IdBakeMode,cell(4,4,Command1Y),K);add(bakeMode,{L"MODE: TIMELINE",L"MODE: A>B WAVE",L"MODE: A>B PARAM",L"MODE: KEYFRAMES"});if(XS_MORPH_SWEEP)add(bakeMode,{L"MODE: MORPH SWEEP"});
       child(L"BUTTON",L"SET A",IdBakeSetA,cell(8,2,Command1Y),K);child(L"BUTTON",L"SET B",IdBakeSetB,cell(10,2,Command1Y),K);
       child(L"BUTTON",L"BAKE",IdBake,cell(0,4,Command2Y),K);child(L"BUTTON",L"CANCEL",IdBakeCancel,cell(4,2,Command2Y),K);child(L"BUTTON",L"COMPARE",IdBakeCompare,cell(6,2,Command2Y),K);child(L"BUTTON",L"STORE IN USER",IdBakeStore,cell(8,4,Command2Y),K);
-      child(L"BUTTON",L"CHOOSE FILE...",IdChoose,cell(0,4,Command2Y),I);child(L"BUTTON",L"CANCEL",IdCancel,cell(4,4,Command2Y),I);child(L"BUTTON",L"IMPORT",IdImport,cell(8,4,Command2Y),I);
+      child(L"BUTTON",L"CHOOSE FILE...",IdChoose,cell(0,4,Command2Y),I);child(L"BUTTON",L"CANCEL",IdCancel,cell(4,2,Command2Y),I);child(L"BUTTON",L"IMPORT NOISE",IdImportNoise,cell(6,2,Command2Y),I);child(L"BUTTON",L"IMPORT",IdImport,cell(8,4,Command2Y),I);
       (void)Top;showTab();
     }
     selectBank();populate();ShowWindow(window,visible?SW_SHOW:SW_HIDE);if(visible)SetForegroundWindow(window);}
