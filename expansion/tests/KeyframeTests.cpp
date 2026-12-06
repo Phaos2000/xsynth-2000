@@ -27,11 +27,14 @@ int main(){
   // Per-parameter domains: equal steps sound equal.
   {int h;auto A=a,B=a;A[21]=.04;B[21]=.64;auto m=keyframe::interpolate(A,B,.5,h);CHECK(std::abs(m[21]-.16)<1e-9,"cutoff octave midpoint "<<m[21]);
    A[21]=0;m=keyframe::interpolate(A,B,.5,h);CHECK(std::abs(m[21]-.32)<1e-9,"cutoff OFF end linear "<<m[21]);
-   A=a;B=a;A[22]=0;B[22]=1;m=keyframe::interpolate(A,B,.5,h);double dm=2-1.995*m[22];CHECK(std::abs(dm-std::sqrt(2*.005))<1e-9,"resonance damping geometric "<<dm);
+   A=a;B=a;A[22]=0;B[22]=1;m=keyframe::interpolate(A,B,.5,h);double dm=2-1.995*m[22];CHECK(std::abs(dm-std::sqrt(2*(2-1.995*.98)))<1e-9,"resonance damping geometric "<<dm);
    A=a;B=a;A[1]=.5;B[1]=1;m=keyframe::interpolate(A,B,.5,h);double d0=oscillator::pulseDuty(.5f),d1=oscillator::pulseDuty(1.f),dmid=oscillator::pulseDuty(float(m[1]));
    CHECK(std::abs((1-dmid)-std::sqrt((1-d0)*(1-d1)))<1e-4,"pulse width narrow-side geometric "<<dmid);
    A=a;B=a;A[13]=0;B[13]=1;m=keyframe::interpolate(A,B,.5,h);CHECK(m[13]==0&&h==1,"pitch depth held");
    A=a;B=a;A[27]=0;B[27]=0;A[2]=.4;B[2]=.6;m=keyframe::interpolate(A,B,.5,h);CHECK(m[2]==.4&&h==1,"VCO2 tune held without sync");
-   A[27]=1;B[27]=1;m=keyframe::interpolate(A,B,.5,h);CHECK(std::abs(m[2]-.5)<1e-12&&h==0,"VCO2 tune moves with sync");}
+   A[27]=1;B[27]=1;m=keyframe::interpolate(A,B,.5,h);CHECK(std::abs(m[2]-.5)<1e-12&&h==0,"VCO2 tune moves with sync");
+   A=a;B=a;A[DistMode]=0;A[DistDrive]=.7;B[DistMode]=2./10;B[DistDrive]=.6;m=keyframe::interpolate(A,B,.5,h);
+   CHECK(m[DistMode]==B[DistMode]&&std::abs(m[DistDrive]-.3)<1e-12&&h==0,"OFF end adopts B's distortion and ramps drive from 0");
+   A=a;B=a;A[22]=.5;B[22]=1;m=keyframe::interpolate(A,B,1,h);CHECK(std::abs(m[22]-.98)<1e-9,"resonance clamped at .98 "<<m[22]);}
   bool threw=false;o.frames=3;try{bakeKeyframes(a,b,users,o);}catch(const std::runtime_error&){threw=true;}CHECK(threw,"too few frames");
   std::cout<<passes<<" passed, "<<fails<<" failed\n";return fails;}

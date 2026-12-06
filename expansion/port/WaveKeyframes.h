@@ -32,6 +32,7 @@ inline std::vector<Complex> peakCycle(const State&patch,const Document&users,con
 // Per-parameter domains (§14 item 3): blend each control where equal steps sound equal.
 // Cutoffs move in octaves, resonance in log(1/damping), pulse width in log of the
 // narrow side; pitch-modulation depths and VCO2 tune without sync stay at A.
+inline constexpr double MaxResonance=.98;
 enum class Domain{Linear,Octaves,Damping,Width,Hold};
 inline Domain domainFor(int id,const State&a){
   if(id==5||id==13||id==19)return Domain::Hold;               // pitch depths: LFO, EG1, EG2
@@ -48,7 +49,8 @@ inline double blend(int id,double a,double b,double t,Domain d){
   case Domain::Octaves:                                       // an end at 0 means OFF: stay linear
     if(a<=0||b<=0)break;
     return a*std::pow(b/a,t);
-  case Domain::Damping:{double x=std::log(damping(id,a)),y=std::log(damping(id,b));return fromDamping(id,std::exp(x+(y-x)*t));}
+  case Domain::Damping:{a=std::min(a,MaxResonance);b=std::min(b,MaxResonance);   // §14.3: clamp at n <= 0.98
+    double x=std::log(damping(id,a)),y=std::log(damping(id,b));return fromDamping(id,std::exp(x+(y-x)*t));}
   case Domain::Width:{double da=oscillator::pulseDuty(float(a)),db=oscillator::pulseDuty(float(b));
     if((da-.5)*(db-.5)<0)break;                               // crosses square: linear
     bool high=da>.5||db>.5;double na=std::min(da,1-da),nb=std::min(db,1-db),n=na*std::pow(nb/na,t),d2=high?1-n:n;
@@ -56,9 +58,16 @@ inline double blend(int id,double a,double b,double t,Domain d){
   default:break;}
   return a+(b-a)*t;
 }
+// An OFF or neutral end takes the other end's mode and ramps its amount from the identity (§14.3):
+// distortion OFF or drive 0, XMOD OFF or depth 0.
+struct ModePair{int mode,amount;};
+inline constexpr ModePair ModePairs[]={{DistMode,DistDrive},{XMode,XDepth}};
 inline State interpolate(const State&a,const State&b,double t,int&held){
-  State s=a;held=0;
-  for(int i=0;i<Count;++i){if(bake::performance(i)||a[i]==b[i])continue;
+  State s=a;held=0;bool adopted[Count]{};
+  for(auto p:ModePairs){bool offA=a[p.mode]==0||a[p.amount]==0,offB=b[p.mode]==0||b[p.amount]==0;
+    if(offA==offB)continue;
+    s[p.mode]=offA?b[p.mode]:a[p.mode];s[p.amount]=offA?b[p.amount]*t:a[p.amount]*(1-t);adopted[p.mode]=adopted[p.amount]=true;}
+  for(int i=0;i<Count;++i){if(adopted[i]||bake::performance(i)||a[i]==b[i])continue;
     Domain d=stepsFor(i)>0?Domain::Hold:domainFor(i,a);
     if(d==Domain::Hold){++held;continue;}                     // switches and pitch depths stay at A
     s[i]=blend(i,a[i],b[i],t,d);}
@@ -81,6 +90,7 @@ inline KeyframeResult bakeKeyframes(const State&a,const State&b,const Document&u
     for(int f=0;f<F;++f){check(control,float(f)/float(F));auto s=keyframe::interpolate(a,b,double(f)/(F-1),held);
       spectra[size_t(f)]=keyframe::peakCycle(s,users,o,control);if(f)rotate(spectra[size_t(f)],M,H,alignment(spectra[size_t(f)],spectra[size_t(f-1)],M,H));}
     r.held=held;r.summary="Parameter morph from A to B, one render per frame";
+    if(std::max({a[22],b[22],a[VcfBResonance],b[VcfBResonance]})>keyframe::MaxResonance)r.summary+="; resonance above 98% is limited to 98%";
     if(held)r.summary+="; "+std::to_string(held)+(held==1?" control differs and stays at A":" controls differ and stay at A");
   }
   std::vector<float>out;out.reserve(size_t(F)*size_t(M));float peak=0;
