@@ -36,7 +36,7 @@
   bool blockEligible(BlockJob&job)const{
     if(!workers||!groupLive||groupSize<4||!expandedLive||changed)return false;
     if(topologyRemaining||topologyTailRemaining||topologyPending)return false;
-    if((routeDestinations&(LfoModifierMask|LfoFeedbackMask))||lfoModifierFeedbackMayExist||lfoFeedbackMayExist)return false;
+    if((routeDestinations&(LfoModifierMask|LfoFeedbackMask))||lfoRouteCount||lfoModifierFeedbackMayExist||lfoFeedbackMayExist)return false; // LFO2-4 target routes read every voice
     if(!distortionSteady(distortionControl))return false;
     for(const auto&r:retirePool)if(r.count)return false;
     job.groupCount=0;int lastGroup=-1;
