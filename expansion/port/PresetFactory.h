@@ -70,7 +70,8 @@ inline Category legacyCategory(const std::string &name) {
   if (has({"default", "init"})) return Category::Template;
   return Category::Template;
 }
-// P needs .name (const char*) and .notes. Separator records ("---- ...") are skipped.
+// P needs .name (const char*). Separator records ("---- ...") are skipped. Historical names keep
+// their full length (up to 30 chars; they already fit the header), unlike new names (24).
 // factoryIndex = index into the historical table.
 template <class P, size_t N> std::vector<Entry> legacyEntries(const P (&presets)[N]) {
   std::vector<Entry> out;
@@ -79,7 +80,7 @@ template <class P, size_t N> std::vector<Entry> legacyEntries(const P (&presets)
     if (name.empty() || name.rfind("----", 0) == 0) continue;
     Entry e; e.source = Source::Factory; e.factoryIndex = int(i);
     for (auto &ch : name) if (ch == '_') ch = ' ';
-    e.meta.name = clean(name, MaxNameChars); e.meta.author = "Xsynth (historical)"; e.meta.pack = LegacyPack;
+    e.meta.name = name; e.meta.author = "Xsynth (historical)"; e.meta.pack = LegacyPack;
     e.meta.category = legacyCategory(name);
     std::array<uint8_t, 16> id{}; id[0] = 'L'; id[1] = 'G'; id[14] = uint8_t(i >> 8); id[15] = uint8_t(i); e.meta.id = uuidFromBytes(id); // stable across builds
     out.push_back(std::move(e));
