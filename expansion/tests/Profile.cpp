@@ -3,7 +3,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
-#include "Simd.h"
+#include <xmmintrin.h>
 int main() {
   unsigned csr=_mm_getcsr();_mm_setcsr(csr|0x8040);
   struct Case {const char *name;int voices,clean,mode;bool matrix,automation;};

@@ -6,11 +6,21 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include "PortableSha256.h"
+#include <windows.h>
+#include <bcrypt.h>
 namespace xs { namespace documentState {
 std::array<uint8_t,32> contentHash(int n,int frames,const std::vector<float>&samples){
+  BCRYPT_ALG_HANDLE algorithm=nullptr;BCRYPT_HASH_HANDLE hash=nullptr;
+  if(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)throw std::runtime_error("SHA256 unavailable");
+  ULONG bytes=0,got=0;BCryptGetProperty(algorithm,BCRYPT_OBJECT_LENGTH,reinterpret_cast<PUCHAR>(&bytes),sizeof bytes,&got,0);
+  std::vector<uint8_t>object(bytes);std::array<uint8_t,32>result{};
+  NTSTATUS status=BCryptCreateHash(algorithm,&hash,object.data(),bytes,nullptr,0,0);
   uint8_t dimensions[8];for(int i=0;i<4;++i){dimensions[i]=uint8_t(uint32_t(n)>>(8*i));dimensions[4+i]=uint8_t(uint32_t(frames)>>(8*i));}
-  portableHash::SHA256 hash;hash.update(dimensions,8);hash.update(samples.data(),samples.size()*sizeof(float));return hash.finish();
+  if(status>=0)status=BCryptHashData(hash,dimensions,8,0);
+  if(status>=0)status=BCryptHashData(hash,reinterpret_cast<PUCHAR>(const_cast<float*>(samples.data())),ULONG(samples.size()*4),0);
+  if(status>=0)status=BCryptFinishHash(hash,result.data(),32,0);
+  if(hash)BCryptDestroyHash(hash);BCryptCloseAlgorithmProvider(algorithm,0);
+  if(status<0)throw std::runtime_error("SHA256 failed");return result;
 }
 }}
 namespace xs { namespace table {

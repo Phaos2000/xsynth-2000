@@ -1,0 +1,21 @@
+// GPL-2.0-or-later. Actual VST3 ABI benchmark for bounded Unison retirement.
+#define main previous_performance_main
+#include "ProductionHostPerformance.cpp"
+#undef main
+struct StereoRuntime:Runtime{
+ using Runtime::Runtime;ULONG64 lastCycles=0;
+ void configureState(xs::State state,int sr,int block,int notes,bool historical){
+  processor->setProcessing(false);component->setActive(false);ProcessSetup setup{};setup.processMode=kRealtime;setup.symbolicSampleSize=kSample32;setup.maxSamplesPerBlock=1024;setup.sampleRate=sr;require(processor->setupProcessing(setup)==kResultOk,"setup");
+  auto bytes=xs::encode(state);
+  if(historical){int count=173;bytes.erase(bytes.begin()+40+count*8,bytes.begin()+40+xs::Count*8);auto put=[&](int at,uint32_t v){for(int j=0;j<4;++j)bytes[at+j]=uint8_t(v>>(j*8));};put(12,uint32_t(bytes.size()));put(16,count);put(36,count*8);}
+  MemoryStream stream(bytes.data(),bytes.size());require(component->setState(&stream)==kResultOk,"state restore");component->activateBus(kAudio,kOutput,0,true);component->activateBus(kEvent,kInput,0,true);require(component->setActive(true)==kResultOk,"activate");require(processor->setProcessing(true)==kResultOk,"processing");data.numSamples=block;data.inputEvents=nullptr;data.inputParameterChanges=nullptr;
+  EventList events;for(int i=0;i<notes;++i){Event e{};e.type=Event::kNoteOnEvent;e.noteOn.pitch=int16(48+i);e.noteOn.noteId=i;e.noteOn.velocity=.7f;events.addEvent(e);}data.inputEvents=&events;callback();data.inputEvents=nullptr;for(int n=0;n<4096;n+=block)callback();
+ }
+ double callback(){ULONG64 cyclesBefore=0,cyclesAfter=0;QueryThreadCycleTime(GetCurrentThread(),&cyclesBefore);auto start=std::chrono::steady_clock::now();auto result=processor->process(data);double us=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count();QueryThreadCycleTime(GetCurrentThread(),&cyclesAfter);lastCycles=cyclesAfter-cyclesBefore;require(result==kResultOk,"process");for(int i=0;i<data.numSamples;++i)require(std::isfinite(left[i])&&std::isfinite(right[i]),"nonfinite linked stereo output");return us;}
+};
+int main(int argc,char**argv){try{require(argc==5,"DLL,csv,phase,historical0/1 required");DWORD_PTR affinity=0,system=0;if(GetProcessAffinityMask(GetCurrentProcess(),&affinity,&system)&&affinity)SetThreadAffinityMask(GetCurrentThread(),affinity&(~affinity+1));SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);Module m(argv[1]);StereoRuntime runtime(m);bool historical=std::atoi(argv[4])!=0;std::ofstream csv(argv[2]);csv<<"phase,rate,block,unison,width,source,pressure,callbacks,mean_us,p95_us,p99_us,worst_us,over_budget,rail_samples,mean_thread_cycles\n";
+ for(int rate:{48000,96000})for(int block:{64,128})for(int u=0;u<4;++u)for(int width:{0,100})for(int source:{0,1})for(int pressure:{0,1}){
+  if(historical&&width)continue;auto s=stateFor(source?8:2,32,2);s[xs::Unison]=u/3.;s[xs::Detune]=.6;s[xs::Width]=width/100.;s[9]=.3;s[10]=.4;s[11]=.8;s[12]=.8;int members=xs::UnisonCounts[u];runtime.configureState(s,rate,block,32/members,historical);std::vector<double>times;double cycleTotal=0;size_t rails=0;
+  for(int callback=0;callback<300;++callback){EventList events;if(pressure&&callback%8==0){for(int k=0;k<4;++k){Event e{};e.type=Event::kNoteOnEvent;e.noteOn.pitch=int16(36+(callback/8*4+k)%48);e.noteOn.noteId=1000+callback*4+k;e.noteOn.velocity=.7f;events.addEvent(e);}}runtime.data.inputEvents=&events;times.push_back(runtime.callback());cycleTotal+=runtime.lastCycles;for(int i=0;i<block;++i)rails+=std::abs(runtime.left[i])>=1||std::abs(runtime.right[i])>=1;}runtime.data.inputEvents=nullptr;auto a=stats(times);std::sort(times.begin(),times.end());double budget=block*1.e6/rate;csv<<argv[3]<<','<<rate<<','<<block<<','<<members<<','<<width<<','<<(source?"BAND_MORPH":"RASTER")<<','<<pressure<<','<<times.size()<<','<<a.mean<<','<<a.p95<<','<<times[size_t(std::ceil(.99*times.size()))-1]<<','<<a.worst<<','<<std::count_if(times.begin(),times.end(),[&](double t){return t>budget;})<<','<<rails<<','<<cycleTotal/times.size()<<'\n';csv.flush();
+ }
+ std::cout<<"PASS actual-DLL callback timing: all1/2/4/8;48/96k;64/128;RASTER/BAND-MORPH; sustained and4-note steal bursts; finite stereo\n";return 0;}catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

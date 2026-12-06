@@ -4,9 +4,9 @@
 #include <cstdint>
 #include <algorithm>
 namespace xs::theme {
-enum class Id : unsigned { Steel, Win98, Industrial, Multimedia, Workstation2000, Sand };
-inline constexpr unsigned Count=6;
-inline constexpr const char *Names[]={"STEEL","98","INDUSTRIAL","MULTIMEDIA","2000","SAND"};
+enum class Id : unsigned { Steel, Win98, Industrial, Multimedia, Workstation2000, Sand, Graphite };
+inline constexpr unsigned Count=7;
+inline constexpr const char *Names[]={"STEEL","98","INDUSTRIAL","MULTIMEDIA","2000","SAND","GRAPHITE"};
 inline constexpr bool valid(unsigned id){return id<Count;}
 struct Color {double r,g,b;};
 constexpr Color unpack(uint32_t rgb){return {double((rgb>>16)&255),double((rgb>>8)&255),double(rgb&255)};}
@@ -266,12 +266,50 @@ inline constexpr Style Styles[]={
   0x392E21, // titleDarkEdge
   DitherMode::FloydSteinberg,0.7,14,20
  },
+ { // GRAPHITE (default for new users since 2026-12-05)
+  0x2E3236, // chassisTop
+  0x1A1D20, // chassisBottom
+  0x2A2E32, // panelTop
+  0x1F2226, // panelBottom
+  0x3A4048, // headerTop
+  0x23272C, // headerBottom
+  0x101215, // fieldFace
+  0x1C2025, // fieldMid
+  0x060708, // fieldShadow
+  0x6E757D, // bevelHighlight
+  0x4A5058, // bevelSecondary
+  0x0E1012, // bevelShadow
+  0x050607, // bevelDeepShadow
+  0xD8DCE0, // primaryText
+  0x8E98A3, // secondaryText
+  0xBFD4E6, // headerText
+  0x9FD3F5, // readoutText
+  0x8A929B, // knobHighlight
+  0x555C64, // knobMid
+  0x2A2F34, // knobShadow
+  0x0B0C0E, // knobRim
+  0xF2F5F8, // knobPointer
+  0x5FB4E8, // activePrimary
+  0x3D86B8, // activeSecondary
+  0x8CC8F0, // activeTertiary
+  0x3A3F45, // selectorTop
+  0x26292E, // selectorBottom
+  0x1B1E22, // selectorPressed
+  0x5FB4E8, // selectorActiveBorder
+  0xE8ECEF, // titleHighlight
+  0xA9B0B7, // titleMid
+  0x4A5057, // titleShadow
+  0x15171A, // titleDarkEdge
+  DitherMode::FloydSteinberg,0.3,16,22
+ },
 };
 inline const Style &style(Id id){return Styles[valid(unsigned(id))?unsigned(id):0];}
 // Preserve original tokens exactly in STEEL, including original gradient endpoints.
 inline uint32_t rgb(uint32_t steel,Id id){
  if(id==Id::Steel)return steel;
  const auto &p=style(id);
+ // Matrix AMOUNT field is hardcoded pale with black text; dark themes recolour it.
+ if(id==Id::Graphite){if(steel==0xF5F5EB)return p.fieldFace;if(steel==0x000000)return p.readoutText;}
  switch(steel){
  case 0x041216: return p.fieldShadow;
  case 0x07222A: return p.headerBottom;

@@ -4,15 +4,12 @@
 #include "OutputProtect.h"
 #include "ProtectState.h"
 #include <atomic>
-#ifdef _WIN32
 #include "Editor.h"
-#endif
-#include <chrono>
 #include "Version.h"
 #include "StateExchange.h"
 #include "DocumentExchange.h"
 #include "ProductIdentity.h"
-#include "Simd.h"
+#include <xmmintrin.h>
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ustring.h"
 #include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
@@ -147,7 +144,9 @@ public:
   tresult PLUGIN_API getState(IBStream *s) override {
     if (!s)
       return kInvalidArgument;
-    auto snapshot=states.snapshot();auto b=xs::protect::encodeHost(snapshot.first,snapshot.second,protectEnabled.load(std::memory_order_relaxed));
+    std::vector<uint8_t> b;
+    try{auto snapshot=states.snapshot();b=xs::protect::encodeHost(snapshot.first,snapshot.second,protectEnabled.load(std::memory_order_relaxed));}
+    catch(...){return kResultFalse;} // Never let an exception cross the VST3 ABI.
     int32 n = 0;
     return s->write(b.data(), int32(b.size()), &n) == kResultOk && n == b.size() ? kResultOk
                                                                                  : kResultFalse;
@@ -236,7 +235,6 @@ public:
   }
 };
 class Controller;
-#ifdef _WIN32
 class View : public CPluginView, public IPlugViewContentScaleSupport {
   Controller *controller;
   xs::Editor editor;
@@ -299,11 +297,10 @@ public:
   DEFINE_INTERFACES DEF_INTERFACE(IPlugViewContentScaleSupport) END_DEFINE_INTERFACES(CPluginView)
       REFCOUNT_METHODS(CPluginView)
 };
-#endif
 class Controller : public EditControllerEx1, public IMidiMapping {
 public:
-  std::atomic<double> latestTempo{120},latestRate{48000};uint64_t clockRequestAt=0;
-  void requestClock(){auto now=uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());if(now-clockRequestAt<250)return;clockRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthClockRequest");sendMessage(message);message->release();}
+  std::atomic<double> latestTempo{120},latestRate{48000};ULONGLONG clockRequestAt=0;
+  void requestClock(){auto now=GetTickCount64();if(now-clockRequestAt<250)return;clockRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthClockRequest");sendMessage(message);message->release();}
   tresult PLUGIN_API notify(IMessage*message)override{if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockReply")){double tempo=0,rate=0;if(message->getAttributes()->getFloat("tempo",tempo)!=kResultOk||message->getAttributes()->getFloat("rate",rate)!=kResultOk||!std::isfinite(tempo)||tempo<=0||!std::isfinite(rate)||rate<=0)return kInvalidArgument;latestTempo.store(tempo,std::memory_order_relaxed);latestRate.store(rate,std::memory_order_relaxed);return kResultOk;}return EditControllerEx1::notify(message);}
   int lastFilter=0,lastCycle=0;
   bool protectEnabled=true;
@@ -321,9 +318,7 @@ public:
   void publishAssets(const xs::table::Document&doc){std::lock_guard<std::mutex>lock(assetsOnly);assets=doc;++assetsRevision;}
   double editorWidth = xs::NativeWidth; // Logical pixels; monitor DPI is never serialized.
   std::array<int,2> lastTableSource{1,1}; // UI-only recall, independent per VCO.
-#ifdef _WIN32
   std::vector<View *> views;
-#endif
   tresult PLUGIN_API getState(IBStream *stream) override {
     if (!stream) return kInvalidArgument;
     std::array<uint8_t, 16> bytes{'X','S','E','U',1,0,0,0};
@@ -342,9 +337,7 @@ public:
     double width; std::memcpy(&width, &value, 8);
     if (!std::isfinite(width) || width < 400 || width > 1920) return kResultFalse;
     editorWidth = width <= 625 ? xs::NativeWidth : width;
-#ifdef _WIN32
     for (auto view : views) view->requestSize();
-#endif
     return kResultOk;
   }
   tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue value) override {
@@ -393,8 +386,7 @@ public:
     parameters.addParameter(STR16("MIDI All Sounds Off"), nullptr, 0, 0, ParameterInfo::kIsHidden, xs::hostId(AllSoundsOff));
     for(int i=34;i<xs::Count;++i) {
       char label[96]{};
-      if(i==xs::DriveExtension)std::snprintf(label,sizeof label,"Drive extension (additional %%)");
-      else if(i==xs::VoicesExtension)std::snprintf(label,sizeof label,"Voice count extension");
+      if(i==xs::VoicesExtension)std::snprintf(label,sizeof label,"Voice count extension");
       else if(i>=xs::PreDistortionCount){const char*names[]={"Distortion mode","Distortion drive","Distortion mix","Distortion placement"};std::snprintf(label,sizeof label,"%s",names[i-xs::PreDistortionCount]);}
       else if(i>=xs::PreDualCount){const char*names[]={"EG2 sync policy","EG2 sync rate","VCF B cutoff","VCF B resonance","VCF B keytrack","VCF B type","VCF B slope","VCF route"};if(i<xs::BFilterRouteFirst)std::snprintf(label,sizeof label,"%s",names[i-xs::PreDualCount]);else std::snprintf(label,sizeof label,"Matrix %d VCF B destination",i-xs::BFilterRouteFirst+1);}
       else if(i==xs::Sustain||i==xs::Sostenuto)std::snprintf(label,sizeof label,"MIDI %s",i==xs::Sustain?"Sustain":"Sostenuto");
@@ -418,8 +410,10 @@ public:
   }
   bool restorePatch(const xs::State &state,const xs::table::Document&doc={}){
     bool delivered=false;
+    std::vector<uint8_t> bytes;
+    try{bytes=xs::encodeDocument(state,doc);}catch(...){return false;} // Oversize/invalid: refuse, never throw to the host.
     if(auto *message=allocateMessage()){
-      auto bytes=xs::encodeDocument(state,doc);message->setMessageID("XsynthPatch");
+      message->setMessageID("XsynthPatch");
       if(message->getAttributes()->setBinary("state",bytes.data(),uint32(bytes.size()))==kResultOk)delivered=sendMessage(message)==kResultOk;
       message->release();
     }
@@ -430,11 +424,7 @@ public:
     return true;
   }
   IPlugView *PLUGIN_API createView(FIDString name) override {
-#ifdef _WIN32
     return name && std::strcmp(name, ViewType::kEditor) == 0 ? new View(this) : nullptr;
-#else
-    (void)name; return nullptr;
-#endif
   }
   tresult PLUGIN_API setComponentState(IBStream *s) override {
     xs::State v;xs::table::Document doc;
@@ -520,7 +510,7 @@ public:
       if((base==5||base==6)&&std::strcmp(end,"%")==0){value=std::clamp(v/100,0.,1.);return kResultOk;}
       return kResultFalse;
     }
-    if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3)){if(end==b||!std::isfinite(v)||(*end&&std::strcmp(end,"%")))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
+    if(id==xs::Width||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3)){if(end==b||!std::isfinite(v)||(*end&&std::strcmp(end,"%")))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
     if(id==xs::Detune && end && std::strcmp(end," ct")==0)end+=3;
     if(id==xs::MasterTune && end && std::strcmp(end," ct")==0)end+=3;
     if (end == b || *end || !std::isfinite(v))
@@ -536,7 +526,7 @@ public:
     int id=xs::parameterIndex(hostId);if(id<0)return 0;
     if(id>=34 && xs::stepsFor(id))return xs::discrete(id,v);
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return xs::lfoBase(id)==4?xs::physical(4,v):v*100;
-    if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return v*100;
+    if(id==xs::Width||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return v*100;
     if(id==xs::Detune)return v*50;
     if(id==xs::MasterTune)return (v*2-1)*100;
     if(id>=xs::MatrixFirst)return (v*2-1)*100;
@@ -548,7 +538,7 @@ public:
     int id=xs::parameterIndex(hostId);if(id<0)return 0;
     if(id>=34 && xs::stepsFor(id))return std::round(std::clamp(v,0.,double(xs::stepsFor(id))))/xs::stepsFor(id);
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return xs::lfoBase(id)==4?xs::normalized(4,std::max(.1,v)):std::clamp(v/100,0.,1.);
-    if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return std::clamp(v/100,0.,1.);
+    if(id==xs::Width||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return std::clamp(v/100,0.,1.);
     if(id==xs::Detune)return std::clamp(v/50,0.,1.);
     if(id==xs::MasterTune || id>=xs::MatrixFirst)return std::clamp(v/200+.5,0.,1.);
     if (id >= 24 && id < 27) return std::round(std::clamp(v, 0., 5.)) / 5.;
@@ -559,7 +549,6 @@ public:
   DEFINE_INTERFACES DEF_INTERFACE(IMidiMapping) END_DEFINE_INTERFACES(EditControllerEx1)
       REFCOUNT_METHODS(EditControllerEx1)
 };
-#ifdef _WIN32
 View::View(Controller *c) : controller(c) {
   controller->addRef();
   controller->views.push_back(this);
@@ -611,7 +600,6 @@ tresult View::onSize(ViewRect *r) {
   editor.resize(r->getWidth(), r->getHeight());
   return CPluginView::onSize(r);
 }
-#endif
 } // namespace
 BEGIN_FACTORY_DEF(XSYNTH_VENDOR_NAME, "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(ProcessorID), PClassInfo::kManyInstances, kVstAudioEffectClass,
@@ -620,5 +608,4 @@ DEF_CLASS2(INLINE_UID_FROM_FUID(ControllerID), PClassInfo::kManyInstances,
            kVstComponentControllerClass, XSYNTH_PRODUCT_NAME " Controller", 0, "", XSYNTH_VERSION, kVstVersionString,
            Controller::create)
 END_FACTORY
-
 

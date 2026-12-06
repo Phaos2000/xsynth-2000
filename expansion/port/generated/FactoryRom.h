@@ -1,5 +1,5 @@
 // Generated exclusively by decoding factory.xrom. UNREFERENCED development asset.
-// Factory data GPL-2.0-or-later; see docs/ROM-PROVENANCE.md.
+// Factory data licensing pending approval; see docs/ROM-PROVENANCE.md.
 #pragma once
 #include <cstdint>
 namespace xs::rom_generated {

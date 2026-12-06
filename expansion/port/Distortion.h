@@ -24,7 +24,6 @@ struct Configuration {
   if(fs!=sr){dcPole=std::exp(-2*Pi*5/fs);combPole=std::exp(-2*Pi/fs);delay=std::clamp(fs/(160*std::pow(15.,.5)),2.,765.);}
   mode=m;drive=d;
   if(m==SoftClip||m==Wrap)pre=std::pow(16.,d);
-  if(m==RectifyDC||m==Sub)pre=d>1?std::pow(4.,d-1):1;
   if(m==SineFold||m==FeedbackFold)k=Pi*.5*(1+10*d);
   if(m==Rate)hold=std::pow(2.,-7*d);
   sr=fs;preparedDrive=d;preparedMode=m;
@@ -43,18 +42,11 @@ inline double process(double input,const Configuration&p,History&s){
  double d=p.drive;
  if(d==0){if(p.mode==Comb){s.dcY=zap(-(1+p.combPole)*.5*s.dcX+p.combPole*s.dcY);s.dcX=0;}return input;}
  double x=std::clamp(input,-32.,32.),y=x;
- // The old0..1 domain is untouched. Above100%, the two identity/blend
- // modes gain a continuous pre-overdrive; their core identity stays full.
- const double color=d>1?1:d;
- if(d>1&&(p.mode==RectifyDC||p.mode==Sub)){
-   double u=d-1,z=x*p.pre;x=blend(x,z/std::sqrt(1+z*z),u);y=x;
- }
-
  switch(p.mode){
  case SoftClip:{double z=x*p.pre;y=z/std::sqrt(1+z*z);break;}
  case SineFold:y=std::sin(p.k*x);break;
  case Harmonic:{double u=std::clamp(x*(1+3*d),-1.,1.);double t3=4*u*u*u-3*u,t5=16*std::pow(u,5)-20*u*u*u+5*u;y=.5*t3+.5*t5;break;}
- case RectifyDC:{double a=std::min(1.,2*color);y=color<.5?(1-a)*x+a*std::max(0.,x):(2-2*color)*std::max(0.,x)+(2*color-1)*std::abs(x);double q=y-s.dcX+p.dcPole*s.dcY;s.dcX=y;s.dcY=zap(q);y=q;break;}
+ case RectifyDC:{double a=std::min(1.,2*d);y=d<.5?(1-a)*x+a*std::max(0.,x):(2-2*d)*std::max(0.,x)+(2*d-1)*std::abs(x);double q=y-s.dcX+p.dcPole*s.dcY;s.dcX=y;s.dcY=zap(q);y=q;break;}
  case Sub:if(x<-.015)s.armed=true;if(s.armed&&x>.015){s.negative=!s.negative;s.armed=false;}y=(s.negative?-1:1)*std::abs(x);break;
  case FeedbackFold:y=std::sin(p.k*x+.5*s.previous);s.previous=zap(y);break;
  case Comb:{double core=std::sin((1+5*d)*x+(.15+.65*d)*delayed(s,p.delay));s.delay[s.position]=float(zap(core));if(++s.position==768)s.position=0;
@@ -65,7 +57,7 @@ inline double process(double input,const Configuration&p,History&s){
  case Sculpt:y=sculpt(x*(1+6*d));break;
  default:break;
  }
- double out=x+(y-x)*color;if(!std::isfinite(out)){s.clear(p.mode);return 0;}return zap(out);
+ double out=x+(y-x)*d;if(!std::isfinite(out)){s.clear(p.mode);return 0;}return zap(out);
 }
 struct Ramp {
  double value=0,target=0,step=0;int remaining=0;

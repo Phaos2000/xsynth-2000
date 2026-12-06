@@ -26,7 +26,7 @@ int main(){
   ~PreferenceSandbox(){RegDeleteKeyW(HKEY_CURRENT_USER,key.c_str());}
  } sandbox;
  try {
-  check(xs::theme::load(sandbox.key.c_str())==xs::theme::Id::Steel,"Missing preference did not default to STEEL");
+  check(xs::theme::load(sandbox.key.c_str())==xs::theme::Id::Graphite,"Missing preference did not default to GRAPHITE");
   HKEY probe{};auto access=RegCreateKeyExW(HKEY_CURRENT_USER,sandbox.key.c_str(),0,nullptr,0,KEY_SET_VALUE,nullptr,&probe,nullptr);
   if(access!=ERROR_SUCCESS)throw std::runtime_error("Isolated theme preference registry access failed: "+std::to_string(access));
   RegCloseKey(probe);
@@ -75,7 +75,7 @@ int main(){
   check(!xs::theme::save(sandbox.key.c_str(),xs::theme::Id(99)),"Invalid theme was saved");
   HKEY key{};check(RegOpenKeyExW(HKEY_CURRENT_USER,sandbox.key.c_str(),0,KEY_SET_VALUE,&key)==ERROR_SUCCESS,"Open isolated preference failed");
   DWORD invalid=99;RegSetValueExW(key,L"Theme",0,REG_DWORD,reinterpret_cast<BYTE*>(&invalid),sizeof invalid);RegCloseKey(key);
-  check(xs::theme::load(sandbox.key.c_str())==xs::theme::Id::Steel,"Invalid preference did not default to STEEL");
+  check(xs::theme::load(sandbox.key.c_str())==xs::theme::Id::Graphite,"Invalid preference did not default to GRAPHITE");
   // The same native hit location must edit the same control for every material.
   for(unsigned n=0;n<xs::theme::Count;++n){
    a.setTheme(xs::theme::Id(n));state=xs::defaults();state[4]=.4;

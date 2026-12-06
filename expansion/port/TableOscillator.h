@@ -1,7 +1,6 @@
 // GPL-2.0-or-later. Two bounded heads with four existing topology phase histories.
 #pragma once
 #include "TableReader.h"
-#include "DigitalOscillator.h"
 namespace xs { namespace table {
 struct Selection {
   const Table* data=nullptr;
@@ -9,7 +8,6 @@ struct Selection {
   float gain=1;
   Sample sample=Sample::Hold; Frame frame=Frame::Step;
   int root()const{return source&&data?data->rootBin:1;}
-  double positionFrequency(double hz,float position)const{return source==1&&data?positionTuning::frequency(data->id,hz,position):hz;}
   bool operator==(const Selection&b)const{return data==b.data&&source==b.source&&wave==b.wave&&renderer==b.renderer&&owner==b.owner&&gain==b.gain&&sample==b.sample&&frame==b.frame;}
   bool operator!=(const Selection&b)const{return !(*this==b);}
 };
@@ -17,25 +15,25 @@ struct Oscillator {
   struct Head {
     Selection selection;
     std::array<double,4> phase{};
-    BandChoice band{};FrameChoice frames{};
+    // frames is what plays; wanted is what the position asks for. In STEP
+    // mode a new frame starts only at a cycle wrap (approved 2026-12-05): a
+    // mid-cycle switch is a waveform discontinuity (up to 1.8x peak). MORPH
+    // and an unchanged position are unaffected and stay bit-exact.
+    BandChoice band{};FrameChoice frames{},wanted{};bool framed=false; // frames valid since assign()
     double lastHz=-1,lastSr=-1,lastRootHz=-1,lastClockSr=-1,cycleHz=0,increment=0;float lastPosition=-1;
-    std::array<float,4> previousPulseDuty{{-1,-1,-1,-1}};
-    void assign(Selection c){selection=c;previousPulseDuty.fill(-1);lastHz=lastSr=lastRootHz=lastClockSr=-1;lastPosition=-1;}
+    void assign(Selection c){selection=c;lastHz=lastSr=lastRootHz=lastClockSr=-1;lastPosition=-1;framed=false;}
     template<class Analytic> float read(int path,double hz,float pm,float position,float shape,double sr,bool&wrapped,Analytic analytic,bool silent=false){
-      hz=selection.positionFrequency(hz,position);
       if(hz!=lastRootHz||sr!=lastClockSr){cycleHz=hz/selection.root();increment=cycleHz/sr;lastRootHz=hz;lastClockSr=sr;}
       double frequency=cycleHz,advanced=phase[path]+increment;
       wrapped=advanced>=1||advanced<0;
       phase[path]=advanced>=0&&advanced<1?advanced:wrap(advanced);
       if(silent)return 0;
       double addressed=phase[path]+pm;addressed=addressed>=0&&addressed<1?addressed:wrap(addressed);
-      if(!selection.source){float sample=analytic(float(addressed),float(frequency/sr),selection.wave,shape,selection.renderer);
-        if(selection.wave==5&&selection.renderer==1){float duty=oscillator::pulseDuty(shape);sample=oscillator::movingPulse(sample,float(addressed),float(frequency/sr),duty,previousPulseDuty[path]);previousPulseDuty[path]=duty;}else previousPulseDuty[path]=-1;
-        return sample;
-      }
+      if(!selection.source)return analytic(float(addressed),float(frequency/sr),selection.wave,shape,selection.renderer);
       if(!selection.data)return 0;
       const auto&t=*selection.data;
-      if(position!=lastPosition){frames=chooseFrames(t,position,selection.frame);lastPosition=position;}
+      if(position!=lastPosition){wanted=chooseFrames(t,position,selection.frame);if(!framed||selection.frame!=Frame::Step||wrapped)frames=wanted;framed=true;lastPosition=position;}
+      else if(wrapped)frames=wanted;
       if(selection.sample==Sample::Band&&(frequency!=lastHz||sr!=lastSr)){
         band=chooseBand(t,frequency,sr);lastHz=frequency;lastSr=sr;
       }
@@ -68,8 +66,8 @@ struct Oscillator {
   template<class Analytic> float read(int path,double hz,float pm,float position,float shape,double sr,bool&wrapped,Analytic analytic,bool silent=false){
     bool oldWrapped=false,newWrapped=false;float weight=active?float(progress)/(length-1):0;
     if(!silent&&active&&current.selection.data&&target.selection.data&&current.selection.frame==target.selection.frame&&current.selection.data->frames==target.selection.data->frames){
-      if(current.lastPosition!=position){current.frames=chooseFrames(*current.selection.data,position,current.selection.frame);current.lastPosition=position;}
-      target.frames=current.frames;target.lastPosition=position;
+      if(current.lastPosition!=position){current.wanted=chooseFrames(*current.selection.data,position,current.selection.frame);if(!current.framed||current.selection.frame!=Frame::Step)current.frames=current.wanted;current.framed=true;current.lastPosition=position;}
+      target.frames=current.frames;target.wanted=current.wanted;target.framed=current.framed;target.lastPosition=position;
     }
     float a=current.read(path,hz,pm,position,shape,sr,oldWrapped,analytic,silent||(active&&weight==1));
     if(!active){wrapped=oldWrapped;return a;}

@@ -5,13 +5,13 @@ inline void put(std::vector<uint8_t>&b,uint32_t n){for(int i=0;i<4;++i)b.push_ba
 inline void chunk(std::vector<uint8_t>&b,const char*name,const std::vector<uint8_t>&p){b.insert(b.end(),name,name+4);put(b,uint32_t(p.size()));b.insert(b.end(),p.begin(),p.end());while(b.size()%4)b.push_back(0);}
 // Defined in DocumentAssets.cpp, off the audio path, using Windows SHA-256.
 std::array<uint8_t,32> contentHash(int n,int frames,const std::vector<float>&samples);
+#include "DrawMetadata.h"
 }
 inline std::vector<uint8_t> encodeDocument(const State&s,const table::Document&doc){
   using namespace documentState;
-  const int parameterCount=storedParameterCount(s);
-  std::vector<uint8_t>b={'X','S','E','D'};put(b,7);put(b,32);put(b,0);put(b,parameterCount);put(b,0);put(b,0);put(b,0);
+  std::vector<uint8_t>b={'X','S','E','D'};put(b,7);put(b,32);put(b,0);put(b,Count);put(b,0);put(b,0);put(b,0);
   std::vector<uint8_t>params;
-  for(int i=0;i<parameterCount;++i){double v=s[i];uint64_t bits;std::memcpy(&bits,&v,8);for(int j=0;j<8;++j)params.push_back(uint8_t(bits>>(j*8)));}
+  for(double v:s){uint64_t bits;std::memcpy(&bits,&v,8);for(int j=0;j<8;++j)params.push_back(uint8_t(bits>>(j*8)));}
   chunk(b,"PARM",params);
   std::vector<std::array<uint8_t,32>>hashes;
   std::vector<const table::UserTable*>unique;
@@ -30,8 +30,13 @@ inline std::vector<uint8_t> encodeDocument(const State&s,const table::Document&d
     p.insert(p.end(),t.name.begin(),t.name.end());
     for(float x:w.pcm){uint32_t v;std::memcpy(&v,&x,4);put(p,v);}chunk(b,"UTBL",p);
   }
+  // Optional authoring metadata never makes a save fail: it is omitted when
+  // it would exceed the native size cap or the 20-chunk limit that shipped
+  // versions enforce (16 UTBL + PARM + UMAP + DRW + host PROTECT).
+  auto authored=encodeDraw(doc);
+  if(!authored.empty()&&b.size()+8+authored.size()+3<=table::MaxStateBytes-12&&unique.size()+3<=19)chunk(b,"\x80" "DRW",authored);else authored.clear();
   if(b.size()>table::MaxStateBytes)throw std::runtime_error("state exceeds native cap");
-  uint32_t total=uint32_t(b.size()),chunks=uint32_t(unique.size()+2);
+  uint32_t total=uint32_t(b.size()),chunks=uint32_t(unique.size()+2+(!authored.empty()));
   for(int i=0;i<4;++i){b[12+i]=uint8_t(total>>(i*8));b[20+i]=uint8_t(chunks>>(i*8));}
   return b;
 }
@@ -41,13 +46,15 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
   if(size<8)return false;
   if(std::memcmp(b,"XSED\7\0\0\0",8)){State s;if(!decodeHistorical(b,size,s))return false;out=s;assets={};return true;}
   try{
-    if(size<32||size>table::MaxStateBytes||u32(b+8)!=32||u32(b+12)!=size||(u32(b+16)!=Count&&u32(b+16)!=PreDriveCount&&u32(b+16)!=PreVoicesCount&&u32(b+16)!=PreDistortionCount&&u32(b+16)!=PreWidthCount&&u32(b+16)!=PrePedalCount&&u32(b+16)!=PreDualCount)||u32(b+24)||u32(b+28))return false;
+    if(size<32||size>table::MaxStateBytes||u32(b+8)!=32||u32(b+12)!=size||(u32(b+16)!=Count&&u32(b+16)!=PreVoicesCount&&u32(b+16)!=PreDistortionCount&&u32(b+16)!=PreWidthCount&&u32(b+16)!=PrePedalCount&&u32(b+16)!=PreDualCount)||u32(b+24)||u32(b+28))return false;
     const int parameterCount=int(u32(b+16)); // Original XSED7 defaults appended WIDTH to0.
-    uint32_t count=u32(b+20);if(count<2||count>19)return false;
+    //16 unique USER tables + PARM/UMAP + optional ancillary chunks (PROTECT,
+    // DRAW and future high-bit authoring data). Shipped versions accept 20.
+    uint32_t count=u32(b+20);if(count<2||count>64)return false;
     State s=defaults();table::Document doc;bool parm=false,mapSeen=false;
     std::vector<std::pair<int,std::array<uint8_t,32>>> mappings;
     std::vector<std::pair<std::array<uint8_t,32>,std::shared_ptr<const table::UserTable>>>tables;
-    size_t at=32,sampleBytes=0,metadata=0;
+    size_t at=32,sampleBytes=0,metadata=0;std::vector<uint8_t>authored;bool drawSeen=false;
     for(uint32_t c=0;c<count;++c){
       if(size-at<8)return false;const uint8_t*type=b+at;size_t len=u32(b+at+4);at+=8;
       if(len>size-at)return false;const uint8_t*p=b+at;
@@ -70,6 +77,8 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
         for(size_t j=0;j<samples.size();++j){uint32_t bits=u32(p+56+nameLen+j*4);std::memcpy(&samples[j],&bits,4);if(!std::isfinite(samples[j])||std::abs(samples[j])>1)return false;}
         if(contentHash(n,frames,samples)!=hash)return false;
         tables.emplace_back(hash,table::prepareUser(std::move(samples),n,frames,std::move(name),rate,transforms));
+      }else if(!std::memcmp(type,"\x80" "DRW",4)){
+        if(drawSeen||len>1100000)return false;drawSeen=true;authored.assign(p,p+len);
       }else if(!(type[0]&0x80))return false;
       at+=len;while(at%4){if(at>=size||b[at++]!=0)return false;}
     }
@@ -77,6 +86,9 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
     unsigned referenced=0;
     for(auto&m:mappings){bool found=false;for(size_t i=0;i<tables.size();++i)if(m.second==tables[i].first){doc.slots[m.first]=tables[i].second;referenced|=1u<<i;found=true;break;}if(!found)return false;}
     if(referenced!=(1u<<tables.size())-1)return false;
+    // DRAW data is optional authoring metadata: if it does not validate
+    // (e.g. written by another version), load the audio and drop authorship.
+    if(drawSeen&&!authored.empty()&&!decodeDraw(authored,doc))doc.draw.reset();
     // An intentionally empty slot is valid and silent. Every UMAP reference,
     // however, must resolve to its hash-verified UTBL above.
     out=s;assets=std::move(doc);return true;

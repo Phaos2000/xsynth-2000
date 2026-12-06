@@ -614,9 +614,7 @@ int main(int argc, char **argv) {
             v.eg[1].value = .4;
             P::route(e, -.8f);
             float source[] = {0, -.8f, .2f*(1-v.egVelocity[0]+v.egVelocity[0]*.6f), .4f*(1-v.egVelocity[1]+v.egVelocity[1]*.6f), .6f, 1.f / 3, .3f, .7f, .5f, v.random, 1};
-            // The WAVE fixture uses Shape for both stored Shape/Position aliases.
-            int physical = dest==42?1:dest==43?4:dest;
-            float target = v.mod[physical]; // Destinations remain sample-clocked.
+            float target = v.mod[dest]; // Destinations are already sample-clocked.
             require(std::abs(target - source[src] * (2 * amount - 1)) < 1.e-6,
                     "Matrix scaling/sign/destination");
           }
