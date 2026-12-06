@@ -35,13 +35,14 @@ int main() {
   namespace fs = std::filesystem;
   auto root = fs::temp_directory_path() / "xsynth-preset-host-test"; std::error_code ec; fs::remove_all(root, ec); fs::create_directories(root / "Leads");
   int sound = 7;           // the "synth": which sound is playing
+  bool rejectLoad = false;
   int written = 0, settingsStored = 0, ids = 0, mutated = 0;
   std::vector<std::string> revealed;
   EditorHost<int> host; host.root = root;
   auto &h = host.hooks;
   h.capture = [&] { return sound; };
   h.restore = [&](const int &s) { sound = s; return true; };
-  h.load = [&](const Entry &e, const fs::path &p) { sound = e.source == Source::Factory ? 100 + e.factoryIndex : soundOf(p); return true; };
+  h.load = [&](const Entry &e, const fs::path &p) { if (rejectLoad) return false; sound = e.source == Source::Factory ? 100 + e.factoryIndex : soundOf(p); return true; };
   h.write = [&](const fs::path &p, const Meta &m) { auto bytes = presetFile(m, sound); std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size())); ++written; return true; };
   h.factory = [] {
     std::vector<Entry> out; const char *names[] = {"Acid Rain", "Bell Tower", "Cold Pad", "Dust Lead"};
@@ -62,6 +63,21 @@ int main() {
   check(host.isOpen() && host.browser.list.size() == 4, "browser opens on the factory list");
   auto rowY = [](int i) { return listRow(i).y + 4; };
   check(host.mouseDown(p, listRow(0).x + 40, rowY(1)) && sound == 101 && host.current == 1, "click on a row auditions it");
+  check(host.rightClick(p, listRow(0).x + 40, rowY(3)) && host.menu.isOpen() && host.browser.selected == 1 && host.current == 1 && sound == 101, "right-click on another row keeps selection and heard sound");
+  host.key(p, Key::Escape);
+  check(!host.menu.isOpen() && host.browser.selected == 1, "dismissing the row menu keeps the audible row");
+  rejectLoad = true;
+  host.mouseDown(p, listRow(0).x + 40, rowY(3));
+  check(host.browser.selected == 1 && host.current == 1 && sound == 101, "failed audition preserves selection and sound");
+  host.mouseDown(p, listRow(0).x + 40, rowY(3), true);
+  check(host.mode == EditorHost<int>::Mode::Browser && host.browser.selected == 1 && sound == 101, "failed double-click audition does not keep or close");
+  rejectLoad = false;
+  check(host.mouseDown(p, SortButton.x + 4, SortButton.y + 4) && host.menu.isOpen() && host.browser.query.sort == Sort::Name && host.browser.selected == 1, "SORT opens without changing order or sound");
+  host.key(p, Key::Down); host.key(p, Key::Down); host.key(p, Key::Enter);
+  check(!host.menu.isOpen() && host.browser.query.sort == Sort::Category && host.browser.selected == 1 && sound == 101, "SORT menu selects a mode and preserves the heard row");
+  host.mouseDown(p, SortButton.x + 4, SortButton.y + 4);
+  host.key(p, Key::Down); host.key(p, Key::Enter);
+  check(host.browser.query.sort == Sort::Name, "SORT returns to name order");
   check(host.key(p, Key::Down) && sound == 102, "Down auditions the next row");
   host.key(p, Key::Escape);
   check(!host.isOpen() && sound == 7 && host.current == -1, "Escape cancels: previous sound and preset are back");
@@ -109,7 +125,7 @@ int main() {
   check(host.browser.list.size() == 2, "user scope lists both saved presets");
   host.rightClick(p, listRow(0).x + 40, rowY(0));
   check(host.menu.isOpen(), "right-click on a row opens the row menu");
-  int target = host.browser.selected; auto oldPath = host.absolute(host.lib.entries[size_t(target)]);
+  int target = host.browser.list[0]; auto oldPath = host.absolute(host.lib.entries[size_t(target)]);
   // Items: header, More like this, Breed, separator, Favourite, Rename, Delete, Show in Explorer.
   for (int i = 0; i < 4; ++i) host.key(p, Key::Down);
   host.key(p, Key::Enter);
@@ -133,7 +149,36 @@ int main() {
   check(host.menu.isOpen() && host.menu.rect(0).h == 2 * xs::menu::PadY + 11 * xs::menu::RowH + 2 * xs::menu::SeparatorH, "header name menu opens with every item");
   host.key(p, Key::Escape); check(!host.menu.isOpen(), "Escape closes the menu");
 
-  // 9. File-name safety.
+  // 9. Importing an external sound must detach from the last library entry.
+  int own = -1;
+  for (int i = 0; i < int(host.lib.entries.size()); ++i) if (host.lib.entries[size_t(i)].source == Source::User) own = i;
+  check(own >= 0 && host.audition(own), "load a user preset before import");
+  const int previousSound = sound;
+  const auto ownId = host.currentEntry()->meta.id;
+  const auto ownPath = host.absolute(*host.currentEntry());
+  bool importSucceeds = false;
+  h.importFile = [&] { if (!importSucceeds) return false; sound = 91; return true; };
+  auto importNameMenu = [&] {
+    host.openNameMenu(p, 400, 30);
+    for (int n = 0; n < 3; ++n) host.key(p, Key::Up);
+    host.key(p, Key::Enter);
+  };
+  importNameMenu();
+  check(host.currentEntry() && host.currentEntry()->meta.id == ownId && sound == previousSound, "cancelled import keeps library association");
+  importSucceeds = true;
+  importNameMenu();
+  check(!host.currentEntry() && host.browser.selected == -1 && sound == 91, "successful import detaches library association");
+  before = written; host.openSave(false);
+  check(host.mode == EditorHost<int>::Mode::Save && !host.sheet.canOverwrite && written == before && soundOf(ownPath) == previousSound, "Save after import opens a fresh sheet, not overwrite");
+  host.closeSave();
+  check(host.audition(host.lib.find(ownId)), "reload previously heard library preset");
+  h.importDssi = [&] { sound = 92; return true; };
+  host.openBrowser(); host.openNameMenu(p, 400, 30);
+  host.key(p, Key::Up); host.key(p, Key::Up); host.key(p, Key::Enter);
+  check(!host.currentEntry() && host.browser.selected == -1 && sound == 92, "DSSI import detaches library association");
+  host.cancel(); check(host.currentEntry() && host.currentEntry()->meta.id == ownId && sound == previousSound, "browser Cancel restores library sound and id after import");
+
+  // 10. File-name safety.
   check(safeFileStem("CON") == "CON_" && safeFileStem("lpt1.x") == "lpt1.x_" && safeFileStem("a<b>") == "a_b_" && safeFileStem(" . ") == "Untitled" && safeFileStem("Ok.") == "Ok", "safe file stems");
   check(safeRelativeFolder("") && safeRelativeFolder("Leads/Acid") && !safeRelativeFolder("../x") && !safeRelativeFolder("/abs") && !safeRelativeFolder("a/../../b"), "folders stay inside the library");
 

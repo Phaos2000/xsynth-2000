@@ -65,7 +65,17 @@ int main() {
   // Icon
   auto box = iconBox(200, 11); check(box.x == 204 && box.w == 16 && box.h == 16 && box.y + box.h / 2 == 11, "≡ icon 4 px after the label, centred on the header");
   // Module menu contents build against this API for every panel that has one.
-  { auto s = xs::defaults(); for (int panel = 0; panel < 12; ++panel) if (hasModuleMenu(panel)) check(!moduleMenu(panel, s, true).empty(), "module menu is empty"); }
+  { auto s = xs::defaults(); for (int panel = 0; panel < 12; ++panel) if (hasModuleMenu(panel)) {
+      check(!moduleMenu(panel, s, true).empty(), "module menu is empty");
+      for (bool canPaste : {false, true}) {
+        auto items = moduleMenu(panel, s, canPaste);
+        int paste = 0;
+        for (auto &item : items) if (item.command == 2 || item.command == 3) {
+          ++paste; check(item.enabled, "unavailable Paste must not be shown disabled");
+        }
+        check(paste == (canPaste && (panel == 0 || panel == 2 || panel == 8 || panel == 9) ? 2 : 0), "only offer Paste and Paste to other with a compatible copy");
+      }
+    } }
   if (failures) { std::cerr << failures << " failure(s)\n"; return 1; }
   std::cout << "themed menu tests passed\n"; return 0;
 }

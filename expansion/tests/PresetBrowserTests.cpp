@@ -78,6 +78,8 @@ int main() {
   o = click(starHit(0)); check(o.kind == BrowserOutcome::FavouriteChanged && lib.isFavourite(lib.entries[size_t(o.entry)]), "star toggles favourite");
   click(FavouritesOnly); check(s.list.size() == 1, "favourites-only scope"); click(FavouritesOnly);
   click(scope(2)); check(s.list.size() == 1 && lib.entries[size_t(s.list[0])].meta.name == "My Lead", "USER scope"); click(scope(0));
+  auto sort = s.query.sort;
+  check(click(SortButton).kind == BrowserOutcome::SortMenu && s.query.sort == sort, "SORT opens a choice menu without cycling the order");
   int pages = 1; auto tags = stripTags(0, pages); int evolving = int(std::find(tags.begin(), tags.end(), "Evolving") - tags.begin());
   check(evolving < int(tags.size()) && pages == 1 && int(tags.size()) == int(flatTags().size()), "the strip shows the whole vocabulary, no paging");
   click(stripChip(evolving)); check(s.list.size() == 2, "tag chip filters"); click(stripChip(evolving));
@@ -89,7 +91,9 @@ int main() {
   s.selected = s.list.back(); o = browserKey(s, lib, Key::Down); check(o.kind == BrowserOutcome::Load && o.entry == s.list.front() && s.scroll == 0, "Down wraps and reveals");
   check(Mutate.x == Search.x && Mutate.w == HeaderButtonW && onGrid(Mutate.y, 48), "MUTATE under the search box, header-sized");
   check(click(Mutate).kind == BrowserOutcome::Mutate, "MUTATE button");
-  o = browserRightClick(s, listRow(2).x + 50, listRow(2).y + 5); check(o.kind == BrowserOutcome::RowMenu && s.selected == s.list[size_t(s.scroll + 2)], "right-click selects and asks for the row menu");
+  int heard = s.selected;
+  o = browserRightClick(s, listRow(2).x + 50, listRow(2).y + 5);
+  check(o.kind == BrowserOutcome::RowMenu && o.entry == s.list[size_t(s.scroll + 2)] && o.entry != heard && s.selected == heard, "right-click targets the row without moving the heard selection");
   { auto m = menus::rowMenu(lib, o.entry); check(m[1].command == menus::MoreLikeThis && m[2].command == menus::BreedWithCurrent, "row menu starts with the mutation entries");
     bool factory = lib.entries[size_t(o.entry)].source == Source::Factory; check(factory ? m.size() == 5 : (m.size() == 8 && m[6].command == menus::Delete && m[6].enabled), "file actions only for user presets (left out for factory rows)");
     auto n = menus::nameMenu(false, false, true); auto u = menus::nameMenu(false, true, true);

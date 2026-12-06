@@ -20,8 +20,8 @@ struct FakeUi {
   const theme::Style &style() const { return theme::style(theme::Id::Graphite); }
   int unscaled(int v) const { return v; }
   bool applyPatch(const State &s) { state = s; return true; }
-  void patch(bool save) { if (save) ++exports; else ++imports; }
-  void importDssi() {}
+  bool patch(bool save) { if (save) ++exports; else ++imports; return true; }
+  bool importDssi() { return true; }
   void factoryPreset(int) { ++inits; state = factory::initState(); }
   // Module menus: the bridge hosts them; picks come back here.
   int lastSection = -1, lastCommand = 0; bool pasteReady = false;

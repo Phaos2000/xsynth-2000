@@ -1297,32 +1297,34 @@ struct Editor::Impl {
     if(transaction)for(int slot=0;slot<MatrixSlots;++slot){int id=patch[SourceExtensionFirst+slot]>0?SourceExtensionFirst+slot:matrixId(slot);owner->begin(id);edit(id,patch[id]);owner->end(id);}
     return true;
   }
-  void importDssi() {
+  bool importDssi() {
     PopupScope modal(*this);
     wchar_t path[MAX_PATH]{};OPENFILENAMEW f{sizeof f};
     f.hwndOwner=window;f.lpstrTitle=L"Import Xsynth-DSSI Bank...";
     f.lpstrFilter=L"Xsynth-DSSI banks (including extensionless banks)\0*.*\0\0";
     f.lpstrFile=path;f.nMaxFile=MAX_PATH;f.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_FILEMUSTEXIST;
-    if(!GetOpenFileNameW(&f))return;
+    if(!GetOpenFileNameW(&f))return false;
     try {
       std::ifstream input(path,std::ios::binary|std::ios::ate);
       if(!input||input.tellg()<0||input.tellg()>dssi::MaxBytes) {
-        MessageBoxW(window,L"Could not read bank (maximum 4 MiB).",XSYNTH_WIDE(XSYNTH_PRODUCT_NAME),MB_ICONERROR);return;
+        MessageBoxW(window,L"Could not read bank (maximum 4 MiB).",XSYNTH_WIDE(XSYNTH_PRODUCT_NAME),MB_ICONERROR);return false;
       }
       std::string text(size_t(input.tellg()),'\0');input.seekg(0);
-      if(!input.read(text.data(),text.size()))return;
+      if(!input.read(text.data(),text.size()))return false;
       auto bank=dssi::parse(text);
-      if(!bank.error.empty()){MessageBoxW(window,dssi::wide(bank.error).c_str(),L"Xsynth-DSSI import",MB_ICONERROR);return;}
+      if(!bank.error.empty()){MessageBoxW(window,dssi::wide(bank.error).c_str(),L"Xsynth-DSSI import",MB_ICONERROR);return false;}
       int selected=dssi::choose(window,bank);
-      if(selected<0)return;
+      if(selected<0)return false;
       auto& entry=bank.entries[size_t(selected)];
-      if(!applyPatch(entry.state))return;
+      if(!applyPatch(entry.state))return false;
       presets.loaded(entry.state,entry.patch.name);
       importedName=dssi::wide(entry.patch.name);
       for(auto& c:importedName)if(c<32||wcschr(L"<>:\"/\\|?*",c))c=L'_';
       // Bank text and diagnostics die here; playback receives only normal State.
+      return true;
     } catch(const std::exception&) {
       MessageBoxW(window,L"Could not import this bank.",XSYNTH_WIDE(XSYNTH_PRODUCT_NAME),MB_ICONERROR);
+      return false;
     }
   }
   void loadMenu() {
@@ -1335,7 +1337,7 @@ struct Editor::Impl {
     DestroyMenu(menu);
     if(choice==1)patch(false);else if(choice==2)importDssi();
   }
-  void patch(bool save) {
+  bool patch(bool save) {
     PopupScope modal(*this);
     wchar_t path[MAX_PATH]{};
     if(save&&!importedName.empty())wcsncpy_s(path,importedName.c_str(),_TRUNCATE);
@@ -1348,13 +1350,13 @@ struct Editor::Impl {
     f.Flags =
         OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     if (!(save ? GetSaveFileNameW(&f) : GetOpenFileNameW(&f)))
-      return;
+      return false;
     if (save) {
       const wchar_t *extension=wcsrchr(path,L'.');
       if(extension&&_wcsicmp(extension,L".Xpatch")==0){auto s=owner->read();// Like other expansion features, appendix settings are dropped on export,
           // except the two that change what the classic knobs mean.
-          if(s[Eg1Range]>=.5||s[Eg2Range]>=.5){MessageBoxW(window,L"This patch uses a x3 envelope time range, which the original Xpatch format cannot hold. Set Time range to x1 (right-click the EG panels) or save a native preset.",L"Xsynth 2000",MB_ICONERROR);return;}
-          if(s[oscParam(0,0)]||s[oscParam(1,0)]||s[RasterFirst]||s[RasterFirst+1]){MessageBoxW(window,L"ROM/USER/RASTER cannot be exported as an original Xpatch. Save a native preset.",L"Xsynth 2000",MB_ICONERROR);return;}}
+          if(s[Eg1Range]>=.5||s[Eg2Range]>=.5){MessageBoxW(window,L"This patch uses a x3 envelope time range, which the original Xpatch format cannot hold. Set Time range to x1 (right-click the EG panels) or save a native preset.",L"Xsynth 2000",MB_ICONERROR);return false;}
+          if(s[oscParam(0,0)]||s[oscParam(1,0)]||s[RasterFirst]||s[RasterFirst+1]){MessageBoxW(window,L"ROM/USER/RASTER cannot be exported as an original Xpatch. Save a native preset.",L"Xsynth 2000",MB_ICONERROR);return false;}}
       auto exported=owner->read();if(exported[CutoffLaw]>=.5){exported[21]=cutoffFromHzLaw(exported[21]);exported[CutoffLaw]=0;} // Xpatch holds the classic cutoff
       auto b = extension && _wcsicmp(extension,L".Xpatch")==0 ? exportPatch(exported) : encodeDocument(owner->read(),owner->readAssets?owner->readAssets():table::Document{});
       // Complete a sibling temporary file before replacing an existing preset.
@@ -1374,11 +1376,12 @@ struct Editor::Impl {
       if (!saved)
         MessageBoxW(window, L"Could not save patch.", XSYNTH_WIDE(XSYNTH_PRODUCT_NAME), MB_ICONERROR);
       else {presets.loaded(owner->read(),std::filesystem::path(path).stem().u8string());importedName=std::filesystem::path(path).stem().wstring();InvalidateRect(window,nullptr,FALSE);}
+      return saved;
     } else {
       std::ifstream in(path, std::ios::binary | std::ios::ate);
       if (!in || in.tellg()<8 || in.tellg()>table::MaxStateBytes) {
         MessageBoxW(window, L"Expected an original Xsynth patch or an Xsynth 2000 preset.", XSYNTH_WIDE(XSYNTH_PRODUCT_NAME), MB_ICONERROR);
-        return;
+        return false;
       }
       auto length=size_t(in.tellg());in.seekg(0);
       std::vector<uint8_t> b(length);
@@ -1386,11 +1389,12 @@ struct Editor::Impl {
       State s;table::Document doc;
       if (!(length==209?importPatch(b,s):decodeDocument(b.data(),b.size(),s,doc))) {
         MessageBoxW(window, L"Invalid Xsynth patch data.", XSYNTH_WIDE(XSYNTH_PRODUCT_NAME), MB_ICONERROR);
-        return;
+        return false;
       }
-      if(owner->restoreDocument){if(!owner->restoreDocument(s,doc))return;}else if(!applyPatch(s))return;
+      if(owner->restoreDocument){if(!owner->restoreDocument(s,doc))return false;}else if(!applyPatch(s))return false;
       presets.loaded(s,std::filesystem::path(path).stem().u8string());
       importedName=std::filesystem::path(path).stem().wstring();
+      return true;
     }
   }
   int hit(int x,int y) { auto c=controlAt(x,y);return c?effectiveId(*c,shown()):-100; }

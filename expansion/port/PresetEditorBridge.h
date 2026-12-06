@@ -56,9 +56,9 @@ public:
     h.today = [] { return presets::win::today(); };
     h.storeSettings = [this](const std::string &json) { if (!editor.preferenceKey.empty()) presets::win::writeSettings(editor.preferenceKey.c_str(), json); };
     h.storeIndex = [this](const presets::ScanCache &cache) { if (!editor.preferenceKey.empty()) presets::win::writeIndex(host.root, cache); };
-    h.importFile = [this] { editor.patch(false); };
+    h.importFile = [this] { return editor.patch(false); };
     h.exportFile = [this] { editor.patch(true); };
-    h.importDssi = [this] { editor.importDssi(); };
+    h.importDssi = [this] { return editor.importDssi(); };
     h.init = [this] { editor.factoryPreset(factory::Init); };
     h.reveal = [](const std::filesystem::path &p) { presets::win::reveal(p); };
     h.remove = [](const std::filesystem::path &p) { presets::win::recycle(p); };

@@ -58,7 +58,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
   const char *scopes[] = {"ALL", "FACTORY", "USER"};
   for (int i = 0; i < 3; ++i) button(p, c, scope(i), scopes[i], int(s.query.scope) == i);
   button(p, c, FavouritesOnly, "", s.query.favouritesOnly); p.star(FavouritesOnly.x + FavouritesOnly.w / 2, FavouritesOnly.y + Button / 2, 6, s.query.favouritesOnly, c.star);
-  button(p, c, SortButton, SortNames[int(s.query.sort)]);
+  dropdown(p, c, SortButton, SortNames[int(s.query.sort)]);
   p.text(CountX, TopY + Button / 2, std::to_string(s.list.size()) + " of " + std::to_string(lib.entries.size()) + " presets", Text11, false, c.dim, Align::Left);
   button(p, c, Import, "IMPORT..."); button(p, c, Folder, "FOLDER...");
   // Left column facets
@@ -134,7 +134,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
 }
 
 // What a click or key in the browser asks the editor to do.
-struct BrowserOutcome { enum Kind { None, Redraw, Load, Cancel, Keep, Import, Folder, FavouriteChanged, Mutate, RowMenu } kind = None; int entry = -1; };
+struct BrowserOutcome { enum Kind { None, Redraw, Load, Cancel, Keep, Import, Folder, FavouriteChanged, Mutate, RowMenu, SortMenu } kind = None; int entry = -1; };
 
 inline BrowserOutcome browserClick(BrowserState &s, Library &lib, int x, int y, bool doubleClick = false) {
   using namespace layout; BrowserOutcome redraw{BrowserOutcome::Redraw};
@@ -142,7 +142,7 @@ inline BrowserOutcome browserClick(BrowserState &s, Library &lib, int x, int y, 
   if (s.searchFocused) return redraw;
   for (int i = 0; i < 3; ++i) if (scope(i).contains(x, y)) { s.query.scope = Scope(i); s.refresh(lib); return redraw; }
   if (FavouritesOnly.contains(x, y)) { s.query.favouritesOnly = !s.query.favouritesOnly; s.refresh(lib); return redraw; }
-  if (SortButton.contains(x, y)) { s.query.sort = Sort((int(s.query.sort) + 1) % 5); s.refresh(lib); return redraw; }
+  if (SortButton.contains(x, y)) return {BrowserOutcome::SortMenu};
   if (Import.contains(x, y)) return {BrowserOutcome::Import};
   if (Folder.contains(x, y)) return {BrowserOutcome::Folder};
   if (Cancel.contains(x, y)) return {BrowserOutcome::Cancel};
@@ -178,10 +178,10 @@ inline BrowserOutcome browserClick(BrowserState &s, Library &lib, int x, int y, 
   if (InfoStar.contains(x, y) && s.selected >= 0) { auto &e = lib.entries[size_t(s.selected)]; lib.setFavourite(e, !lib.isFavourite(e)); s.refresh(lib); return {BrowserOutcome::FavouriteChanged, s.selected}; }
   return {};
 }
-// Right-click on a list row selects it (without loading) and asks for the row menu.
-inline BrowserOutcome browserRightClick(BrowserState &s, int x, int y) {
+// A row menu targets the clicked entry without changing the preset being heard.
+inline BrowserOutcome browserRightClick(const BrowserState &s, int x, int y) {
   for (int i = 0; i < layout::ListRows && s.scroll + i < int(s.list.size()); ++i)
-    if (layout::listRow(i).contains(x, y)) { s.selected = s.list[size_t(s.scroll + i)]; return {BrowserOutcome::RowMenu, s.selected}; }
+    if (layout::listRow(i).contains(x, y)) return {BrowserOutcome::RowMenu, s.list[size_t(s.scroll + i)]};
   return {};
 }
 inline bool browserWheel(BrowserState &s, int notches) {

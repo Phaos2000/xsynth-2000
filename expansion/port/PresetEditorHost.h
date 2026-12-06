@@ -57,7 +57,8 @@ public:
     std::function<std::string()> newId, today;                      // UUID v4, "YYYY-MM-DD"
     std::function<void(const std::string &)> storeSettings;         // favourites/recent/author/folder JSON
     std::function<void(const ScanCache &)> storeIndex;              // scan index after a reload
-    std::function<void()> importFile, importDssi, exportFile, init, mutate;
+    std::function<bool()> importFile, importDssi; // true only when an external sound was loaded
+    std::function<void()> exportFile, init, mutate;
     std::function<void(const Entry &)> moreLikeThis, breed;         // open the MUTATE sheet (NEARBY / BREED)
     // MUTATE sheet events the host does not handle itself: Generate, Stop, Undo, Audition,
     // Keep (apply the candidate before the save sheet opens), Cancel (restore the origin).
@@ -85,6 +86,7 @@ public:
     for (auto &e : scanUser(root, cache)) lib.entries.push_back(std::move(e));
     if (hooks.storeIndex) hooks.storeIndex(cache);
     current = id.empty() ? -1 : lib.find(id);
+    browser.selected = current;
     browser.refresh(lib);
   }
   bool isOpen() const { return mode != Mode::Closed; }
@@ -95,7 +97,8 @@ public:
   void openBrowser() {
     menu.close(); reload();
     before = hooks.capture ? std::optional<Snapshot>(hooks.capture()) : std::nullopt;
-    beforeEntry = current; browser.selected = current; browser.refresh(lib); browser.reveal();
+    beforeId = currentEntry() ? currentEntry()->meta.id : std::string();
+    browser.selected = current; browser.refresh(lib); browser.reveal();
     mode = Mode::Browser;
   }
   // KEEP: the auditioned sound stays.
@@ -103,13 +106,15 @@ public:
   // CANCEL / Escape: the sound from before the browser opened comes back.
   void cancel() {
     if (before && hooks.restore) hooks.restore(*before);
-    current = beforeEntry; before.reset(); mode = Mode::Closed; menu.close();
+    current = beforeId.empty() ? -1 : lib.find(beforeId);
+    browser.selected = current; before.reset(); beforeId.clear(); mode = Mode::Closed; menu.close();
   }
   bool audition(int entry) {
-    if (entry < 0 || entry >= int(lib.entries.size()) || !hooks.load) return false;
+    auto failed = [&] { browser.selected = current; browser.reveal(); return false; };
+    if (entry < 0 || entry >= int(lib.entries.size()) || !hooks.load) return failed();
     auto &e = lib.entries[size_t(entry)];
-    if (!hooks.load(e, absolute(e))) return false;
-    current = entry; return true;
+    if (!hooks.load(e, absolute(e))) return failed();
+    current = entry; browser.selected = entry; browser.reveal(); return true;
   }
   // Header < > arrows: next/previous in the browser's current filter (wraps). Loads and keeps.
   // With nothing visible at all (no bank, no user presets) they walk the hidden Legacy pack in
@@ -197,8 +202,8 @@ public:
   }
 
 private:
-  enum class MenuOwner { Row, Name, Category, Folder, Partner, RandomCategory };
-  enum : int { CategoryCommand = 1000, FolderCommand = 2000, PartnerCommand = 3000, RandomCommand = 6000 };
+  enum class MenuOwner { Row, Name, Category, Folder, Partner, RandomCategory, Sort };
+  enum : int { CategoryCommand = 1000, FolderCommand = 2000, PartnerCommand = 3000, RandomCommand = 6000, SortCommand = 7000 };
   std::vector<int> partnerEntries; // PARTNER menu rows -> entries
   static std::string mutatedName(const std::string &name) { // "Name m" within the name limit
     std::string base = name; while (utf8Length(base) + 2 > MaxNameChars) popCodePoint(base);
@@ -227,7 +232,8 @@ private:
     }
   }
   std::optional<Snapshot> before;
-  int beforeEntry = -1, menuEntry = -1;
+  std::string beforeId; // entry indices may change if the library is rescanned while open
+  int menuEntry = -1;
   MenuOwner menuOwner = MenuOwner::Row;
 
   std::string newId() { return hooks.newId ? hooks.newId() : std::string(); }
@@ -259,18 +265,31 @@ private:
     if (current >= 0) { lib.touch(id); browser.selected = current; browser.reveal(); }
     persist(); closeSave(); return true;
   }
+  void imported(const std::function<bool()> &action) {
+    if (!action || !action()) return;
+    // Imported sounds are not a loaded library entry. SAVE must not overwrite
+    // the previously heard user file merely because an import succeeded.
+    current = browser.selected = -1;
+    reload();
+  }
   bool browserOutcome(Painter &p, BrowserOutcome o, int x, int y) {
     switch (o.kind) {
     case BrowserOutcome::None: return false;
     case BrowserOutcome::Redraw: return true;
     case BrowserOutcome::Load: audition(o.entry); return true;
-    case BrowserOutcome::Keep: if (o.entry >= 0 && o.entry != current) audition(o.entry); keep(); return true;
+    case BrowserOutcome::Keep: if (o.entry >= 0 && o.entry != current && !audition(o.entry)) return true; keep(); return true;
     case BrowserOutcome::Cancel: cancel(); return true;
-    case BrowserOutcome::Import: if (hooks.importFile) hooks.importFile(); reload(); return true;
+    case BrowserOutcome::Import: imported(hooks.importFile); return true;
     case BrowserOutcome::Folder: if (hooks.reveal) hooks.reveal(root); return false;
     case BrowserOutcome::FavouriteChanged: persist(); return true;
     case BrowserOutcome::Mutate: if (hooks.mutate) hooks.mutate(); return true;
     case BrowserOutcome::RowMenu: menuOwner = MenuOwner::Row; menuEntry = o.entry; menu.open(p, menus::rowMenu(lib, o.entry), x, y); return true;
+    case BrowserOutcome::SortMenu: {
+      menu::Menu m;
+      for (int i = 0; i < int(sizeof SortNames / sizeof *SortNames); ++i)
+        m.push_back(menu::MenuItem::radio(SortNames[i], SortCommand + i, int(browser.query.sort) == i));
+      menuOwner = MenuOwner::Sort; menu.open(p, m, layout::SortButton.x, layout::SortButton.b()); return true;
+    }
     }
     return false;
   }
@@ -304,6 +323,11 @@ private:
   bool menuResult(Painter &, menu::MenuResult r) {
     if (r.kind != menu::MenuResult::Picked) return r.kind != menu::MenuResult::None;
     int cmd = r.command;
+    if (menuOwner == MenuOwner::Sort) {
+      int i = cmd - SortCommand;
+      if (i >= 0 && i < int(sizeof SortNames / sizeof *SortNames)) { browser.query.sort = Sort(i); browser.refresh(lib); browser.reveal(); }
+      return true;
+    }
     if (menuOwner == MenuOwner::Category) { if (cmd >= CategoryCommand && cmd < CategoryCommand + int(Category::Count)) sheet.meta.category = Category(cmd - CategoryCommand); return true; }
     if (menuOwner == MenuOwner::Folder) { if (cmd >= FolderCommand && cmd < FolderCommand + int(sheet.folders.size())) sheet.folder = cmd - FolderCommand; return true; }
     if (menuOwner == MenuOwner::Partner && mutation) {
@@ -324,9 +348,9 @@ private:
     case menus::Rename: if (e && e->source == Source::User && (menuEntry == current || audition(menuEntry))) openSave(true, true); break; // loads it, then the sheet overwrites it
     case menus::Delete: if (e && e->source == Source::User && hooks.remove) { hooks.remove(absolute(*e)); reload(); } break;
     case menus::ShowInExplorer: if (e && e->source == Source::User && hooks.reveal) hooks.reveal(absolute(*e)); break;
-    case menus::Init: if (hooks.init) hooks.init(); current = -1; break;
-    case menus::ImportFile: if (hooks.importFile) hooks.importFile(); break;
-    case menus::ImportDssi: if (hooks.importDssi) hooks.importDssi(); break;
+    case menus::Init: if (hooks.init) hooks.init(); current = browser.selected = -1; break;
+    case menus::ImportFile: imported(hooks.importFile); break;
+    case menus::ImportDssi: imported(hooks.importDssi); break;
     case menus::ExportFile: if (hooks.exportFile) hooks.exportFile(); break;
     default: break;
     }
