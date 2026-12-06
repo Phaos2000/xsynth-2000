@@ -63,7 +63,8 @@ void raster(){
 void readers(const std::filesystem::path&root){
  const auto&bank=xs::table::factoryBank();prototype::Bank original((root/"artifacts/continuation-review/reader/prepared.p8rd").string().c_str());
  prototype::Bank approved((root/"tests/reference/approved-ethereal.p8rd").string().c_str());
- check(bank.tables.size()==36,"factory table count");
+ std::ifstream header(root/"factory/rom/factory.xrom",std::ios::binary);uint8_t h[10]{};header.read(reinterpret_cast<char*>(h),10);
+ check(bank.tables.size()>=36&&bank.tables.size()==size_t(h[8]|h[9]<<8),"factory table count matches factory.xrom");
  check(bank.tables[20].id==20&&std::string(bank.tables[20].name.data())=="PAD ETHEREAL","existing ETHEREAL identity changed");
  check(bank.tables[35].id==35&&std::string(bank.tables[35].name.data())=="PAD ETHEREAL #2","appended ETHEREAL identity");
  std::ifstream f(root/"factory/rom/factory.xrom",std::ios::binary);std::vector<uint8_t>canonical{std::istreambuf_iterator<char>(f),{}};

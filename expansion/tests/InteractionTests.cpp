@@ -317,8 +317,9 @@ int main(int argc, char **argv) {
     check(destinationMenuChecks>0,"Grouped native destination menus were not inspected");
     std::cout<<"PASS "<<destinationMenuChecks<<" exhaustive grouped native destination menus; all46 leaves retain labels/commands/checkmarks\n";
     const auto romOrder=romMenu::order(table::factoryBank());
-    check(romOrder.size()==36,"Review changed factory menu inventory");
-    for(int i=0;i<36;++i){int expected=i<=20?i:i==21?35:i-1;
+    // The ROM grew past the original 36 tables; only PAD ETHEREAL #2 (id 35) moves, right after id 20.
+    check(romOrder.size()==table::factoryBank().tables.size()&&romOrder.size()>=36,"Review changed factory menu inventory");
+    for(int i=0;i<int(romOrder.size());++i){int expected=i<=20?i:i==21?35:i<=35?i-1:i;
       check(table::factoryBank().tables[romOrder[i]].id==expected,"ROM display adjacency changed unrelated identities/order");}
     // Explicit per-VCO family button is the only main-panel OSC/TABLE route.
     for(int percent:{100,125,150,200}){double scale=percent/100.;editor.resize(xs::NativeWidth*percent/100,568*percent/100);
