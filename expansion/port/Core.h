@@ -315,7 +315,8 @@ public:
       if (n > 20) {
         float target = float(440 * std::pow(2., (n - 69) / 12.));
         if (previousNote) {
-          pitch = glide * target + (1 - glide) * previousPitch;
+          // Glide along log pitch (phaos 2026-12-06), as in the expanded engine.
+          pitch = previousPitch > 0 ? float(previousPitch * std::pow(double(target) / previousPitch, double(glide))) : target;
           if (n != previousNote)
             phase[0] = phase[1] = 0;
         } else {

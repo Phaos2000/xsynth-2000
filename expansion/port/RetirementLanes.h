@@ -23,7 +23,7 @@
     }return true;
   }
   void advanceRetiredNote(Voice&v,float*env){
-    v.hz=v.glide?v.hz+v.glideRate*(v.targetHz-v.hz):v.targetHz;
+    v.hz=v.glide?glideStep(v.hz,v.targetHz,v.glideRate):v.targetHz;
     if(sampleControl||v.modSmoothing||v.control==0)control(v,lfoValue);
     for(int o=0;o<2;++o){v.waves[o].advance();v.engines[o].advance();}
     v.cross.advance();v.topology.advance();v.mix.advance();v.types.advance();v.slope.advance();advanceSecondary(v);

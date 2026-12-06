@@ -600,6 +600,10 @@ class Engine : public LegacyEngine {
     }
     return envelopeLegacy(v,index);
   }
+  // Glide moves along log pitch like analog portamento (phaos 2026-12-06): up and down slides
+  // take the same time. Snaps to the target within 0.002 cents so the steady state is exact.
+  static float glideStep(float hz,float target,float rate){if(hz==target||!(hz>0))return target;
+    float next=hz+hz*std::expm1(rate*std::log(target/hz));return std::abs(next-target)<=target*1.e-6f?target:next;}
   void control(Voice&v,float lfoSample){controlBase(v,lfoSample);secondaryControl(v);}
   // CPU cut 2026-12-04: with matrix routes active the full control evaluation
   // runs on the existing eight-sample ticks only; between ticks every routed
@@ -905,7 +909,7 @@ class Engine : public LegacyEngine {
     if(v.renderedSamples!=UINT32_MAX)++v.renderedSamples;
       if(!shared&&v.group>=0&&groups[v.group].noteShared&&sharedDirectionControl)groups[v.group].topologyDominant=topologyDominant(v);
       if(shared&&sharedDirectionControl){adoptSharedTopology(v,*shared);v.resonanceStrength=shared->resonanceStrength;v.resonanceStep=shared->resonanceStep;}
-      if(!shared){if(!freeze)v.hz=v.glide?v.hz+v.glideRate*(v.targetHz-v.hz):v.targetHz;
+      if(!shared){if(!freeze)v.hz=v.glide?glideStep(v.hz,v.targetHz,v.glideRate):v.targetHz;
       controlTick(v);
       for(int o=0;o<2;++o){v.waves[o].advance();v.engines[o].advance();}
       v.cross.advance();v.topology.advance();v.mix.advance();v.types.advance();v.slope.advance();advanceSecondary(v);
@@ -1125,7 +1129,7 @@ class Engine : public LegacyEngine {
   }
   void advanceSharedNote(Voice&v){
     if(sharedDirectionControl&&v.group>=0)groups[v.group].topologyDominant=topologyDominant(v);
-    if(!freeze)v.hz=v.glide?v.hz+v.glideRate*(v.targetHz-v.hz):v.targetHz;
+    if(!freeze)v.hz=v.glide?glideStep(v.hz,v.targetHz,v.glideRate):v.targetHz;
     controlTick(v);
     for(int o=0;o<2;++o){v.waves[o].advance();v.engines[o].advance();}
     v.cross.advance();v.topology.advance();v.mix.advance();v.types.advance();v.slope.advance();advanceSecondary(v);

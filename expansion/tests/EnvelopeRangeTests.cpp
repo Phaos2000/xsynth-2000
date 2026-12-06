@@ -54,6 +54,13 @@ namespace xs {struct DspValidationProbe {
   double lo=2,hi=-2;for(int n=0;n<48000*40;++n){e->next();if(n>=48000*38){double x=e->pool[0].eg[0].value;lo=std::min(lo,x);hi=std::max(hi,x);}}return hi-lo;}
  static void sustainFollow(){double linear=sustainSwing(0),exp=sustainSwing(1);std::cout<<"Sustain route swing LINEAR "<<linear<<" EXP "<<exp<<'\n';
   check(linear>.02&&exp>.9*linear,"EXP envelope does not follow the sustain route");}
+ // Glide runs in log pitch (phaos 2026-12-06): a two-octave slide reaches its midpoint at the same time up and down.
+ static int glideMidpoint(int from,int to){
+  auto e=std::make_unique<Engine>();e->state=defaults();e->state[VoiceMode]=0;e->state[GlideMode]=1./3;e->state[8]=.5;e->reset(48000);e->useExpandedPath();e->prepare();
+  e->note(from,true);for(int n=0;n<48000;++n)e->next();e->note(from,false);e->note(to,true);
+  double mid=440*std::exp2(((from+to)/2.-69)/12);for(int n=0;n<480000;++n){e->next();double hz=0;for(auto&v:e->pool)if(v.active&&v.gate&&v.note==to)hz=v.hz;if(!hz)continue;if(to>from?hz>=mid:hz<=mid)return n;}return -1;}
+ static void glide(){int up=glideMidpoint(33,57),down=glideMidpoint(57,33);std::cout<<"Glide midpoint samples up "<<up<<" down "<<down<<'\n';
+  check(up>0&&down>0&&std::abs(up-down)<=2,"Glide is not symmetric in pitch");}
  static void lifecycle(){
   size_t frames=0,cases=0;
   for(int sr:{44100,48000,96000})for(int mode=0;mode<3;++mode)for(int u:{0,3})for(int curve=0;curve<3;++curve)for(int loop=0;loop<3;++loop){
@@ -74,4 +81,4 @@ namespace xs {struct DspValidationProbe {
   std::cout<<"PASS "<<cases<<" lifecycle scenarios, "<<frames<<" stereo frames; dense full-pool release/pedal/steal; no render allocations/frees\n";
  }
 };}
-int main(){try{_mm_setcsr(_mm_getcsr()|0x8040);xs::DspValidationProbe::compatibility();xs::DspValidationProbe::transitions();xs::DspValidationProbe::lifecycle();xs::DspValidationProbe::sustainFollow();return 0;}catch(const std::exception&e){watching=false;std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}}
+int main(){try{_mm_setcsr(_mm_getcsr()|0x8040);xs::DspValidationProbe::compatibility();xs::DspValidationProbe::transitions();xs::DspValidationProbe::lifecycle();xs::DspValidationProbe::sustainFollow();xs::DspValidationProbe::glide();return 0;}catch(const std::exception&e){watching=false;std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}}
