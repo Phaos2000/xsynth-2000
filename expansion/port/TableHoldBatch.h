@@ -23,6 +23,14 @@ struct HoldBatch {
 
   return {heads,&t,chooseFrames(t,position,selection.frame),position,selection.gain,false};
  }
+ // Like read(), but wrapped[] reports every note cycle of a multi-cycle table (see Head::read).
+ template<int N> P8_INLINE static __m128 readCycle(Plan<N>&plan,int path,bool*wrapped,bool silent=false){
+  const int root=plan.heads[0]->selection.root();if(root==1)return read<N>(plan,path,wrapped,silent);
+  double before[N];for(int i=0;i<N;++i)before[i]=plan.heads[i]->phase[path];
+  __m128 result=read<N>(plan,path,wrapped,silent);
+  for(int i=0;i<N;++i)wrapped[i]=wrapped[i]||std::floor(before[i]*root)!=std::floor(plan.heads[i]->phase[path]*root);
+  return result;
+ }
  template<int N> P8_INLINE static __m128 read(Plan<N>&plan,int path,bool*wrapped,bool silent=false){
   static_assert(N==3||N==4);auto**h=plan.heads;const auto&t=*plan.table;
   auto a=_mm_add_pd(_mm_set_pd(h[1]->phase[path],h[0]->phase[path]),_mm_set_pd(h[1]->increment,h[0]->increment));

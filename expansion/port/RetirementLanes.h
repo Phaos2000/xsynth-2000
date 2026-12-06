@@ -64,7 +64,7 @@
     bool wa[N]{},wb[N]{};__m128 a,b;bool sync=path%2!=0,reversed=path/2!=0,skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
     auto one=_mm_set1_ps(1.f),zero=_mm_setzero_ps();
     auto read=[&](int o,__m128 frequency,__m128 phaseMod,bool*wrapped,bool silent=false){
-      return sourceKind[o]?table::MemberTableBatch::read<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
+      return sourceKind[o]?table::MemberTableBatch::readCycle<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
     };
     if(!reversed){a=read(0,hz1,zero,wa);
       if(sync)for(int i=0;i<N;++i)if(wa[i]){v[i]->phase[1]=0;v[i]->tables[1].sync(path);}

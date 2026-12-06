@@ -27,6 +27,14 @@ struct MemberTableBatch {
     auto left=_mm_load_ps(a);auto value=_mm_add_ps(left,_mm_mul_ps(_mm_load_ps(f),_mm_sub_ps(_mm_load_ps(b),left)));
     return select(_mm_load_ps(bits),left,value);
   }
+  // Like read(), but wrapped[] reports every note cycle of a multi-cycle table (see Head::read).
+  template<int N> static __m128 XS_MEMBER_VECTORCALL readCycle(Oscillator::Head**heads,int path,__m128 frequency,__m128 phaseMod,float position,double sr,bool*wrapped,const Oscillator::Head*prepared,bool silent=false){
+    const int root=heads[0]->selection.root();if(root==1)return read<N>(heads,path,frequency,phaseMod,position,sr,wrapped,prepared,silent);
+    double before[N];for(int i=0;i<N;++i)before[i]=heads[i]->phase[path];
+    __m128 result=read<N>(heads,path,frequency,phaseMod,position,sr,wrapped,prepared,silent);
+    for(int i=0;i<N;++i)wrapped[i]=wrapped[i]||std::floor(before[i]*root)!=std::floor(heads[i]->phase[path]*root);
+    return result;
+  }
   template<int N> static __m128 XS_MEMBER_VECTORCALL read(Oscillator::Head**heads,int path,__m128 frequency,__m128 phaseMod,float position,double sr,bool*wrapped,const Oscillator::Head*prepared,bool silent=false){
     alignas(16)float hz[4]{},pm[4]{};_mm_store_ps(hz,frequency);_mm_store_ps(pm,phaseMod);
     const auto&selection=heads[0]->selection;const auto&t=*selection.data;

@@ -927,7 +927,7 @@ class Engine : public LegacyEngine {
       for(int i=0;i<N;++i){std::copy_n(v[i]->topologyPhase[path].data(),2,v[i]->phase);v[i]->masterWrapped=v[i]->topologyWrapped[path];}
     bool wa[N]{},wb[N]{};__m128 a,b;bool sync=path%2!=0,reversed=path/2!=0,skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
     auto read=[&](int o,__m128 frequency,__m128 phaseMod,bool*wrapped,bool silent=false){
-      return sourceKind[o]?table::MemberTableBatch::read<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
+      return sourceKind[o]?table::MemberTableBatch::readCycle<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
     };
     if(!reversed){a=read(0,hz1,zero,wa);
       if(sync)for(int i=0;i<N;++i)if(wa[i]){v[i]->phase[1]=0;v[i]->tables[1].sync(path);}
@@ -997,12 +997,12 @@ class Engine : public LegacyEngine {
       if(blending&&weight==0)continue;
     bool wa[N]{},wb[N]{};__m128 a,b;bool sync=path%2!=0,reversed=path/2!=0,skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
 
-    if(!reversed){a=table::HoldBatch::read<N>(plans[0],path,wa);
+    if(!reversed){a=table::HoldBatch::readCycle<N>(plans[0],path,wa);
       if(sync)for(int i=0;i<N;++i)if(wa[i]){v[i]->tables[1].sync(path);}
-      b=table::HoldBatch::read<N>(plans[1],path,wb,skipB);
+      b=table::HoldBatch::readCycle<N>(plans[1],path,wb,skipB);
     }else{if(sync)for(int i=0;i<N;++i)if(v[i]->topologyWrapped[path]){v[i]->tables[1].sync(path);}
-      b=table::HoldBatch::read<N>(plans[1],path,wb,skipB);
-      a=table::HoldBatch::read<N>(plans[0],path,wa);
+      b=table::HoldBatch::readCycle<N>(plans[1],path,wb,skipB);
+      a=table::HoldBatch::readCycle<N>(plans[0],path,wa);
     }
 
       totalA=_mm_add_ps(totalA,_mm_mul_ps(_mm_set1_ps(weight),a));
@@ -1059,7 +1059,7 @@ class Engine : public LegacyEngine {
     bool wa[N]{},wb[N]{};__m128 a,b;bool sync=path%2!=0,reversed=path/2!=0,skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
     auto one=_mm_set1_ps(1.f),zero=_mm_setzero_ps();
     auto read=[&](int o,__m128 frequency,__m128 phaseMod,bool*wrapped,bool silent=false){
-      return sourceKind[o]?table::MemberTableBatch::read<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
+      return sourceKind[o]?table::MemberTableBatch::readCycle<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
     };
     if(!reversed){a=read(0,hz1,zero,wa);
       if(sync)for(int i=0;i<N;++i)if(wa[i]){v[i]->phase[1]=0;v[i]->tables[1].sync(path);}
