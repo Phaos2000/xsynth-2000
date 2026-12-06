@@ -196,9 +196,11 @@ public:
     const xs::table::Document* restoredAssets=nullptr;int assetOwner=-1;
     if(states.audioRestore(restored,restoredAssets,assetOwner)) {
       if(restored.applyParameters){engine.setAssets(factory,restoredAssets,assetOwner);for(int i=0;i<xs::Count;++i)if(!restored.preservePerformance || (i!=30&&i!=31&&i!=xs::AllNotesOff&&i!=xs::AllSoundsOff&&i!=xs::Pressure&&i!=xs::Sustain&&i!=xs::Sostenuto))engine.set(i,restored.value[i]);
-        morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);}
+        morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);
+        arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);
+        if(restoredAssets&&restoredAssets->arp)arp.restorePatch(*restoredAssets->arp,arpSlot);
+        else arp.restorePatch(xs::arp::Patch{},arpSlot);}
       else if(restoredAssets)engine.setMatrixTargets(restoredAssets->matrixTargets);
-      arp.panic();arpSlot=-1;
       stateGeneration=restored.generation;numericChanged=true;
     }
     xs::arp::Clock arpClock;arpClock.sampleRate=processSetup.sampleRate>0?processSetup.sampleRate:44100;

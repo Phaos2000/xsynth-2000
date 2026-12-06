@@ -80,6 +80,17 @@ struct Pattern {
   int len(int lane) const { int l = laneLen[lane] ? laneLen[lane] : length; return std::clamp(l, 1, MaxSteps); }
 };
 
+// Immutable preset data; the active slot is the separately saved ArpSlot host parameter.
+struct UserChordMemory {
+  uint8_t count = 0;
+  std::array<int8_t, chords::MaxNotes> intervals{};
+};
+struct Patch {
+  std::array<Pattern, 4> slots{};
+  std::array<UserChordMemory, UserChords> chords{};
+  bool keepSettings = false;
+};
+
 struct Settings {
   State state = State::Off;
   Order order = Order::Up;
@@ -151,6 +162,25 @@ class Engine {
   // Load a pattern (browser): applies its play settings unless keepSettings.
   void load(const Pattern &p) { pattern = p; applyPlay(); }
 
+  // Preset restore runs on audio with validated immutable data. No allocations.
+  // The host's PARM settings are authoritative; do not apply the pattern's play settings here.
+  void restorePatch(const Patch &saved, int activeSlot) {
+    slots = saved.slots; curSlot = std::clamp(activeSlot, 0, int(slots.size()) - 1);
+    pattern = slots[curSlot]; queuedSlot = -1; slotNow = false; keepSettings = saved.keepSettings;
+    for(int k = 0; k < UserChords; ++k)
+      setUserChord(k, saved.chords[k].intervals.data(), saved.chords[k].count);
+    dirty = true; panic();
+  }
+  // A snapshot includes unswitched edits to the currently playing pattern.
+  Patch patch() const {
+    Patch result; result.slots = slots; result.slots[curSlot] = pattern; result.keepSettings = keepSettings;
+    for(int k = 0; k < UserChords; ++k) {
+      result.chords[k].count = uint8_t(user[k].n);
+      std::copy_n(user[k].iv, user[k].n, result.chords[k].intervals.begin());
+    }
+    return result;
+  }
+
   // Panic (AllNotesOff, AllSoundsOff, setActive, setProcessing, preset load): applied at the start
   // of the next process() call, which releases everything and forgets all keys.
   void panic() { panicRequest = true; }
@@ -173,7 +203,7 @@ class Engine {
     if(k < 0 || k >= UserChords) return;
     n = std::clamp(n, 0, chords::MaxNotes);
     auto &u = user[k]; u = chords::Def{UserNames[k], chords::Group::Count, int8_t(n), {}};
-    for(int i = 0; i < n; ++i) u.iv[i] = int8_t(std::clamp<int>(iv[i], 0, 48));
+    for(int i = 0; i < n; ++i) u.iv[i] = int8_t(std::clamp<int>(iv[i], 0, 127));
     std::sort(u.iv, u.iv + n); dirty = true;
   }
   const chords::Def &userChord(int k) const { return user[std::clamp(k, 0, UserChords - 1)]; }

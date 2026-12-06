@@ -36,6 +36,19 @@ template<class D> bool restoreMorph(D&doc,uint16_t version,const uint8_t*p,size_
   else{(void)doc;(void)version;(void)p;(void)n;return false;}
 }
 
+// ARPS is sound-affecting: four immutable slot patterns, LEARN memory and keep-settings.
+template<class D,class=void> struct HasArp:std::false_type{};
+template<class D> struct HasArp<D,std::void_t<decltype(std::declval<const D&>().arp)>>:std::true_type{};
+inline constexpr uint16_t ArpChunkVersion=1;
+template<class D> void collectArp(const D&doc,std::vector<EditItem>&items){
+  if constexpr(HasArp<D>::value){if(doc.arp){auto p=encodePayload(*doc.arp);if(!p.empty())items.push_back({{'A','R','P','S'},ArpChunkVersion,true,0,std::move(p)});}}
+  else{(void)doc;(void)items;}
+}
+template<class D> bool restoreArp(D&doc,uint16_t version,const uint8_t*p,size_t n){
+  if constexpr(HasArp<D>::value){std::remove_cv_t<decltype(doc.arp)> out;if(!decodePayload(p,n,version,out))return false;doc.arp=std::move(out);return true;}
+  else{(void)doc;(void)version;(void)p;(void)n;return false;}
+}
+
 inline size_t editSize(const std::vector<const EditItem*>&items){size_t n=8;for(auto*i:items)n+=12+((i->payload.size()+3)&~size_t(3));return n;}
 // Builds the payload under `budget` bytes; returns {} when nothing is kept.
 // Throws only if essential items alone cannot fit (then the save must fail
@@ -55,7 +68,7 @@ inline std::vector<uint8_t> encodeEdit(std::vector<EditItem>items,size_t budget,
   return b;
 }
 template<class D> std::vector<EditItem> collectEdit(const D&doc){
-  std::vector<EditItem>items;collectMorph(doc,items);
+  std::vector<EditItem>items;collectMorph(doc,items);collectArp(doc,items);
   // DRAW: optional authoring data, first to go when space runs out.
   if(auto draw=encodeDraw(doc);!draw.empty())items.push_back({{'D','R','A','W'},1,false,100,std::move(draw)});
   return items;
@@ -65,12 +78,13 @@ template<class D> std::vector<EditItem> collectEdit(const D&doc){
 // ignores the container. Invalid sub-chunks are dropped individually.
 template<class D> bool decodeEdit(const uint8_t*p,size_t n,D&doc){
   if(n<8||u32(p)!=EditVersion)return false;uint32_t count=u32(p+4);if(count>64)return false;
-  size_t at=8;bool drawSeen=false,morphSeen=false;
+  size_t at=8;bool drawSeen=false,morphSeen=false,arpSeen=false;
   for(uint32_t c=0;c<count;++c){
     if(n-at<12)return false;const uint8_t*type=p+at;uint16_t version=uint16_t(p[at+4]|(p[at+5]<<8));size_t len=u32(p+at+8);at+=12;
     if(len>n-at)return false;const uint8_t*q=p+at;
     if(!std::memcmp(type,"DRAW",4)&&version==1&&!drawSeen){drawSeen=true;std::vector<uint8_t>v(q,q+len);if(!decodeDraw(v,doc))doc.draw.reset();}
     else if(!std::memcmp(type,"MRPH",4)&&!morphSeen){morphSeen=true;restoreMorph(doc,version,q,len);}
+    else if(!std::memcmp(type,"ARPS",4)&&!arpSeen){arpSeen=true;restoreArp(doc,version,q,len);}
     at+=len;while(at%4){if(at>=n||p[at]!=0)return false;++at;}
   }
   return at==n;

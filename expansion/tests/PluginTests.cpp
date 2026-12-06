@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Exercise the built VST3 through its public interfaces.
 #define NOMINMAX
 #include "Core.h"
+#include "ArpState.h"
 #include "ProtectState.h"
 #include <deque>
 #include "ProductIdentity.h"
@@ -345,6 +346,45 @@ int main(int argc, char **argv) {
       processor->setProcessing(false);component->setActive(false);
     }
     std::cout<<"PASS live VST3 modifier destination handoff, LFMX state save and same-block host automation precedence\n";
+    { // ARPS: the public host state restores the selected pattern immediately, without disturbing PARM.
+      MemoryStream prior; check(component->getState(&prior) == kResultOk, "save state before ARPS test");
+      auto fixture=xs::defaults(); fixture[27]=1.; fixture[xs::ArpState]=.5;
+      xs::table::Document document;
+      auto arpPatch=std::make_shared<xs::arp::Patch>();
+      for(auto &step:arpPatch->slots[1].steps) step.on=false;
+      arpPatch->chords[7]={2,{0,127}};
+      document.arp=arpPatch;
+      const auto expected=xs::arp::state::encode(*arpPatch);
+      auto renderSlot=[&](int slot) {
+        fixture[xs::ArpSlot]=slot/3.;
+        auto bytes=xs::protect::encodeHost(fixture,document,false);
+        MemoryStream input(bytes.data(),bytes.size());
+        check(component->setState(&input)==kResultOk,"restore host ARPS");
+        check(component->setActive(true)==kResultOk && processor->setProcessing(true)==kResultOk,"activate ARPS");
+        float l[64]{},r[64]{};float *channels[]={l,r};
+        AudioBusBuffers output{};output.numChannels=2;output.channelBuffers32=channels;
+        double sum=0.;
+        for(int offset=0;offset<4096;offset+=64){
+          EventList notes;Event e{};e.type=Event::kNoteOnEvent;e.noteOn.pitch=60;e.noteOn.velocity=1.;
+          if(offset==0)notes.addEvent(e);
+          ProcessData data{};data.processMode=kOffline;data.symbolicSampleSize=kSample32;
+          data.numSamples=64;data.numOutputs=1;data.outputs=&output;data.inputEvents=&notes;
+          check(processor->process(data)==kResultOk,"process restored ARPS");
+          for(float v:l)sum+=double(v)*v;
+        }
+        processor->setProcessing(false);component->setActive(false);
+        MemoryStream after;check(component->getState(&after)==kResultOk,"save host ARPS");
+        xs::State actual{};xs::table::Document assets;
+        check(xs::decodeDocument(reinterpret_cast<const uint8_t*>(after.getData()),after.getSize(),actual,assets)
+          && actual[xs::ArpSlot]==fixture[xs::ArpSlot] && assets.arp
+          && xs::arp::state::encode(*assets.arp)==expected,"host ARPS changed after playback");
+        return sum;
+      };
+      check(renderSlot(1)==0. && renderSlot(2)>0.,"restored inactive/active ARPS slots must produce different playback");
+      prior.seek(0,IBStream::kIBSeekSet,nullptr);
+      check(component->setState(&prior)==kResultOk,"restore state after ARPS test");
+      std::cout<<"PASS host ARPS state, selected slot playback and roundtrip\n";
+    }
     auto view = controller->createView(ViewType::kEditor);
     check(view != nullptr, "editor interface");
     EditHandler handler;
