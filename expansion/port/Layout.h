@@ -166,7 +166,8 @@ inline unsigned modulationRoutes(const State &s,int id) {
   int k=matrixId(slot);
   int destination=routeDestination(s,slot);
   if(effectiveSource(s,slot) && s[k+2]!=.5 &&
-      (DestinationParams[destination]==(id==Division?4:id) || (destination==11 && id==6)))mask|=1u<<slot;
+      (destination>=DestinationCount?routeTargetParam(destination)==(lfoBase(id)==Division?id-8:id):
+       DestinationParams[destination]==(id==Division?4:id) || (destination==11 && id==6)))mask|=1u<<slot;
  }
  return mask;
 }

@@ -120,6 +120,8 @@ class Engine : public LegacyEngine {
   float lfoIncrement=0,lfoIncrementStep=0,lfoFactor=1;
   struct Route {int source=0,destination=0;float amount=0;};
   std::array<Route,12> activeRoutes{};
+  // Routes to LFO2..4 Rate/Phase/Polarity: global targets, averaged over sounding notes.
+  std::array<Route,12> lfoRoutes{};int lfoRouteCount=0;
   int routeCount=0;
   uint64_t routeDestinations=0;
   bool routesDirty=true, lfoRateRouted=false,lfoFeedbackMayExist=true;
@@ -148,6 +150,20 @@ class Engine : public LegacyEngine {
     if(renderer==2){phase=std::floor(oscillator::wrap(phase)*32)/32;if(wave==5)return phase<std::clamp(oscillator::pulseDuty(shape),1.f/32,31.f/32)?1.f:-1.f;}
     float sample=raw(phase,wave,shape);return renderer==1?oscillator::clean(phase,delta,wave,shape,sample):sample;
   }
+  // CLEAN hard sync restarts the slave where the master's cycle really ended
+  // inside the sample, not on the sample grid (grid restarts add pitch jitter and
+  // ~10 dB more aliasing). Returns the slave's phase before this sample's advance.
+  // CLASSIC, table slaves and through-zero FM keep the grid restart (0).
+  // late: the master wrapped one sample earlier (2 > 1 direction).
+  float syncPhase(int root,double masterPhase,float masterHz,float slaveHz,bool late)const{
+    if(engineKind[1]!=1||sourceKind[1])return 0;
+    float md=masterHz*invSr,sd=slaveHz*invSr;if(!(md>0)||!(sd>0))return 0;
+    double cycle=masterPhase*root;cycle-=std::floor(cycle);
+    // Floor keeps (since-1)*sd+sd from rounding below zero (a full-cycle wrap).
+    float since=std::clamp(float(cycle)/md,1e-4f,1.f);
+    return late?since*sd:(since-1)*sd;
+  }
+  int masterRoot(const table::Oscillator&o)const{return sourceKind[0]&&o.ready?(o.active?o.target:o.current).selection.root():1;}
   float oscillator(Voice &v,int o,float hz,float phaseMod,float shape,bool &wrapped,int path=0,bool silent=false,const Voice*noteState=nullptr) {
     int source=sourceKind[o];auto&reader=v.tables[o];
     if(source||reader.ready){
@@ -297,12 +313,13 @@ class Engine : public LegacyEngine {
     eg2Policy=discrete(Eg2Sync,state[Eg2Sync]);eg2Division=discrete(Eg2Rate,state[Eg2Rate]);
     loopKind=discrete(Loop2,state[Loop2]);lfoKind=discrete(26,state[26]);randomKind=discrete(LfoRandom,state[LfoRandom]);phaseKind=discrete(LfoPhase,state[LfoPhase]);
     if(routesDirty) {
-      routeCount=0;routeDestinations=0;lfoRateRouted=false;
+      routeCount=0;routeDestinations=0;lfoRateRouted=false;lfoRouteCount=0;
       for(int i=0;i<MatrixSlots;++i) {
         int id=matrixId(i),source=effectiveSource(state,i);
         float amount=float(state[id+2]*2-1);
         if(source && amount!=0) {
           int destination=routeDestination(state,i);
+          if(destination>=DestinationCount){lfoRoutes[lfoRouteCount++]={source,destination,amount};continue;}
           activeRoutes[routeCount++]={source,destination,amount};
           routeDestinations|=uint64_t(1)<<destination;
           if(destination==10)lfoRateRouted=true;
@@ -348,6 +365,14 @@ class Engine : public LegacyEngine {
  std::array<LfoRuntime,3> extraLfos{};
  std::array<float,4> lfoValues{};
  std::array<float,3> extraLfoRates{.1f,.1f,.1f};
+  // One matrix source for one note, as the per-voice control pass computes it.
+  float routeSource(const Voice&v,int source)const{
+    float sensitivity0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],sensitivity1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
+    switch(source){case 1:return lfoValues[0];case 2:return float(v.eg[0].value*(1-sensitivity0+sensitivity0*v.velocity));
+      case 3:return float(v.eg[1].value*(1-sensitivity1+sensitivity1*v.velocity));case 4:return v.velocity;case 5:return (v.note-60)/36.f;
+      case 6:return float(state[31]);case 7:return float(state[Pressure]);case 8:return float(state[30]*2-1);case 9:return v.random;case 10:return 1;
+      default:return source>=11&&source<=13?lfoValues[source-10]:0;}
+  }
  float lfo(int index=0) {
  auto &runtime=extraLfos[index?index-1:0];
  auto &randomSeed=index?runtime.seed:firstLfoSeed;
@@ -384,7 +409,14 @@ class Engine : public LegacyEngine {
         lfoFeedbackMayExist=pendingFeedback;
       }
     }
-    if(index){rateMod=phaseMod=polarityMod=0;count=0;}
+    if(index){rateMod=phaseMod=polarityMod=0;count=0;
+      bool targeted=false;for(int r=0;r<lfoRouteCount;++r)targeted|=lfoTargetIndex(lfoRoutes[r].destination)==index;
+      if(targeted)for(int i=0;i<renderEnd();++i)if(auto&v=pool[i];v.active&&!v.retiring){const auto&note=v.group>=0&&groups[v.group].noteShared?pool[v.group*groupSize]:v;
+        for(int r=0;r<lfoRouteCount;++r){const auto&route=lfoRoutes[r];if(lfoTargetIndex(route.destination)!=index)continue;
+          float value=routeSource(note,route.source)*route.amount;int base=lfoTargetBase(route.destination);(base==10?rateMod:base==26?phaseMod:polarityMod)+=value;}
+        ++count;}
+      if(count){rateMod=std::clamp(rateMod/count,-4.f,4.f)*count;phaseMod=std::clamp(phaseMod/count,-4.f,4.f)*count;polarityMod=std::clamp(polarityMod/count,-4.f,4.f)*count;}
+    }
     if(count){rateMod/=count;phaseMod/=count;polarityMod/=count;}
     lfoFactor=rateMod!=0?std::exp2(std::clamp(rateMod,-4.f,4.f)*4):1.f;
     int phase=stableChoice(float(valueFor(5))+phaseMod,2,effectivePhase);
@@ -725,9 +757,9 @@ class Engine : public LegacyEngine {
       auto oscillators=[&](Voice &path,bool reversed,bool sync,float &a,float &b,int t){
         bool wa=false,wb=false;
         bool skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
-        if(!reversed){a=oscillator(path,0,hz1,0,shape1,wa,t,false,&note);if(sync&&wa){path.phase[1]=0;path.tables[1].sync(t);}
+        if(!reversed){a=oscillator(path,0,hz1,0,shape1,wa,t,false,&note);if(sync&&wa){path.phase[1]=syncPhase(masterRoot(path.tables[0]),path.phase[0],hz1,hz2*(1+fm*a),false);path.tables[1].sync(t);}
           b=oscillator(path,1,hz2*(1+fm*a),pm*a,shape2,wb,t,skipB,&note);
-        }else{if(sync&&path.masterWrapped){path.phase[1]=0;path.tables[1].sync(t);}b=oscillator(path,1,hz2,0,shape2,wb,t,skipB,&note);
+        }else{if(sync&&path.masterWrapped){path.phase[1]=syncPhase(masterRoot(path.tables[0]),path.phase[0],hz1,hz2,true);path.tables[1].sync(t);}b=oscillator(path,1,hz2,0,shape2,wb,t,skipB,&note);
           a=oscillator(path,0,hz1*(1+fm*b),pm*b,shape1,wa,t,false,&note);}
         path.masterWrapped=wa;
       };
@@ -909,12 +941,12 @@ class Engine : public LegacyEngine {
       for(int i=0;i<N;++i){std::copy_n(v[i]->topologyPhase[path].data(),2,v[i]->phase);v[i]->masterWrapped=v[i]->topologyWrapped[path];}
     bool wa[N]{},wb[N]{};__m128 a,b;bool sync=path%2!=0,reversed=path/2!=0,skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
     auto read=[&](int o,__m128 frequency,__m128 phaseMod,bool*wrapped,bool silent=false){
-      return sourceKind[o]?table::MemberTableBatch::read<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
+      return sourceKind[o]?table::MemberTableBatch::readCycle<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
     };
     if(!reversed){a=read(0,hz1,zero,wa);
-      if(sync)for(int i=0;i<N;++i)if(wa[i]){v[i]->phase[1]=0;v[i]->tables[1].sync(path);}
+      if(sync){alignas(16)float f1[4],f2[4],av[4];_mm_store_ps(f1,hz1);_mm_store_ps(f2,hz2);_mm_store_ps(av,a);for(int i=0;i<N;++i)if(wa[i]){v[i]->phase[1]=syncPhase(sourceKind[0]?head[0][i]->selection.root():1,sourceKind[0]?head[0][i]->phase[path]:v[i]->phase[0],f1[i],f2[i]*(1+fm*av[i]),false);v[i]->tables[1].sync(path);}}
       b=read(1,_mm_mul_ps(hz2,_mm_add_ps(one,_mm_mul_ps(_mm_set1_ps(fm),a))),_mm_mul_ps(_mm_set1_ps(pm),a),wb,skipB);
-    }else{if(sync)for(int i=0;i<N;++i)if(v[i]->topologyWrapped[path]){v[i]->phase[1]=0;v[i]->tables[1].sync(path);}
+    }else{if(sync){alignas(16)float f1[4],f2[4];_mm_store_ps(f1,hz1);_mm_store_ps(f2,hz2);for(int i=0;i<N;++i)if(v[i]->topologyWrapped[path]){v[i]->phase[1]=syncPhase(sourceKind[0]?head[0][i]->selection.root():1,sourceKind[0]?head[0][i]->phase[path]:v[i]->phase[0],f1[i],f2[i],true);v[i]->tables[1].sync(path);}}
       b=read(1,hz2,zero,wb,skipB);
       a=read(0,_mm_mul_ps(hz1,_mm_add_ps(one,_mm_mul_ps(_mm_set1_ps(fm),b))),_mm_mul_ps(_mm_set1_ps(pm),b),wa);
     }
@@ -979,12 +1011,12 @@ class Engine : public LegacyEngine {
       if(blending&&weight==0)continue;
     bool wa[N]{},wb[N]{};__m128 a,b;bool sync=path%2!=0,reversed=path/2!=0,skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
 
-    if(!reversed){a=table::HoldBatch::read<N>(plans[0],path,wa);
+    if(!reversed){a=table::HoldBatch::readCycle<N>(plans[0],path,wa);
       if(sync)for(int i=0;i<N;++i)if(wa[i]){v[i]->tables[1].sync(path);}
-      b=table::HoldBatch::read<N>(plans[1],path,wb,skipB);
+      b=table::HoldBatch::readCycle<N>(plans[1],path,wb,skipB);
     }else{if(sync)for(int i=0;i<N;++i)if(v[i]->topologyWrapped[path]){v[i]->tables[1].sync(path);}
-      b=table::HoldBatch::read<N>(plans[1],path,wb,skipB);
-      a=table::HoldBatch::read<N>(plans[0],path,wa);
+      b=table::HoldBatch::readCycle<N>(plans[1],path,wb,skipB);
+      a=table::HoldBatch::readCycle<N>(plans[0],path,wa);
     }
 
       totalA=_mm_add_ps(totalA,_mm_mul_ps(_mm_set1_ps(weight),a));
@@ -1041,12 +1073,12 @@ class Engine : public LegacyEngine {
     bool wa[N]{},wb[N]{};__m128 a,b;bool sync=path%2!=0,reversed=path/2!=0,skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
     auto one=_mm_set1_ps(1.f),zero=_mm_setzero_ps();
     auto read=[&](int o,__m128 frequency,__m128 phaseMod,bool*wrapped,bool silent=false){
-      return sourceKind[o]?table::MemberTableBatch::read<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
+      return sourceKind[o]?table::MemberTableBatch::readCycle<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
     };
     if(!reversed){a=read(0,hz1,zero,wa);
-      if(sync)for(int i=0;i<N;++i)if(wa[i]){v[i]->phase[1]=0;v[i]->tables[1].sync(path);}
+      if(sync){alignas(16)float f1[4],f2[4],av[4];_mm_store_ps(f1,hz1);_mm_store_ps(f2,hz2);_mm_store_ps(av,a);for(int i=0;i<N;++i)if(wa[i]){v[i]->phase[1]=syncPhase(sourceKind[0]?head[0][i]->selection.root():1,sourceKind[0]?head[0][i]->phase[path]:v[i]->phase[0],f1[i],f2[i]*(1+fm*av[i]),false);v[i]->tables[1].sync(path);}}
       b=read(1,_mm_mul_ps(hz2,_mm_add_ps(one,_mm_mul_ps(_mm_set1_ps(fm),a))),_mm_mul_ps(_mm_set1_ps(pm),a),wb,skipB);
-    }else{if(sync)for(int i=0;i<N;++i)if(v[i]->topologyWrapped[path]){v[i]->phase[1]=0;v[i]->tables[1].sync(path);}
+    }else{if(sync){alignas(16)float f1[4],f2[4];_mm_store_ps(f1,hz1);_mm_store_ps(f2,hz2);for(int i=0;i<N;++i)if(v[i]->topologyWrapped[path]){v[i]->phase[1]=syncPhase(sourceKind[0]?head[0][i]->selection.root():1,sourceKind[0]?head[0][i]->phase[path]:v[i]->phase[0],f1[i],f2[i],true);v[i]->tables[1].sync(path);}}
       b=read(1,hz2,zero,wb,skipB);
       a=read(0,_mm_mul_ps(hz1,_mm_add_ps(one,_mm_mul_ps(_mm_set1_ps(fm),b))),_mm_mul_ps(_mm_set1_ps(pm),b),wa);
     }

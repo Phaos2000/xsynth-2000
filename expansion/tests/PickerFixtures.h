@@ -15,16 +15,16 @@ inline int expectedDestination=-1,destinationMenuChecks=0;
 inline void verifyDestinationMenu(HMENU menu,int current){
   const char* roots[]={"VCO1","XMOD","VCO2","Mixer","Filter","LFO","EG1 (VCA)","EG2","Voice"};
   check(GetMenuItemCount(menu)==9,"Destination module category count");
-  bool seen[xs::DestinationCount]{};int leaves=0,checked=0;
+  bool seen[xs::RouteDestinationCount]{};int leaves=0,checked=0;
   auto items=[&](HMENU child,int root,bool filterB){
     check(child&&GetMenuItemCount(child)>0,"Empty destination module");
     for(int i=0;i<GetMenuItemCount(child);++i){int id=int(GetMenuItemID(child,i))-1;char label[96]{};
-      check(id>=0&&id<xs::DestinationCount&&!seen[id]&&!GetSubMenu(child,i),"Destination missing/duplicate/invalid command");
+      check(id>=0&&id<xs::RouteDestinationCount&&!seen[id]&&!GetSubMenu(child,i),"Destination missing/duplicate/invalid command");
       seen[id]=true;++leaves;GetMenuStringA(child,i,label,sizeof label,MF_BYPOSITION);
       check(std::string(label)==xs::Destinations[id],"Destination label/identity changed");
       bool selected=bool(GetMenuState(child,i,MF_BYPOSITION)&MF_CHECKED);checked+=selected;
       check(selected==(id==current),"Grouped destination checkmark mismatch");
-      std::string text=label;int category=text.rfind("VCO1 ",0)==0?0:text.rfind("XMOD ",0)==0?1:text.rfind("VCO2 ",0)==0?2:text.rfind("Mixer ",0)==0?3:text.rfind("VCF ",0)==0?4:text.rfind("LFO ",0)==0?5:text.rfind("EG1 ",0)==0?6:text.rfind("EG2 ",0)==0?7:8;
+      std::string text=label;int category=text.rfind("VCO1 ",0)==0?0:text.rfind("XMOD ",0)==0?1:text.rfind("VCO2 ",0)==0?2:text.rfind("Mixer ",0)==0?3:text.rfind("VCF ",0)==0?4:text.rfind("LFO",0)==0?5:text.rfind("EG1 ",0)==0?6:text.rfind("EG2 ",0)==0?7:8;
       check(category==root,"Destination is in the wrong module category");
       if(root==4)check((text.rfind("VCF B ",0)==0)==filterB,"Filter A/B category mismatch");
     }
@@ -35,7 +35,7 @@ inline void verifyDestinationMenu(HMENU menu,int current){
       for(int f=0;f<2;++f){GetMenuStringA(child,f,label,sizeof label,MF_BYPOSITION);check(std::string(label)==(f?"B":"A"),"Filter A/B submenu label");items(GetSubMenu(child,f),root,f!=0);}
     }else items(child,root,false);
   }
-  check(leaves==xs::DestinationCount&&checked==1,"Grouped destinations not exhaustive/unique");++destinationMenuChecks;
+  check(leaves==xs::RouteDestinationCount&&checked==1,"Grouped destinations not exhaustive/unique");++destinationMenuChecks;
 }
 inline std::vector<std::string> expectedVcoLabels;
 inline bool expectFileError=false;

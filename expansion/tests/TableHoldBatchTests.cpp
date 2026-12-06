@@ -21,7 +21,7 @@ template<int N>size_t test(){
     if(run%11==0){const double edge[]={0,std::nextafter(1.,0.),.5,1.,-1.,-0.};for(int path=0;path<4;++path)vector[lane].phase[path]=reference[lane].phase[path]=edge[(run+lane+path)%6];}
    }
    auto vp=table::HoldBatch::prepare<N>(v,_mm_load_ps(hz),position,sr);
-   for(int path:{1,3}){bool vw[N]{};_mm_store_ps(vo,table::HoldBatch::read<N>(vp,path,vw,silent));
+   for(int path:{1,3}){bool vw[N]{};_mm_store_ps(vo,table::HoldBatch::readCycle<N>(vp,path,vw,silent));
     for(int lane=0;lane<N;++lane){bool rw=false;auto expected=reference[lane].read(path,hz[lane],0,position,.5f,sr,rw,[](float,float,int,float,int){return 0.f;},silent);
      check(same(expected,vo[lane]),"HOLD batch sample differs");
      check(vw[lane]==rw,"wrapped flag differs");

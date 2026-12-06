@@ -35,9 +35,41 @@ struct Baked : Resynthesized {
   int roughFrames=0;        // frames whose cycles do not repeat cleanly
   double outputPeakDb=-120;
   std::string bakeNote;     // e.g. "C3 PLAYED, C3 - 130.8 HZ DETECTED"
+  // COMPARE (§12.9): log-spectral distance per frame between the table and the
+  // live render at that frame's time, over the harmonics within 60 dB of the
+  // loudest. 0 dB = identical harmonic levels.
+  std::vector<double>differenceDb;double meanDifferenceDb=0,worstDifferenceDb=0;int worstFrame=0;
 };
 
 namespace bake {
+// Harmonic peak amplitudes of the live render around time c (Hann window over 4
+// periods of the local pitch) and of a table frame (exact DFT bins).
+inline std::vector<double> liveHarmonics(const std::vector<float>&x,double rate,double c,double hz,int H){
+  int n=int(std::lround(4*rate/hz)),start=int(std::lround(c*rate))-n/2;std::vector<double>a(size_t(H)+1,0.);
+  if(start<0)start=0;if(start+n>int(x.size()))start=int(x.size())-n;if(start<0||n<8)return a;
+  const double tau=6.283185307179586476925286766559;double wsum=0;for(int i=0;i<n;++i)wsum+=.5-.5*std::cos(tau*i/n);
+  for(int k=1;k<=H;++k){double re=0,im=0,w=tau*k*hz/rate;for(int i=0;i<n;++i){double h=.5-.5*std::cos(tau*i/n),v=x[size_t(start+i)]*h;re+=v*std::cos(w*i);im-=v*std::sin(w*i);}
+    a[size_t(k)]=2*std::hypot(re,im)/wsum;}
+  return a;
+}
+inline void compare(Baked&b,const std::vector<float>&mono,double rate){
+  const auto&t=b.track;const int M=b.length;b.differenceDb.assign(size_t(b.frames),0.);if(t.times.empty())return;
+  double span=(b.regionEnd-b.regionStart)/std::max(1,b.frames),sum=0;b.worstDifferenceDb=0;
+  for(int f=0;f<b.frames;++f){double c=b.regionStart+(f+.5)*span;size_t h=0;double best=1e9;
+    for(size_t i=0;i<t.times.size();++i){double d=std::abs(t.times[i]-c);if(d<best){best=d;h=i;}}
+    double hz=t.hz[h];if(!(hz>0))continue;int H=std::clamp(int(.45*rate/hz),1,std::min(64,M/2-1));
+    auto live=liveHarmonics(mono,rate,c,hz,H);
+    std::vector<convert::Complex>X(b.samples.begin()+ptrdiff_t(size_t(f)*M),b.samples.begin()+ptrdiff_t(size_t(f+1)*M));convert::fft(X,false);
+    // Table levels are normalized; match overall gain first, then compare shapes.
+    std::vector<double>tab(size_t(H)+1);double lp=0,tp=0;for(int k=1;k<=H;++k){tab[size_t(k)]=2*std::abs(X[size_t(k)])/M;lp=std::max(lp,live[size_t(k)]);tp=std::max(tp,tab[size_t(k)]);}
+    if(!(lp>0&&tp>0))continue;double gainNum=0,gainDen=0;
+    for(int k=1;k<=H;++k){gainNum+=live[size_t(k)]*tab[size_t(k)];gainDen+=tab[size_t(k)]*tab[size_t(k)];}double g=gainNum/gainDen;
+    double e=0;int n=0;const double floorLive=lp*1e-3;
+    for(int k=1;k<=H;++k){if(live[size_t(k)]<floorLive&&tab[size_t(k)]*g<floorLive)continue;
+      double d=20*std::log10(std::max(live[size_t(k)],floorLive)/std::max(tab[size_t(k)]*g,floorLive));e+=d*d;++n;}
+    double lsd=n?std::sqrt(e/n):0;b.differenceDb[size_t(f)]=lsd;sum+=lsd;if(lsd>b.worstDifferenceDb){b.worstDifferenceDb=lsd;b.worstFrame=f;}}
+  b.meanDifferenceDb=b.frames?sum/b.frames:0;
+}
 // Controls that are performance gestures, not part of the sound: left at
 // their neutral reset values (§14 item 3).
 // Engines with the offline capture tap (ExpandedEngine.h capture-tap patch).
@@ -86,6 +118,7 @@ inline Baked bakePatch(const State&patch,const Document&users,const BakeOptions&
   for(int f=0;f<b.frames;++f){double a=b.regionStart+f*span,e=a+span,sum=0;int n=0;
     for(size_t h=0;h<t.times.size();++h)if(t.times[h]>=a&&t.times[h]<e){sum+=t.clarity[h];++n;}
     if(n&&sum/n<.9)++b.roughFrames;}
+  bake::compare(b,mono,o.rate);
   b.bakeNote=resynth::noteName(440*std::exp2((o.note-69)/12.))+" PLAYED, "+b.note+" DETECTED";
   if(b.roughFrames)b.details+="; "+std::to_string(b.roughFrames)+" frame"+(b.roughFrames==1?" does":"s do")+" not repeat cleanly (detuned voices, noise or effects)";
   return b;

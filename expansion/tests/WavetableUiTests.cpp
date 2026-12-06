@@ -72,6 +72,10 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
    SendMessageW(programmer,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x0,y));SendMessageW(programmer,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(x1,y));SendMessageW(programmer,WM_LBUTTONUP,0,MAKELPARAM(x1,y));}
   check(!IsWindowEnabled(GetDlgItem(programmer,64)),"region drag re-analyzes");
   check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,64))!=FALSE;}),"region re-analysis not ready");
+  {auto prior=assets.slots[0];check(IsWindowEnabled(GetDlgItem(programmer,66))!=FALSE,"IMPORT NOISE not offered for a recording");
+   SendMessageW(programmer,WM_COMMAND,66,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"noise import not published");
+   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->name.rfind("NOISE",0)==0,"noise table shape/name");
+   check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,64))!=FALSE;}),"recording closed after the noise import");before=assets.slots[0];}
   SendMessageW(programmer,WM_COMMAND,64,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=before;}),"recording import not published");
   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"recording became 16 x 2048");
   // The selection persists for the next file but grid imports ignore it.
@@ -82,8 +86,15 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
   HWND bakeFrames=GetDlgItem(programmer,72);SendMessageW(bakeFrames,CB_SETCURSEL,1,0);
   SendMessageW(programmer,WM_COMMAND,79,0);check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"bake not ready");
   check(state==patchBefore&&assets.slots[0]==before,"bake changed the patch or assets before STORE");
+  check(IsWindowEnabled(GetDlgItem(programmer,83))!=FALSE,"COMPARE not offered after a timeline bake");SendMessageW(programmer,WM_COMMAND,83,0);UpdateWindow(programmer);SendMessageW(programmer,WM_COMMAND,83,0);
   SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=before;}),"bake not stored");
   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"bake became 16 x 2048");
+  // KEYFRAMES: ADD PANEL three times with different waves, BAKE, STORE.
+  {HWND mode=GetDlgItem(programmer,82);SendMessageW(mode,CB_SETCURSEL,3,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
+   state[24]=0;SendMessageW(programmer,WM_COMMAND,77,0);SendMessageW(programmer,WM_COMMAND,78,0);state[24]=.8;SendMessageW(programmer,WM_COMMAND,77,0);   // panel, recording, panel
+   auto prior=assets.slots[0];SendMessageW(programmer,WM_COMMAND,79,0);check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"keyframes not ready");
+   SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"keyframes not stored");
+   check(assets.slots[0]->playback.frames==16,"keyframes became 16 frames");SendMessageW(programmer,WM_COMMAND,80,0);SendMessageW(programmer,WM_COMMAND,80,0);state[24]=0;}
   // A TO B (WAVE): SET A from the panel, change the wave, SET B, BAKE, STORE.
   HWND mode=GetDlgItem(programmer,82);SendMessageW(mode,CB_SETCURSEL,1,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
   check(IsWindowEnabled(GetDlgItem(programmer,77))&&!IsWindowEnabled(GetDlgItem(programmer,71)),"A/B buttons on, TIME off");

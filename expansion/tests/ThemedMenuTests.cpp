@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Themed menu: grid layout, placement inside the window, mouse/keyboard,
 // submenus, and the ≡ "changed from default" rule. No Windows.
 #include "ThemedMenu.h"
+#include "ModuleMenus.h"
 #include <iostream>
 using namespace xs::menu; 
 static int failures = 0;
@@ -63,6 +64,8 @@ int main() {
   drawMenu(p, xs::presets::Palette{}, s); check(!p.outside && p.texts > 5, "menus draw inside the window");
   // Icon
   auto box = iconBox(200, 11); check(box.x == 204 && box.w == 16 && box.h == 16 && box.y + box.h / 2 == 11, "≡ icon 4 px after the label, centred on the header");
+  // Module menu contents build against this API for every panel that has one.
+  { auto s = xs::defaults(); for (int panel = 0; panel < 12; ++panel) if (hasModuleMenu(panel)) check(!moduleMenu(panel, s, true).empty(), "module menu is empty"); }
   if (failures) { std::cerr << failures << " failure(s)\n"; return 1; }
   std::cout << "themed menu tests passed\n"; return 0;
 }

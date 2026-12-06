@@ -63,7 +63,7 @@ template<int N> void tables(){
     table::Oscillator::Head actual[N],reference[N],*lanes[N];for(int lane=0;lane<N;++lane){actual[lane].assign(selection);for(int p=0;p<4;++p)actual[lane].phase[p]=unit();reference[lane]=actual[lane];lanes[lane]=&actual[lane];}
     for(int run=0;run<1024;++run){alignas(16)float hz[4]{},pm[4]{},output[4]{};int path=run%4;double sr=run%4==0?44100:run%4==1?48000:run%4==2?96000:192000;float position=unit();bool silent=run%17==0,wrapped[N]{};
       for(int lane=0;lane<N;++lane){hz[lane]=(unit()-.2f)*120000;pm[lane]=20*(unit()-.5f);if(run%7==0)hz[lane]=0;if(run%11==0){hz[lane]=440;pm[lane]=0;}}
-      auto packed=table::MemberTableBatch::read<N>(lanes,path,_mm_load_ps(hz),_mm_load_ps(pm),position,sr,wrapped,nullptr,silent);_mm_store_ps(output,packed);
+      auto packed=table::MemberTableBatch::readCycle<N>(lanes,path,_mm_load_ps(hz),_mm_load_ps(pm),position,sr,wrapped,nullptr,silent);_mm_store_ps(output,packed);
       for(int lane=0;lane<N;++lane){bool scalarWrap=false;auto scalar=reference[lane].read(path,hz[lane],pm[lane],position,.5f,sr,scalarWrap,[](float,float,int,float,int){return 0.f;},silent);
         check(same(scalar,output[lane]),"Packed TABLE/BAND output differs");check(scalarWrap==wrapped[lane]&&actual[lane].phase==reference[lane].phase,"Packed TABLE phase/wrap differs");check(actual[lane].increment==reference[lane].increment&&actual[lane].cycleHz==reference[lane].cycleHz,"Packed TABLE rate differs");}
     }

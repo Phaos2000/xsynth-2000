@@ -25,15 +25,19 @@ struct Oscillator {
     template<class Analytic> float read(int path,double hz,float pm,float position,float shape,double sr,bool&wrapped,Analytic analytic,bool silent=false){
       if(hz!=lastRootHz||sr!=lastClockSr){cycleHz=hz/selection.root();increment=cycleHz/sr;lastRootHz=hz;lastClockSr=sr;}
       double frequency=cycleHz,advanced=phase[path]+increment;
-      wrapped=advanced>=1||advanced<0;
+      // tableWrapped: the stored table cycle restarts (STEP frame changes wait for it).
+      // wrapped: a note cycle ended. A multi-cycle table (rootBin>1) holds several note
+      // cycles, so a sync master must report each of them, not only the table restart.
+      const double before=phase[path];const bool tableWrapped=advanced>=1||advanced<0;
       phase[path]=advanced>=0&&advanced<1?advanced:wrap(advanced);
+      const int root=selection.root();wrapped=tableWrapped||(root>1&&std::floor(before*root)!=std::floor(phase[path]*root));
       if(silent)return 0;
       double addressed=phase[path]+pm;addressed=addressed>=0&&addressed<1?addressed:wrap(addressed);
       if(!selection.source)return analytic(float(addressed),float(frequency/sr),selection.wave,shape,selection.renderer);
       if(!selection.data)return 0;
       const auto&t=*selection.data;
-      if(position!=lastPosition){wanted=chooseFrames(t,position,selection.frame);if(!framed||selection.frame!=Frame::Step||wrapped)frames=wanted;framed=true;lastPosition=position;}
-      else if(wrapped)frames=wanted;
+      if(position!=lastPosition){wanted=chooseFrames(t,position,selection.frame);if(!framed||selection.frame!=Frame::Step||tableWrapped)frames=wanted;framed=true;lastPosition=position;}
+      else if(tableWrapped)frames=wanted;
       if(selection.sample==Sample::Band&&(frequency!=lastHz||sr!=lastSr)){
         band=chooseBand(t,frequency,sr);lastHz=frequency;lastSr=sr;
       }

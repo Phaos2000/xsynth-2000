@@ -36,5 +36,22 @@ int main(){
    A=a;B=a;A[DistMode]=0;A[DistDrive]=.7;B[DistMode]=2./10;B[DistDrive]=.6;m=keyframe::interpolate(A,B,.5,h);
    CHECK(m[DistMode]==B[DistMode]&&std::abs(m[DistDrive]-.3)<1e-12&&h==0,"OFF end adopts B's distortion and ramps drive from 0");
    A=a;B=a;A[22]=.5;B[22]=1;m=keyframe::interpolate(A,B,1,h);CHECK(std::abs(m[22]-.98)<1e-9,"resonance clamped at .98 "<<m[22]);}
+  // Keyframe list: three patches, keys land exactly on their frames, segments morph.
+  {auto k0=a,k1=a,k2=a;k1[24]=.4;k2[24]=.8;KeyframeOptions q;q.frames=17;auto L=bakeKeyframeList({k0,k1,k2},users,q);
+   CHECK(L.frames==17,"list shape");auto one=bakeKeyframes(k0,k1,users,q);
+   double c0=corr(&L.samples[0],&one.samples[0],2048);CHECK(c0>.999,"first key = A of the A>B bake "<<c0);
+   double w2=1;for(int f=1;f<17;++f)w2=std::min(w2,corr(&L.samples[size_t((f-1)*2048)],&L.samples[size_t(f*2048)],2048));CHECK(w2>.85,"list smooth "<<w2);
+   bool refused=false;KeyframeOptions few;few.frames=9;try{bakeKeyframeList({k0,k1,k2,k0},users,few);}catch(const std::runtime_error&){refused=true;}CHECK(refused,"too few frames per segment refused");
+   refused=false;try{bakeKeyframeList({k0},users,q);}catch(const std::runtime_error&){refused=true;}CHECK(refused,"one key refused");
+   std::cout<<"LIST: "<<L.details<<" | worst neighbour "<<w2<<"\n";}
+  // Sound keyframes: a recorded sine and a recorded square (different pitches) between two panels.
+  {const double pi=3.14159265358979323846;KeySource sine,square;sine.panel=square.panel=false;sine.rate=square.rate=48000;
+   for(int i=0;i<48000;++i){double x=i/48000.;sine.mono.push_back(float(.1*std::sin(2*pi*220*x)));double q=0;for(int k=1;k<40;k+=2)q+=std::sin(2*pi*k*150*x)/k;square.mono.push_back(float(.5*q));}
+   KeySource p0;p0.state=a;KeyframeOptions q;q.frames=25;auto R=bakeKeySources({p0,sine,square},users,q);
+   CHECK(R.frames==25,"sound list shape");
+   double rp=0,rs=0;for(int i=0;i<2048;++i){rp+=double(R.samples[size_t(i)])*R.samples[size_t(i)];rs+=double(R.samples[size_t(12*2048+i)])*R.samples[size_t(12*2048+i)];}
+   CHECK(std::abs(10*std::log10(rs/rp))<1,"recording level-matched to the panel "<<10*std::log10(rs/rp)<<" dB");
+   std::vector<convert::Complex>X(R.samples.end()-2048,R.samples.end());convert::fft(X,false);CHECK(std::abs(X[3])>std::abs(X[1])/4&&std::abs(X[2])<std::abs(X[1])/50,"square key keeps odd harmonics only");
+   std::cout<<"SOUNDS: "<<R.details<<"\n";}
   bool threw=false;o.frames=3;try{bakeKeyframes(a,b,users,o);}catch(const std::runtime_error&){threw=true;}CHECK(threw,"too few frames");
   std::cout<<passes<<" passed, "<<fails<<" failed\n";return fails;}

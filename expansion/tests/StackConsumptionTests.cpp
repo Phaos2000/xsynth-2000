@@ -116,12 +116,12 @@ namespace xs{struct DspValidationProbe : Engine{
     __m128 totalA=zero,totalB=zero;
     auto renderPath=[&](int path,float weight){
     bool wa[N]{},wb[N]{};__m128 a,b;bool sync=path%2!=0,reversed=path/2!=0,skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
-    if(!reversed){a=table::HoldBatch::read<N>(plans[0],path,wa);
+    if(!reversed){a=table::HoldBatch::readCycle<N>(plans[0],path,wa);
       if(sync)for(int i=0;i<N;++i)if(wa[i]){v[i]->tables[1].sync(path);}
-      b=table::HoldBatch::read<N>(plans[1],path,wb,skipB);
+      b=table::HoldBatch::readCycle<N>(plans[1],path,wb,skipB);
     }else{if(sync)for(int i=0;i<N;++i)if(v[i]->topologyWrapped[path]){v[i]->tables[1].sync(path);}
-      b=table::HoldBatch::read<N>(plans[1],path,wb,skipB);
-      a=table::HoldBatch::read<N>(plans[0],path,wa);
+      b=table::HoldBatch::readCycle<N>(plans[1],path,wb,skipB);
+      a=table::HoldBatch::readCycle<N>(plans[0],path,wa);
     }
 
       totalA=_mm_add_ps(totalA,_mm_mul_ps(_mm_set1_ps(weight),a));

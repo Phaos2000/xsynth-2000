@@ -37,5 +37,21 @@ int main(){try{
   // Steady position: identical to the pre-change reader (frame chosen at once).
   {Selection s;s.data=&t;s.source=1;s.sample=Sample::Hold;s.frame=Frame::Step;Oscillator::Head h;h.assign(s);bool w;
    float v=h.read(0,480,0,.7f,0,48000,w,[](float,float,int,float,int){return 0.f;});check(frameOf(v)==2,"initial STEP frame not immediate");}
-  std::cout<<"PASS STEP wrap "<<assertions<<" assertions: scalar, member and HOLD batches switch at each member's wrap; MORPH and steady positions unchanged\n";return 0;
+  // Multi-cycle tables (rootBin 4): a sync master reports every note cycle (100
+  // samples), while STEP frame changes still wait for the table restart (400).
+  {auto m4=twoFrames();m4.rootBin=4;auto analytic=[](float,float,int,float,int){return 0.f;};
+   for(Sample sample:{Sample::Hold,Sample::Linear,Sample::Band}){Selection s;s.data=&m4;s.source=1;s.sample=sample;s.frame=Frame::Step;
+    Oscillator::Head h;h.assign(s);bool w=false;int wraps=0,switched=-1;
+    for(int n=0;n<4000;++n){float v=h.read(0,480,0,n<30?0.f:1.f,0,48000,w,analytic);wraps+=w;if(switched<0&&frameOf(v)==3)switched=n;}
+    check(wraps>=39&&wraps<=41,"multi-cycle head must report each note cycle");
+    check(switched>=390&&switched<=410,"multi-cycle STEP frame must wait for the table restart");
+    for(int kind=0;kind<2;++kind){Oscillator::Head m[4];Oscillator::Head*p[4];for(int i=0;i<4;++i){m[i].assign(s);m[i].phase[0]=i*.23;p[i]=&m[i];}
+     int count[4]{};
+     for(int n=0;n<4000;++n){bool w4[4]{};
+      if(kind==0||sample!=Sample::Hold)MemberTableBatch::readCycle<4>(p,0,_mm_set1_ps(480),_mm_setzero_ps(),.5f,48000,w4,nullptr);
+      else{auto plan=HoldBatch::prepare<4>(p,_mm_set1_ps(480),.5f,48000);HoldBatch::readCycle<4>(plan,0,w4);}
+      for(int i=0;i<4;++i)count[i]+=w4[i];}
+     for(int i=0;i<4;++i)check(count[i]>=39&&count[i]<=41,"multi-cycle batch must report each note cycle");}
+   }}
+  std::cout<<"PASS STEP wrap "<<assertions<<" assertions: scalar, member and HOLD batches switch at each member's wrap; MORPH and steady positions unchanged; multi-cycle tables report every note cycle\n";return 0;
 }catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

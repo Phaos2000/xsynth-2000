@@ -304,10 +304,10 @@ int main(int argc, char **argv) {
           check(state==expected,"Shared selector direction/clamp/border/zero-delta mismatch");++directionChecks;
         }
       }
-      for(auto c:matrixControls())if(matrixDestination(c.id))for(int start=0;start<DestinationCount;++start)for(int delta:{-120,120,0}){
+      for(auto c:matrixControls())if(matrixDestination(c.id))for(int start=0;start<RouteDestinationCount;++start)for(int delta:{-120,120,0}){
         state=defaults();expectedDestination=routeDestination(state,matrixSlot(c.id));popupChoice=start+1;click(w,int((c.x+c.w/2)*scale),int((c.y+48+8)*scale));pump();popupChoice=-999;expectedDestination=-1;
         check(routeDestination(state,matrixSlot(c.id))==start,"Destination menu setup mismatch");
-        int next=std::clamp(start+(delta<0?1:delta>0?-1:0),0,DestinationCount-1);
+        int next=std::clamp(start+(delta<0?1:delta>0?-1:0),0,RouteDestinationCount-1);
         sendWheel({c.x,c.y,c.w,18},delta,true);check(routeDestination(state,matrixSlot(c.id))==next,"Destination wheel/menu order mismatch");
         auto wheeled=state;expectedDestination=next;popupChoice=next+1;click(w,int((c.x+c.w/2)*scale),int((c.y+48+8)*scale));pump();popupChoice=-999;expectedDestination=-1;
         check(state==wheeled,"Destination wheel/menu encoding mismatch");++directionChecks;
@@ -315,7 +315,7 @@ int main(int argc, char **argv) {
     }
     std::cout<<"PASS "<<directionChecks<<" ordinary-selector/destination direction, clamp, border, zero-delta and menu coherence checks\n";
     check(destinationMenuChecks>0,"Grouped native destination menus were not inspected");
-    std::cout<<"PASS "<<destinationMenuChecks<<" exhaustive grouped native destination menus; all46 leaves retain labels/commands/checkmarks\n";
+    std::cout<<"PASS "<<destinationMenuChecks<<" exhaustive grouped native destination menus; all 57 leaves retain labels/commands/checkmarks\n";
     const auto romOrder=romMenu::order(table::factoryBank());
     // The ROM grew past the original 36 tables; only PAD ETHEREAL #2 (id 35) moves, right after id 20.
     check(romOrder.size()==table::factoryBank().tables.size()&&romOrder.size()>=36,"Review changed factory menu inventory");
@@ -331,7 +331,7 @@ int main(int argc, char **argv) {
         }
         expectedVcoLabels.clear();popupChoice=-999;fieldClick(vcoGrid::sourceMode(o));check(state[oscParam(o,0)]==.5,"Default explicit TABLE selection");expectedVcoLabels={"ROM","USER"};
         for(int chosen:{0,1}){popupChoice=chosen+1;fieldClick(vcoGrid::source(o));check(state[oscParam(o,0)]==(chosen+1)/2.,"Table source menu mapping");for(int i=0;i<5;++i)wheel(vcoGrid::source(o),1);check(state[oscParam(o,0)]==.5,"Table source wheel crossed to OSC");}
-        expectedVcoLabels.clear();popupChoice=-999;state[oscParam(o,0)]=.5;state[oscParam(o,1)]=0;for(size_t i=1;i<romOrder.size();++i)wheel(vcoGrid::table(o),-1);check(discrete(oscParam(o,1),state[oscParam(o,1)])==table::factoryBank().tables[romOrder.back()].id&&state[oscParam(o,0)]==.5,"ROM wheel down did not traverse full table bank");for(int i=0;i<40;++i)wheel(vcoGrid::table(o),1);check(state[oscParam(o,1)]==0&&state[oscParam(o,0)]==.5,"ROM wheel up clamp/source mismatch");
+        expectedVcoLabels.clear();popupChoice=-999;state[oscParam(o,0)]=.5;state[oscParam(o,1)]=0;for(size_t i=1;i<romOrder.size();++i)wheel(vcoGrid::table(o),-1);check(discrete(oscParam(o,1),state[oscParam(o,1)])==table::factoryBank().tables[romOrder.back()].id&&state[oscParam(o,0)]==.5,"ROM wheel down did not traverse full table bank");for(size_t i=0;i<romOrder.size()+4;++i)wheel(vcoGrid::table(o),1);check(state[oscParam(o,1)]==0&&state[oscParam(o,0)]==.5,"ROM wheel up clamp/source mismatch");
         // Every ROM/USER item follows the list's spatial order. Other wheel
         // controls use the same up=previous/down=next displayed-list convention.
         for(int source:{1,2})for(int start=0;start<(source==1?int(table::factoryBank().tables.size()):16);++start)for(int direction:{1,-1}){

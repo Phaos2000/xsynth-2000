@@ -24,6 +24,11 @@ if(WIN32)
 endif()
 add_executable(xsynth_themed_menu_tests ../../tests/ThemedMenuTests.cpp)
 target_include_directories(xsynth_themed_menu_tests PRIVATE ../../port)
+target_compile_definitions(xsynth_themed_menu_tests PRIVATE NOMINMAX)
+if(MSVC)
+  target_compile_options(xsynth_themed_menu_tests PRIVATE /WX-) # ModuleMenus.h pulls in the engine headers
+  target_link_options(xsynth_themed_menu_tests PRIVATE /STACK:8388608)
+endif()
 add_test(NAME themed_menu COMMAND xsynth_themed_menu_tests)
 if(WIN32)
   # META inside a real XSED7 document: needs the engine headers and DocumentAssets.cpp (Windows SHA-256).
