@@ -564,7 +564,11 @@ class Engine : public LegacyEngine {
     int shape=attackShapeKind[index];
     if(shape!=v.shapeUsed[index]){v.shapeUsed[index]=int8_t(shape);if(e.stage==0){e.start=e.value;e.progress=0;}}
     if(e.stage!=0)shape=0;
-    if(curve==1&&!shape) e.value=coefficient*target+(1-coefficient)*e.value;
+    // EXP: once decay has reached a matrix-modulated sustain, follow it through a
+    // 2 ms smoother instead of the decay time constant.
+    if(curve==1&&!shape&&e.stage==1&&e.progress>=1&&sustainRouted(v,index))coefficient=std::max(coefficient,1/(.002*double(sr)));
+    if(curve==1&&!shape){e.value=coefficient*target+(1-coefficient)*e.value;
+      if(e.stage==1&&e.progress<1&&eg2::expDone(e.value,e.start,target,1))e.progress=1;}
     else {
       e.progress=std::min(1.,e.progress+coefficient/4.60517);
       double t=shape?eg2::attackShape(shape,e.progress):curve==2?e.progress*(2-e.progress):e.progress;
@@ -597,6 +601,10 @@ class Engine : public LegacyEngine {
     }
     return envelopeLegacy(v,index);
   }
+  // Glide moves along log pitch like analog portamento (phaos 2026-12-06): up and down slides
+  // take the same time. Snaps to the target within 0.002 cents so the steady state is exact.
+  static float glideStep(float hz,float target,float rate){if(hz==target||!(hz>0))return target;
+    float next=hz+hz*std::expm1(rate*std::log(target/hz));return std::abs(next-target)<=target*1.e-6f?target:next;}
   void control(Voice&v,float lfoSample){controlBase(v,lfoSample);secondaryControl(v);}
   // CPU cut 2026-12-04: with matrix routes active the full control evaluation
   // runs on the existing eight-sample ticks only; between ticks every routed
@@ -902,7 +910,7 @@ class Engine : public LegacyEngine {
     if(v.renderedSamples!=UINT32_MAX)++v.renderedSamples;
       if(!shared&&v.group>=0&&groups[v.group].noteShared&&sharedDirectionControl)groups[v.group].topologyDominant=topologyDominant(v);
       if(shared&&sharedDirectionControl){adoptSharedTopology(v,*shared);v.resonanceStrength=shared->resonanceStrength;v.resonanceStep=shared->resonanceStep;}
-      if(!shared){if(!freeze)v.hz=v.glide?v.hz+v.glideRate*(v.targetHz-v.hz):v.targetHz;
+      if(!shared){if(!freeze)v.hz=v.glide?glideStep(v.hz,v.targetHz,v.glideRate):v.targetHz;
       controlTick(v);
       for(int o=0;o<2;++o){v.waves[o].advance();v.engines[o].advance();}
       v.cross.advance();v.topology.advance();v.mix.advance();v.types.advance();v.slope.advance();advanceSecondary(v);
@@ -1122,7 +1130,7 @@ class Engine : public LegacyEngine {
   }
   void advanceSharedNote(Voice&v){
     if(sharedDirectionControl&&v.group>=0)groups[v.group].topologyDominant=topologyDominant(v);
-    if(!freeze)v.hz=v.glide?v.hz+v.glideRate*(v.targetHz-v.hz):v.targetHz;
+    if(!freeze)v.hz=v.glide?glideStep(v.hz,v.targetHz,v.glideRate):v.targetHz;
     controlTick(v);
     for(int o=0;o<2;++o){v.waves[o].advance();v.engines[o].advance();}
     v.cross.advance();v.topology.advance();v.mix.advance();v.types.advance();v.slope.advance();advanceSecondary(v);
@@ -1632,15 +1640,17 @@ public:
   }
 private:
   float finishOutput() {
-    // Floating-point host output preserves finite peaks and natural beating.
-    // Silence a numerical fault only; this is not a level-dependent limiter.
-    if(!std::isfinite(preLimiterOutput)||!std::isfinite(preOutputLeft)||!std::isfinite(preOutputRight)){
-      ++numericalFaults;preLimiterOutput=preOutputLeft=preOutputRight=0;
-    }
     // 5 Hz DC blocker on the output (approved 12-06): a narrow pulse was up to 89% DC.
     // Same pole as the mixer blocker; -0.26 dB at 20 Hz, nothing measurable from 80 Hz.
     auto block=[&](float&x,int c){float y=x-outputDcX[c]+dcPole*outputDcY[c];outputDcX[c]=x;if(x==0&&std::abs(y)<1e-7f)y=0;outputDcY[c]=y;x=y;};
     block(preLimiterOutput,0);block(preOutputLeft,1);block(preOutputRight,2);
+    // Guard after the DC filter: nonfinite input and arithmetic overflow must
+    // both silence the frame and clear filter history, not leave a poisoned tail.
+    // Finite output is preserved; this is not a level-dependent limiter.
+    if(!std::isfinite(preLimiterOutput)||!std::isfinite(preOutputLeft)||!std::isfinite(preOutputRight)){
+      ++numericalFaults;preLimiterOutput=preOutputLeft=preOutputRight=0;
+      for(int c=0;c<3;++c)outputDcX[c]=outputDcY[c]=0;
+    }
     lastPreOutput=preLimiterOutput;
     const bool powered=state[29]>=.5;
     outputLeftValue=powered?preOutputLeft:0;outputRightValue=powered?preOutputRight:0;

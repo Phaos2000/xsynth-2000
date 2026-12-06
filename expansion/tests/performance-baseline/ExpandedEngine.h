@@ -1639,15 +1639,17 @@ public:
   }
 private:
   float finishOutput() {
-    // Floating-point host output preserves finite peaks and natural beating.
-    // Silence a numerical fault only; this is not a level-dependent limiter.
-    if(!std::isfinite(preLimiterOutput)||!std::isfinite(preOutputLeft)||!std::isfinite(preOutputRight)){
-      ++numericalFaults;preLimiterOutput=preOutputLeft=preOutputRight=0;
-    }
     // 5 Hz DC blocker on the output (approved 12-06): a narrow pulse was up to 89% DC.
     // Same pole as the mixer blocker; -0.26 dB at 20 Hz, nothing measurable from 80 Hz.
     auto block=[&](float&x,int c){float y=x-outputDcX[c]+dcPole*outputDcY[c];outputDcX[c]=x;if(x==0&&std::abs(y)<1e-7f)y=0;outputDcY[c]=y;x=y;};
     block(preLimiterOutput,0);block(preOutputLeft,1);block(preOutputRight,2);
+    // Guard after the DC filter: nonfinite input and arithmetic overflow must
+    // both silence the frame and clear filter history, not leave a poisoned tail.
+    // Finite output is preserved; this is not a level-dependent limiter.
+    if(!std::isfinite(preLimiterOutput)||!std::isfinite(preOutputLeft)||!std::isfinite(preOutputRight)){
+      ++numericalFaults;preLimiterOutput=preOutputLeft=preOutputRight=0;
+      for(int c=0;c<3;++c)outputDcX[c]=outputDcY[c]=0;
+    }
     lastPreOutput=preLimiterOutput;
     const bool powered=state[29]>=.5;
     outputLeftValue=powered?preOutputLeft:0;outputRightValue=powered?preOutputRight:0;
