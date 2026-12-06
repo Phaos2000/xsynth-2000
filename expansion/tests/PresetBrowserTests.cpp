@@ -113,8 +113,9 @@ int main() {
   auto st = sheetTags(sheet.meta); auto all = flatTags(); check(std::equal(all.begin(), all.end(), st.begin()) && int(st.size()) == int(all.size()), "tags in a fixed order: the whole vocabulary fits");
   { int ev = int(std::find(st.begin(), st.end(), "Evolving") - st.begin()); sc(sheetChip(ev)); check(std::find(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Evolving") == sheet.meta.tags.end() && sheetTags(sheet.meta)[size_t(ev)] == "Evolving", "chip toggles a tag off and stays put"); }
   check(int(flatTags().size()) + int(MaxCustomTags) <= SheetChips * SheetChipRows - 3, "vocabulary + 8 custom tags fit beside the entry field");
-  check(rectOnGrid(SheetTagField, 0, 0) && SheetTagField.x == sheetChip(SheetChips * SheetChipRows - 2).x && SheetTagField.r() == sheetChip(SheetChips * SheetChipRows - 1).r() && SheetTagField.h == ChipH, "custom tag field covers exactly the last two chip slots");
-  check(sc(sheetChip(SheetChips * SheetChipRows - 1)).kind == SheetOutcome::Redraw && sheet.focus == SheetField::Tag, "last chip starts custom tag entry");
+  { int n = int(sheetTags(sheet.meta).size()); Rect f = sheetTagField(n);
+    check(rectOnGrid(f, 0, 0) && f.x == sheetChip(sheetFieldSlot(n)).x && f.r() == sheetChip(sheetFieldSlot(n) + 1).r() && f.h == ChipH && sheetFieldSlot(7) == 8 && sheetFieldSlot(6) == 6, "custom tag field: 2 slots right after the last tag, never split across rows"); }
+  check(sc(sheetChip(int(sheetTags(sheet.meta).size()))).kind == SheetOutcome::Redraw && sheet.focus == SheetField::Tag, "last chip starts custom tag entry");
   { Recorder r3; drawSaveSheet(r3, pal, sheet); check(!r3.outside, "tag entry draws inside the window"); }
   check(sheetTags(sheet.meta, true).size() == sheetTags(sheet.meta).size(), "entry field never hides a tag");
   for (char ch : std::string("acid,#squelch")) sheetKey(sheet, r2, Key::Char, char32_t(ch));
@@ -127,7 +128,7 @@ int main() {
   sheetKey(sheet, r2, Key::Enter);
   check(std::count(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Squelch") == 1 && sheet.focus == SheetField::None && sheet.error.empty(), "Enter adds the custom tag and does not save");
   check(sheetTags(sheet.meta)[0] == "Alien" || std::find(sheetTags(sheet.meta).begin(), sheetTags(sheet.meta).end(), "Squelch") != sheetTags(sheet.meta).end(), "custom tag shows as a chip");
-  sc(sheetChip(SheetChips * SheetChipRows - 1));
+  sc(sheetChip(int(sheetTags(sheet.meta).size())));
   for (char ch : std::string("squelch")) sheetKey(sheet, r2, Key::Char, char32_t(ch));
   sheetKey(sheet, r2, Key::Enter);
   check(!sheet.error.empty() && std::count(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Squelch") == 1, "duplicate custom tag refused (case-insensitive)");

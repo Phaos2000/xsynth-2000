@@ -111,8 +111,12 @@ inline constexpr Rect SheetNewFolder{sheetCol(8), SheetFolderY, ChipW, Button};
 inline constexpr Rect SheetModWheel{SheetFieldX, SheetModWheelY, SheetFieldW, Button};
 inline constexpr Rect sheetChip(int i) { return {sheetCol(1 + i % SheetChips), SheetTagsY + (i / SheetChips) * ChipPitchY, ChipW, ChipH}; }
 // Tags: the whole vocabulary (43) plus up to 8 custom tags fit in 7 rows of 8, in a fixed
-// order, so chips never move under the cursor. Custom tag entry spans the last two slots: 132 x 16.
-inline constexpr Rect SheetTagField{sheetChip(SheetChips * SheetChipRows - 2).x, sheetChip(SheetChips * SheetChipRows - 2).y, sheetSpan(2), ChipH};
+// order, so chips never move under the cursor.
+inline constexpr Rect SheetTagField{sheetChip(SheetChips * SheetChipRows - 2).x, sheetChip(SheetChips * SheetChipRows - 2).y, sheetSpan(2), ChipH}; // size reference
+// "+ custom" sits in the slot right after the last tag; the 2-slot entry field starts there,
+// or on the next row's first slot when that slot ends a row.
+inline constexpr int sheetFieldSlot(int afterLast) { return afterLast % SheetChips == SheetChips - 1 ? afterLast + 1 : afterLast; }
+inline constexpr Rect sheetTagField(int afterLast) { return {sheetChip(sheetFieldSlot(afterLast)).x, sheetChip(sheetFieldSlot(afterLast)).y, sheetSpan(2), ChipH}; }
 inline constexpr Rect SheetNotes{SheetFieldX, SheetNotesY, SheetFieldW, SheetNotesH};
 inline constexpr Rect SheetBased{SheetFieldX, SheetBasedY, SheetFieldW, Button};
 inline constexpr Rect sheetButton(int fromRight) { return {sheetCol(SheetCols - 2 - 2 * fromRight), SheetButtonsY, sheetSpan(2), Button}; }

@@ -245,12 +245,12 @@ inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s)
   for (int i = 0; i < int(tags.size()); ++i)
     chip(p, c, sheetChip(i), tags[size_t(i)], std::any_of(s.meta.tags.begin(), s.meta.tags.end(), [&](const std::string &t) { return lower(t) == lower(tags[size_t(i)]); }));
   if (editing) { // chip-height entry field, 9 px type like the chips; focus = the same 1 px outline as every field
-    well(p, c, SheetTagField); outline(p, SheetTagField, c.accent);
+    const Rect field = sheetTagField(int(tags.size())); well(p, c, field); outline(p, field, c.accent);
     bool empty = s.tagDraft.empty();
-    p.text(SheetTagField.x + Pad, SheetTagField.y + ChipH / 2, empty ? std::string("new tag, Enter") : s.tagDraft, Text9, false, empty ? c.dim : c.text, Align::Left, SheetTagField.w - 2 * Pad);
-    int caretX = SheetTagField.x + Pad + (empty ? 0 : p.textWidth(s.tagDraft, Text9, false) + 1); // the same 1 px caret bar as every field
-    p.fill({caretX, SheetTagField.y + 3, 1, ChipH - 6}, c.readout);
-  } else chip(p, c, sheetChip(SheetChips * SheetChipRows - 1), "+ custom", false);
+    p.text(field.x + Pad, field.y + ChipH / 2, empty ? std::string("new tag, Enter") : s.tagDraft, Text9, false, empty ? c.dim : c.text, Align::Left, field.w - 2 * Pad);
+    int caretX = field.x + Pad + (empty ? 0 : p.textWidth(s.tagDraft, Text9, false) + 1); // the same 1 px caret bar as every field
+    p.fill({caretX, field.y + 3, 1, ChipH - 6}, c.readout);
+  } else chip(p, c, sheetChip(int(tags.size())), "+ custom", false);
   p.text(SheetLabelX, SheetNotes.y + Button / 2, "NOTES", Text11, false, c.dim, Align::Left);
   well(p, c, SheetNotes);
   { // two visible lines, wrapped by width
@@ -288,8 +288,9 @@ inline SheetOutcome sheetClick(SaveSheetState &s, int x, int y) {
   if (SheetCancel.contains(x, y)) return {SheetOutcome::Cancel};
   if (SheetExport.contains(x, y)) return {SheetOutcome::Export};
   if (SheetSave.contains(x, y)) return {SheetOutcome::Save};
-  if (s.focus == SheetField::Tag && SheetTagField.contains(x, y)) return {};
-  if (sheetChip(SheetChips * SheetChipRows - 1).contains(x, y)) { s.focus = SheetField::Tag; s.tagDraft.clear(); return redraw; }
+  const int tagCount = int(sheetTags(s.meta, s.focus == SheetField::Tag).size());
+  if (s.focus == SheetField::Tag && sheetTagField(tagCount).contains(x, y)) return {};
+  if (s.focus != SheetField::Tag && sheetChip(tagCount).contains(x, y)) { s.focus = SheetField::Tag; s.tagDraft.clear(); return redraw; }
   auto tags = sheetTags(s.meta, s.focus == SheetField::Tag);
   for (int i = 0; i < int(tags.size()); ++i) if (sheetChip(i).contains(x, y)) {
     auto &mt = s.meta.tags; auto hit = std::find_if(mt.begin(), mt.end(), [&](const std::string &t) { return lower(t) == lower(tags[size_t(i)]); });
