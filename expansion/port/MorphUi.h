@@ -10,10 +10,14 @@
 #include <cstdio>
 namespace xs::morphUi {
 // Header chip: same size and gap as LOAD/SAVE PATCH, left of the preset arrows. Window coordinates.
-inline constexpr Bounds Chip{ui::PresetPrevious.x - ui::HeaderGap - 104, 16, 104, 24};
-inline constexpr int ChipTextBand = 18, ChipTrackH = 3, ChipInset = 6;
-// MATRIX | MORPH tabs at the right end of the matrix header (vcfTabs Y/height/gap).
-inline constexpr int TabW = 56, TabGap = 4;
+inline constexpr Bounds Chip{ui::PresetPrevious.x - ui::HeaderGap - ui::LoadPatch.w, 16, ui::LoadPatch.w, 24};
+// Chip label uses the LOAD/SAVE text band (y+4, h16) in every state. Under it, between the text band and the
+// bottom bevel, the chip's own small track: 1 px bar centred in 3 px ticks and live marker (y+20..22, bar y+21).
+// Declared: the chip track is the page track scaled to the 3 px left between text band and bevel.
+inline constexpr int ChipTextY = 4, ChipTextH = 16, ChipTrackY = ChipTextY + ChipTextH, ChipTrackH = 1, ChipMarkH = 3, ChipInset = 8;
+// MATRIX | MORPH tabs over the NOW column (two halves of it, vcfTabs Y/height/gap, same look as the VCF A|B tabs).
+// Declared exception: the tab bottom (vcfTabs height) leaves 1 px above the column labels instead of HeaderClearance.
+inline constexpr int TabGap = vcfTabs::bounds(1).x - vcfTabs::bounds(0).x - vcfTabs::Width, TabW = (matrixGrid::FieldWidth[2] - TabGap) / 2;
 inline constexpr int TabRight = matrixGrid::HalfWidth + matrixGrid::FieldX[2] + matrixGrid::FieldWidth[2];
 constexpr Bounds tab(int i) { return {TabRight - (2 - i) * TabW - (1 - i) * TabGap, MiddleRowBottom + vcfTabs::Y, TabW, vcfTabs::Height}; }
 constexpr Bounds tabHit(int i) { auto b = tab(i); return {b.x - 2, b.y - 2, b.w + 4, b.h + 4}; }
@@ -33,17 +37,38 @@ inline std::array<Control, 10> controls() {
 inline constexpr int SubW = 53, SubGap = lfoTabs::Gap; // four sub-buttons inside the 218 column
 constexpr Bounds sub(int k, int row) { return {matrixGrid::FieldX[1] + k * (SubW + SubGap), matrixGrid::row(row), SubW, moduleGrid::SelectorHeight}; }
 constexpr Bounds status() { return {matrixGrid::FieldX[0], matrixGrid::row(5), matrixGrid::FieldX[2] + matrixGrid::FieldWidth[2] - matrixGrid::FieldX[0], moduleGrid::SelectorHeight}; }
-inline constexpr int ListRows = 6, ScrollX = 983, ScrollW = 3, TrackInset = 8;
+// Scroll bar: in the right padding, one SelectorHeight-to-RowStep gap right of the column edge; wheel-only (declared).
+// It stops ScrollEndGap above the last row's bottom so it clears the panel's corner screw (x 983..989, y from 511).
+inline constexpr int ListRows = 6, ScrollW = 3, ScrollX = TabRight + (matrixGrid::RowStep - moduleGrid::SelectorHeight), ScrollEndGap = 2, ScrollThumbMin = 8, TrackInset = 8;
+// One track token set for the page track, the XY tracks and the parameter list rows. Even sizes centre exactly
+// in the 18 px wells (mid = y + 9): bar y+8..9, ticks y+5..12, live marker y+6..11.
+// Tick colours: page ticks mark the snapshot points (text colour); list ticks show A (grey) and whether B/C/D
+// hold their own value (accent) or inherit (text colour).
+// Declared: MORPH keeps the MATRIX page's columns, gutters included, so nothing jumps when switching tabs.
+inline constexpr int TrackH = 2, TickH = 8, LiveW = 3, LiveH = 6, AmountBarY = 14, AmountBarH = 3, AmountBarInset = 5, NeedleInner = 3, NeedleOuter = 13, // face amount() bar band and knob needle (inherited values)
+   TextInset = selector::TextLeftPadding; // the selector text padding, for every MORPH well
 // VECTOR XY tracks: X over the A/B sub-buttons, Y over C/D (same column edges as the rows below).
 // Axis letter at TrackInset, track from 3 x TrackInset to TrackInset before the right edge.
 inline constexpr int AxisW = TrackInset;
 constexpr Bounds axisTrack(int axis, int row) { return {sub(2 * axis, row).x, matrixGrid::row(row), 2 * SubW + SubGap, moduleGrid::SelectorHeight}; }
 static_assert(axisTrack(1, 0).x + axisTrack(1, 0).w == matrixGrid::FieldX[1] + matrixGrid::FieldWidth[1], "Y track ends on the column edge");
 // Knob ring: the existing tick ring (Editor.cpp knob(): centre x+15, radius 21).
+// Declared exceptions (eurythmy review 2026-12-06):
+// - Column 2 ("MORPH") holds the morph itself (position, glide) and the whole-set actions DONE, VARY and BAKE.
+// - LINEAR / HOLD A / A > B > C are cycle selectors drawn like the face's other cycle selectors (VCF Type, Slope).
+// - Amount fields keep the face-wide amount() text band (y+1, h14).
+// - The EDIT frame (EditFrame px, accent) is drawn over the outer panel bevels on purpose: the whole face is in EDIT.
+// - Position fields fill their bar in the morph colour (they show the morph itself); depth and glide use the theme blue.
+// - Status strings separate fields with three spaces, the face's readout gap.
+// - VECTOR XY puts Y SOURCE / Y POSITION on row 5 (the status shrinks to the snapshot column), axis letters mark both.
+// Ring sizes are fractional on purpose: GDI+ anti-aliased dots sized to the knob tick ring (declared).
 inline constexpr double Ring = 21, RingStroke = 2, LiveDot = 2.8, SnapRing = 2.6, TickDot = 1.4;
 inline constexpr int EditFrame = 2, TagSize = 6;
 static_assert(Chip.x == 395 && Chip.y == ui::LoadPatch.y && Chip.h == ui::LoadPatch.h, "chip derives from the header buttons");
-static_assert(TabRight == 980 && tab(0).x == 864 && tab(1).x == 924, "tabs end on the matrix right column edge");
+static_assert(TabRight == 980 && tab(0).x == matrixGrid::HalfWidth + matrixGrid::FieldX[2] && tab(1).x + TabW == TabRight, "tabs fill the NOW column");
+static_assert(ScrollX == 982, "scroll bar position");
+static_assert(ChipTrackY + ChipMarkH <= Chip.h - 1 && ChipTrackY >= ChipTextY + ChipTextH, "chip track between text band and bevel");
+static_assert((ChipMarkH - ChipTrackH) % 2 == 0 && moduleGrid::SelectorHeight % 2 == 0 && TrackH % 2 == 0 && TickH % 2 == 0 && LiveH % 2 == 0, "tracks centre exactly");
 static_assert(4 * SubW + 3 * SubGap == matrixGrid::FieldWidth[1], "sub-buttons fill the 218 column exactly");
 static_assert(status().w == 454 && matrixGrid::row(5) + moduleGrid::SelectorHeight <= MiddleRowBottom + 163 - 4, "status row inside the panel");
 
