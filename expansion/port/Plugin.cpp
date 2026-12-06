@@ -3,6 +3,7 @@
 #include "Core.h"
 #include "Morph.h"
 #include "Arp.h"
+#include "ArpScheduler.h"
 #include "NewInstanceDefaults.h"
 #include "OutputProtect.h"
 #include "ProtectState.h"
@@ -197,7 +198,7 @@ public:
     if(states.audioRestore(restored,restoredAssets,assetOwner)) {
       if(restored.applyParameters){engine.setAssets(factory,restoredAssets,assetOwner);for(int i=0;i<xs::Count;++i)if(!restored.preservePerformance || (i!=30&&i!=31&&i!=xs::AllNotesOff&&i!=xs::AllSoundsOff&&i!=xs::Pressure&&i!=xs::Sustain&&i!=xs::Sostenuto))engine.set(i,restored.value[i]);
         morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);
-        arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);
+        arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);arpSustain=arpPendingSustain=arpSustainChanged=false;
         if(restoredAssets&&restoredAssets->arp)arp.restorePatch(*restoredAssets->arp,arpSlot);
         else arp.restorePatch(xs::arp::Patch{},arpSlot);}
       else if(restoredAssets)engine.setMatrixTargets(restoredAssets->matrixTargets);
@@ -235,7 +236,7 @@ public:
         if(!queue || xs::parameterIndex(queue->getParameterId())<0)continue;
         auto &lane=lanes[active++];lane={};lane.previousOffset=-1; lane.queue=queue; lane.id=xs::parameterIndex(queue->getParameterId());
         lane.count=queue->getPointCount(); lane.previousValue=morph.hostValue(engine.state.data(),lane.id);
-        lane.priority=lane.id==xs::Voices||xs::lfoBase(lane.id)==xs::LfoPhase||xs::legacyDestination(lane.id)||xs::matrixSource(lane.id)?2:xs::expandedDestination(lane.id)||xs::arpSourceExtension(lane.id)?1:0;
+        lane.priority=lane.id==xs::Sustain||lane.id==xs::Voices||xs::lfoBase(lane.id)==xs::LfoPhase||xs::legacyDestination(lane.id)||xs::matrixSource(lane.id)?2:xs::expandedDestination(lane.id)||xs::arpSourceExtension(lane.id)?1:0;
         lane.continuous=xs::stepsFor(lane.id)==0 && lane.id!=AllNotesOff && lane.id!=AllSoundsOff;
         lane.advance();
       }
@@ -247,9 +248,9 @@ public:
         auto &lane=lanes[q];
         if(lane.priority!=pass||!lane.available)continue;
         while(lane.available && lane.offset<=sample) {
-          if(lane.id==AllNotesOff){engine.allOff();arp.panic();numericChanged=true;}
-          else if(lane.id==AllSoundsOff){engine.reset(processSetup.sampleRate);protection.reset();arp.panic();numericChanged=true;}
-          else if(lane.id==xs::Sustain&&arp.settings.state!=xs::arp::State::Off){arpPendingSustain=lane.value>=.5;arpSustainChanged=true;}   // the pedal holds the arp's keys, not the voices
+          if(lane.id==AllNotesOff){engine.allOff();arp.panic();arpSustain=arpPendingSustain=arpSustainChanged=false;numericChanged=true;}
+          else if(lane.id==AllSoundsOff){engine.reset(processSetup.sampleRate);protection.reset();arp.panic();arpSustain=arpPendingSustain=arpSustainChanged=false;numericChanged=true;}
+          else if(lane.id==xs::Sustain&&xs::discrete(xs::ArpState,engine.state[xs::ArpState])!=0){arpPendingSustain=lane.value>=.5;arpSustainChanged=true;}   // the pedal holds the arp's keys, not the voices
           else {if(!morph.write(lane.id,lane.value,engine))engine.set(lane.id,lane.value);numericChanged=true;}
           lane.previousValue=lane.value;lane.previousOffset=lane.offset;lane.advance();
         }
@@ -275,7 +276,7 @@ public:
         ++eventIndex;
         eventReady=eventIndex<eventCount && data.inputEvents->getEvent(eventIndex,event)==kResultOk;
       }
-      std::stable_sort(arpIn.begin(),arpIn.begin()+inCount,[](const xs::arp::Input&a,const xs::arp::Input&b){return a.offset<b.offset;});
+      xs::arp::stableSort(arpIn.begin(),arpIn.begin()+inCount,[](const xs::arp::Input&a,const xs::arp::Input&b){return a.offset<b.offset;});
       xs::arp::Clock c=arpClock;if(c.ppqValid&&c.bpm>0)c.ppq+=start*c.bpm/(60*c.sampleRate);
       if(start>0)c.valid=arpClock.valid;
       arpOutCount=arp.process(c,n,arpIn.data(),inCount,arpOut.data(),int(arpOut.size()));arpOutNext=0;arpChunkStart=start;arpChunkEnd=start+n;
@@ -299,8 +300,12 @@ public:
     const bool protecting=protectEnabled.load(std::memory_order_relaxed);
     arpChunkEnd=0;arpOutCount=arpOutNext=0;
     for(int i=0;i<data.numSamples;++i) {
-      if(i==arpChunkEnd)runArp(i,std::min(64,data.numSamples-i));
       if(active)apply(i);
+      if(i==arpChunkEnd){
+        int n=xs::arp::chunkSamples(lanes.data(),active,i,data.numSamples-i);
+        if(morph.isActive())n=std::min(n,i%xs::morph::TickSamples==0?1:xs::morph::TickSamples-i%xs::morph::TickSamples+1);
+        runArp(i,n);
+      }
       applyArp(i);
       if(morph.isActive()&&i%xs::morph::TickSamples==0){xs::morph::Inputs in;in.wheel=engine.state[31];in.pressure=engine.state[xs::Pressure];in.bend=engine.state[30];for(int l=0;l<4;++l)in.lfo[l]=engine.morphLfo(l);in.arp[0]=engine.arpMod(0);in.arp[1]=engine.arpMod(1);if(morph.wantsEnvelope()){in.eg[0]=engine.morphEnvelope(0);in.eg[1]=engine.morphEnvelope(1);}morph.tick(engine,in);}
       engine.next();float left=engine.outputLeft(),right=engine.outputRight();protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;

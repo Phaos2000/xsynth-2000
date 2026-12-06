@@ -18,6 +18,17 @@
 
 namespace xs::arp {
 
+// Stable insertion sort for bounded audio-thread arrays. Unlike std::stable_sort,
+// it cannot allocate, and equal keys retain the host's original event order.
+template<class It,class Before> inline void stableSort(It first,It last,Before before) {
+  if(first==last)return;
+  for(auto i=first+1;i!=last;++i){
+    auto value=*i;auto j=i;
+    while(j!=first&&before(value,*(j-1))){*j=*(j-1);--j;}
+    *j=value;
+  }
+}
+
 inline constexpr int MaxSteps = 32, MaxHeld = 16, MaxPool = 32, MaxSeq = 256, MaxPending = 512;   // MaxPool: held keys after chord mode
 inline constexpr int UserChords = chords::UserSlots;
 inline constexpr int MinPitch = 21, MaxPitch = 96;   // ExpandedEngine::note() range
@@ -514,7 +525,7 @@ class Engine {
       case Order::DownUp: for(int i = m - 1; i >= 0; --i) put(i); for(int i = 1; i < m - 1; ++i) put(i); break;
       case Order::Played: {
         std::array<Held, MaxPool> q = h;   // played order; a key's chord notes keep its order, low to high
-        std::stable_sort(q.begin(), q.begin() + nPool, [](const Held &a, const Held &b) { return a.order < b.order; });
+        stableSort(q.begin(), q.begin() + nPool, [](const Held &a, const Held &b) { return a.order < b.order; });
         for(int i = 0; i < nPool; ++i) for(int j = 0; j < m; ++j) if(B[j] == q[i].pitch) put(j);
         break;
       }

@@ -305,10 +305,17 @@ int main() {
     Host h; h.e.settings.state = State::On; h.e.settings.order = Order::Chord; std::vector<std::pair<long long, Input>> k;
     for(int i = 0; i < 17; ++i) k.push_back({0, down(40 + i)}); k.push_back({3000, up(40)});
     h.run(2 * 6000 - 10, k); int has56 = 0; for(auto &x : h.ons()) has56 += x.pitch == 56; CHECK(has56 == 1, "17th key joins"); }
-  { // no heap allocation while processing
-    Engine e; e.settings.state = State::On; e.settings.order = Order::Chord; static Out out[4096]; double ppq = 0; Input k[4] = {down(60), down(64), down(67), down(71)};
-    trackAlloc = true; for(int b = 0; b < 5000; ++b) { e.process({120, true, ppq, true, 48000}, 256, b ? nullptr : k, b ? 0 : 4, out, 4096); ppq += 256 * 120 / (60 * 48000.); }
-    trackAlloc = false; CHECK(allocs == 0, "%ld allocations in process()", allocs); }
+  for(auto order:{Order::Chord,Order::Played}) { // no heap allocation while processing, including AS PLAYED sorting
+    Engine e; e.settings.state = State::On; e.settings.order = order; static Out out[4096]; double ppq = 0; Input k[4] = {down(60), down(64), down(67), down(71)};
+    allocs=0;trackAlloc = true; for(int b = 0; b < 5000; ++b) { e.process({120, true, ppq, true, 48000}, 256, b ? nullptr : k, b ? 0 : 4, out, 4096); ppq += 256 * 120 / (60 * 48000.); }
+    trackAlloc = false; CHECK(allocs == 0, "%ld allocations in process() for order %d", allocs,int(order)); }
+  { // The plugin's stable sort keeps same-sample host input ordering without heap allocations.
+    std::array<Input,512> input{};for(size_t i=0;i<input.size();++i){input[i].offset=int((511-i)%64);input[i].noteId=int32_t(i);}
+    allocs=0;trackAlloc=true;
+    stableSort(input.begin(),input.end(),[](const Input&a,const Input&b){return a.offset<b.offset;});
+    trackAlloc=false;CHECK(allocs==0,"%ld input sort allocations",allocs);
+    for(size_t i=1;i<input.size();++i)CHECK(input[i-1].offset<input[i].offset || (input[i-1].offset==input[i].offset && input[i-1].noteId<input[i].noteId),"unstable input sort");
+  }
 
   // ===== rev 3 additions: accent, slide, nudge, scale lock, ratchets 8, slots, play settings, rest advance
   { // accent: louder and flagged

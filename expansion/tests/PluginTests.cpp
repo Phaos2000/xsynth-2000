@@ -355,22 +355,28 @@ int main(int argc, char **argv) {
       arpPatch->chords[7]={2,{0,127}};
       document.arp=arpPatch;
       const auto expected=xs::arp::state::encode(*arpPatch);
-      auto renderSlot=[&](int slot) {
-        fixture[xs::ArpSlot]=slot/3.;
+      auto renderSlot=[&](int slot,int enableAt=-1,int blockSize=64) {
+        fixture[xs::ArpSlot]=slot/3.;fixture[xs::ArpState]=enableAt<0?.5:0.;
         auto bytes=xs::protect::encodeHost(fixture,document,false);
         MemoryStream input(bytes.data(),bytes.size());
         check(component->setState(&input)==kResultOk,"restore host ARPS");
         check(component->setActive(true)==kResultOk && processor->setProcessing(true)==kResultOk,"activate ARPS");
-        float l[64]{},r[64]{};float *channels[]={l,r};
+        float l[512]{},r[512]{};float *channels[]={l,r};
         AudioBusBuffers output{};output.numChannels=2;output.channelBuffers32=channels;
         double sum=0.;
-        for(int offset=0;offset<4096;offset+=64){
+        for(int offset=0;offset<4096;offset+=blockSize){
+          int n=std::min(blockSize,4096-offset);
           EventList notes;Event e{};e.type=Event::kNoteOnEvent;e.noteOn.pitch=60;e.noteOn.velocity=1.;
-          if(offset==0)notes.addEvent(e);
+          ParameterChanges changes;int32 index=0;
+          const int noteAt=std::max(0,enableAt);
+          if(offset<=noteAt && noteAt<offset+n){
+            e.sampleOffset=noteAt-offset;notes.addEvent(e);
+            if(enableAt>=0){auto q=changes.addParameterData(xs::hostId(xs::ArpState),index);q->addPoint(e.sampleOffset,.5,index);}
+          }
           ProcessData data{};data.processMode=kOffline;data.symbolicSampleSize=kSample32;
-          data.numSamples=64;data.numOutputs=1;data.outputs=&output;data.inputEvents=&notes;
+          data.numSamples=n;data.numOutputs=1;data.outputs=&output;data.inputEvents=&notes;data.inputParameterChanges=&changes;
           check(processor->process(data)==kResultOk,"process restored ARPS");
-          for(float v:l)sum+=double(v)*v;
+          for(int i=0;i<n;++i)sum+=double(l[i])*l[i];
         }
         processor->setProcessing(false);component->setActive(false);
         MemoryStream after;check(component->getState(&after)==kResultOk,"save host ARPS");
@@ -381,6 +387,9 @@ int main(int argc, char **argv) {
         return sum;
       };
       check(renderSlot(1)==0. && renderSlot(2)>0.,"restored inactive/active ARPS slots must produce different playback");
+      // Enabling the silent slot and a MIDI note at the same sample must never leak a direct note.
+      for(int at:{0,17,63})for(int block:{7,17,64,127})
+        check(renderSlot(1,at,block)==0.,"same-sample ARP activation leaked direct MIDI");
       prior.seek(0,IBStream::kIBSeekSet,nullptr);
       check(component->setState(&prior)==kResultOk,"restore state after ARPS test");
       std::cout<<"PASS host ARPS state, selected slot playback and roundtrip\n";
