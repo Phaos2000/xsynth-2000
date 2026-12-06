@@ -28,6 +28,7 @@ struct BakeOptions {
   PhaseMode phase=PhaseMode::Align;
   CapturePoint capture=CapturePoint::Output; // OSC/FILTER/AMP need the engine's capture tap
   bool freeze=false;        // FREEZE (§5.2): hold all modulation at each frame time, settle, then capture
+  bool adaptive=false;      // ADAPTIVE FRAMES: keep at most `frames`, placed where the sound changes
   // Optional automation (MORPH SWEEP): called every 16 samples with the time from note on
   // (negative during the preroll). It may only call engine.set.
   std::function<void(Engine&,double)> automate;
@@ -53,10 +54,13 @@ inline std::vector<double> liveHarmonics(const std::vector<float>&x,double rate,
     a[size_t(k)]=2*std::hypot(re,im)/wsum;}
   return a;
 }
+// A frame's time in the region: even frames sit at their centres; adaptive ones at their Position.
+inline double frameTime(const Converted&c,double start,double end,int f){
+  if(c.positions.size()==size_t(c.frames))return start+double(c.positions[size_t(f)])*(end-start);return start+(f+.5)*(end-start)/std::max(1,c.frames);}
 inline void compare(Baked&b,const std::vector<float>&mono,double rate){
   const auto&t=b.track;const int M=b.length;b.differenceDb.assign(size_t(b.frames),0.);if(t.times.empty())return;
-  double span=(b.regionEnd-b.regionStart)/std::max(1,b.frames),sum=0;b.worstDifferenceDb=0;
-  for(int f=0;f<b.frames;++f){double c=b.regionStart+(f+.5)*span;size_t h=0;double best=1e9;
+  double sum=0;b.worstDifferenceDb=0;
+  for(int f=0;f<b.frames;++f){double c=frameTime(b,b.regionStart,b.regionEnd,f);size_t h=0;double best=1e9;
     for(size_t i=0;i<t.times.size();++i){double d=std::abs(t.times[i]-c);if(d<best){best=d;h=i;}}
     double hz=t.hz[h];if(!(hz>0))continue;int H=std::clamp(int(.45*rate/hz),1,std::min(64,M/2-1));
     auto live=liveHarmonics(mono,rate,c,hz,H);
@@ -125,7 +129,7 @@ inline Baked bakeFrozen(const State&patch,const Document&users,const BakeOptions
   if(o.note<21||o.note>96)throw std::runtime_error("Bake note must be A0-C7");
   if(!(o.seconds>o.start)||o.seconds>30)throw std::runtime_error("Bake time must be 0-30 s with start before end");
   if(o.capture!=CapturePoint::Output&&!bake::tapAvailable)throw std::runtime_error("This build has no OSC/FILTER/AMP capture; use OUTPUT");
-  using convert::Complex;const int F=std::clamp(o.frames,1,analyze::MaxFrames),M=o.length,H=M/2-1;const double rate=o.rate,hz=440*std::exp2((o.note-69)/12.);
+  using convert::Complex;const int F=std::clamp(o.adaptive?std::max(o.frames,64):o.frames,1,analyze::MaxFrames),M=o.length,H=M/2-1;const double rate=o.rate,hz=440*std::exp2((o.note-69)/12.);
   // The engine is not copyable (voice pointers), so each frame replays the note up to its time.
   auto start=[&]{auto e=std::make_unique<Engine>();e->state=patch;e->setAssets(&factoryBank(),&users,0);e->reset(rate);bake::expandedPath(*e);
     for(int i=0;i<Count;++i)if(!bake::performance(i))e->set(i,patch[i]);
@@ -157,17 +161,18 @@ inline Baked bakeFrozen(const State&patch,const Document&users,const BakeOptions
   b.note=resynth::noteName(hz)+" - FROZEN";b.bakeNote=resynth::noteName(hz)+" PLAYED, FROZEN PER FRAME";
   b.details=std::to_string(F)+" frames x "+std::to_string(M)+" samples, modulation held at each frame time";
   if(rough)b.details+="; "+std::to_string(rough)+" frame"+(rough==1?" does":"s do")+" not settle to a repeating cycle (noise, unison drift or feedback)";
+  if(o.adaptive)adaptFrames(b,o.frames);
   return b;
 }
 inline Baked bakePatch(const State&patch,const Document&users,const BakeOptions&o,const ResynthControl&control={}){
   if(o.freeze)return bakeFrozen(patch,users,o,control);
   if(!(o.seconds>o.start)||o.seconds>30)throw std::runtime_error("Bake time must be 0-30 s with start before end");
   double peak=0;auto mono=renderPatch(patch,users,o.note,o.velocity,o.seconds,o.rate,o.capture,control,&peak,o.automate);
-  ResynthOptions r;r.frames=o.frames;r.length=o.length;r.removeDC=o.removeDC;r.level=o.level;r.regionStart=o.start;r.regionEnd=o.seconds;r.phase=o.phase;
+  ResynthOptions r;r.frames=o.frames;r.adaptive=o.adaptive;r.length=o.length;r.removeDC=o.removeDC;r.level=o.level;r.regionStart=o.start;r.regionEnd=o.seconds;r.phase=o.phase;
   Baked b;static_cast<Resynthesized&>(b)=resynthesize(mono,o.rate,r,control);b.outputPeakDb=20*std::log10(peak);
   // Periodicity per frame from the pitch clarity of the hops it covers.
   const auto&t=b.track;double span=(b.regionEnd-b.regionStart)/std::max(1,b.frames);
-  for(int f=0;f<b.frames;++f){double a=b.regionStart+f*span,e=a+span,sum=0;int n=0;
+  for(int f=0;f<b.frames;++f){double mid=bake::frameTime(b,b.regionStart,b.regionEnd,f),a=mid-span/2,e=mid+span/2,sum=0;int n=0;
     for(size_t h=0;h<t.times.size();++h)if(t.times[h]>=a&&t.times[h]<e){sum+=t.clarity[h];++n;}
     if(n&&sum/n<.9)++b.roughFrames;}
   bake::compare(b,mono,o.rate);

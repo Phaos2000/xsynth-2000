@@ -29,6 +29,12 @@ int main(){
    CHECK(lo<.995,"frozen frames follow the LFO (they differ) "<<lo);
    auto plain=w;plain[4]=0;plain[6]=0;auto still=bakePatch(plain,users,q);BakeOptions c=q;c.freeze=false;auto cont=bakePatch(plain,users,c);
    double ab=0,aa=0,bb=0;for(int i=0;i<2048;++i){double x=still.samples[size_t(3*2048+i)],y=cont.samples[size_t(3*2048+i)];ab+=x*y;aa+=x*x;bb+=y*y;}CHECK(ab/std::sqrt(aa*bb)>.99,"without modulation FREEZE matches the continuous bake "<<ab/std::sqrt(aa*bb));}
+  // ADAPTIVE FRAMES: a still patch collapses to a few frames; the LFO wobble keeps more, all with a valid map.
+  {BakeOptions q=o;q.frames=64;q.seconds=1;q.adaptive=true;auto still=bakePatch(s,users,q);std::cout<<"ADAPTIVE still: "<<still.details<<"\n";
+   CHECK(still.frames<=8&&validPositions(still.positions,still.frames),"still patch adapts to few frames "<<still.frames);
+   auto w=s;w[24]=.4;w[21]=.25;w[22]=.5;w[4]=1;w[6]=.8;auto moving=bakePatch(w,users,q);std::cout<<"ADAPTIVE wobble: "<<moving.details<<"\n";
+   CHECK(moving.frames>still.frames&&moving.frames<=64&&validPositions(moving.positions,moving.frames)&&moving.differenceDb.size()==size_t(moving.frames),"wobble keeps more frames "<<moving.frames);
+   auto table=prepareUser(moving.samples,moving.length,moving.frames,"ADAPT",48000,0,moving.positions);CHECK(table->playback.positions.size()==size_t(moving.frames),"adaptive bake prepares");}
   // A different note changes the detected pitch by the interval.
   o.note=60;auto h=bakePatch(s,users,o);double iv=1200*std::log2(h.medianHz/b.medianHz);CHECK(std::abs(iv-1200)<10,"octave up "<<iv);
   // Errors.

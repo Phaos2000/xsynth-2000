@@ -25,5 +25,9 @@ struct Document {
   std::shared_ptr<const DrawDocument> draw;
 };
 const Bank& factoryBank(); // Constructed before audio starts; never lazy-called by render.
-std::shared_ptr<const UserTable> prepareUser(std::vector<float> samples,int length,int frames,std::string name,uint32_t sourceRate=0,uint32_t transforms=0);
+// positions: optional ADAPTIVE FRAMES map (see Table::positions); empty = even.
+std::shared_ptr<const UserTable> prepareUser(std::vector<float> samples,int length,int frames,std::string name,uint32_t sourceRate=0,uint32_t transforms=0,std::vector<float> positions={});
+// The map is valid when empty, or one entry per frame (2+ frames), 0 first, 1 last, strictly increasing.
+inline bool validPositions(const std::vector<float>&q,int frames){if(q.empty())return true;if(frames<2||q.size()!=size_t(frames)||q.front()!=0||q.back()!=1)return false;
+  for(size_t i=1;i<q.size();++i)if(!(q[i]>q[i-1]))return false;return true;}
 }} // namespace xs::table

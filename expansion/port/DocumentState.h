@@ -5,6 +5,9 @@ inline void put(std::vector<uint8_t>&b,uint32_t n){for(int i=0;i<4;++i)b.push_ba
 inline void chunk(std::vector<uint8_t>&b,const char*name,const std::vector<uint8_t>&p){b.insert(b.end(),name,name+4);put(b,uint32_t(p.size()));b.insert(b.end(),p.begin(),p.end());while(b.size()%4)b.push_back(0);}
 // Defined in DocumentAssets.cpp, off the audio path, using Windows SHA-256.
 std::array<uint8_t,32> contentHash(int n,int frames,const std::vector<float>&samples);
+// A USER table's identity: its samples, plus its ADAPTIVE FRAMES map when it has one.
+inline std::array<uint8_t,32> tableHash(int n,int frames,const std::vector<float>&samples,const std::vector<float>&positions){
+  if(positions.empty())return contentHash(n,frames,samples);auto all=samples;all.insert(all.end(),positions.begin(),positions.end());return contentHash(n,frames,all);}
 #include "DrawMetadata.h"
 #include "EditorData.h"
 }
@@ -19,7 +22,7 @@ inline std::vector<uint8_t> encodeDocument(const State&s,const table::Document&d
   std::vector<uint8_t>map;
   size_t sampleBytes=0;
   for(int slot=0;slot<int(table::UserSlots);++slot)if(auto t=doc.slots[slot].get()){
-    auto hash=contentHash(t->playback.length,t->playback.frames,t->playback.pcm);
+    auto hash=tableHash(t->playback.length,t->playback.frames,t->playback.pcm,t->playback.positions);
     put(map,slot);map.insert(map.end(),hash.begin(),hash.end());
     auto found=std::find(hashes.begin(),hashes.end(),hash);
     if(found==hashes.end()){hashes.push_back(hash);unique.push_back(t);sampleBytes+=t->playback.pcm.size()*4;}
@@ -27,9 +30,11 @@ inline std::vector<uint8_t> encodeDocument(const State&s,const table::Document&d
   if(sampleBytes>table::MaxCanonicalBytes)throw std::runtime_error("USER payload exceeds8MiB");
   chunk(b,"UMAP",map);
   for(size_t i=0;i<unique.size();++i){auto&t=*unique[i];const auto&w=t.playback;std::vector<uint8_t>p(hashes[i].begin(),hashes[i].end());
-    put(p,1);put(p,w.length);put(p,w.frames);put(p,t.sourceRate);put(p,t.transforms);put(p,uint32_t(t.name.size()));
+    put(p,w.positions.empty()?1:2);put(p,w.length);put(p,w.frames);put(p,t.sourceRate);put(p,t.transforms);put(p,uint32_t(t.name.size()));
     p.insert(p.end(),t.name.begin(),t.name.end());
-    for(float x:w.pcm){uint32_t v;std::memcpy(&v,&x,4);put(p,v);}chunk(b,"UTBL",p);
+    for(float x:w.pcm){uint32_t v;std::memcpy(&v,&x,4);put(p,v);}
+    for(float x:w.positions){uint32_t v;std::memcpy(&v,&x,4);put(p,v);} // version 2: the ADAPTIVE FRAMES map
+    chunk(b,"UTBL",p);
   }
   // Editor data (DRAW authoring, MRPH morph overlays, future sub-chunks)
   // travels in ONE high-bit container so 16 UTBL + PARM + UMAP + EDT + host
@@ -72,14 +77,15 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
         if(len<56||tables.size()>=16)return false;
         std::array<uint8_t,32>hash;std::copy_n(p,32,hash.begin());for(auto&t:tables)if(t.first==hash)return false;
         uint32_t version=u32(p+32),n=u32(p+36),frames=u32(p+40),rate=u32(p+44),transforms=u32(p+48),nameLen=u32(p+52);
-        if(version!=1||n<16||n>4096||frames<1||frames>256||uint64_t(n)*frames>1048576||nameLen>255||transforms>3)return false;
-        size_t bytes=size_t(n)*frames*4;if(len!=56+nameLen+bytes||sampleBytes+bytes>table::MaxCanonicalBytes)return false;
+        if((version!=1&&version!=2)||n<16||n>4096||frames<1||frames>256||uint64_t(n)*frames>1048576||nameLen>255||transforms>3)return false;
+        size_t bytes=size_t(n)*frames*4,mapBytes=version==2?size_t(frames)*4:0;if(len!=56+nameLen+bytes+mapBytes||sampleBytes+bytes>table::MaxCanonicalBytes)return false;
         sampleBytes+=bytes;metadata+=56+nameLen;if(metadata>65536)return false;
         std::string name(reinterpret_cast<const char*>(p+56),nameLen);if(name.find('\0')!=std::string::npos)return false;
         std::vector<float>samples(size_t(n)*frames);
         for(size_t j=0;j<samples.size();++j){uint32_t bits=u32(p+56+nameLen+j*4);std::memcpy(&samples[j],&bits,4);if(!std::isfinite(samples[j])||std::abs(samples[j])>1)return false;}
-        if(contentHash(n,frames,samples)!=hash)return false;
-        tables.emplace_back(hash,table::prepareUser(std::move(samples),n,frames,std::move(name),rate,transforms));
+        std::vector<float>positions(mapBytes/4);for(size_t j=0;j<positions.size();++j){uint32_t bits=u32(p+56+nameLen+bytes+j*4);std::memcpy(&positions[j],&bits,4);}
+        if(!table::validPositions(positions,int(frames))||tableHash(n,frames,samples,positions)!=hash)return false;
+        tables.emplace_back(hash,table::prepareUser(std::move(samples),n,frames,std::move(name),rate,transforms,std::move(positions)));
       }else if(!std::memcmp(type,"\x80" "DRW",4)){
         if(drawSeen||len>1100000)return false;drawSeen=true;authored.assign(p,p+len); // legacy (pre-EDT) saves
       }else if(!std::memcmp(type,"\x80" "EDT",4)){
