@@ -4,6 +4,9 @@ on:
     branches: [ 'claude/project-thread-0i2fwr', 'integration/xsynth2000' ]
     paths: [ 'expansion/port/**', 'expansion/tests/**', 'expansion/ci/gui/**', 'expansion/assets/**', '.github/workflows/gui-windows.yml' ]
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   gui:
     runs-on: windows-latest
