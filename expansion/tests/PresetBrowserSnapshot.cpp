@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Renders the preset browser and save sheet with the real GDI painter
 // (Tahoma, Graphite colours) to BMP files for visual review. Usage: snapshot <out-dir>
 #include "PresetGdiPainter.h"
+#include "PresetMutateSheet.h"
 #include "PresetMenus.h"
 #include <cstdio>
 #include <string>
@@ -35,7 +36,7 @@ int main(int argc, char **argv) {
   std::string out = argc > 1 ? argv[1] : ".";
   auto lib = sample(); auto pal = graphite();
   for (int scale : {1, 2}) {
-    for (int which = 0; which < 3; ++which) {
+    for (int which = 0; which < 4; ++which) {
       int w = 992 * scale, h = 568 * scale; BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
       HDC dc = CreateCompatibleDC(nullptr); void *bits = nullptr; HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); auto old = SelectObject(dc, bmp);
       {
@@ -46,6 +47,12 @@ int main(int argc, char **argv) {
           BrowserState s; s.query.scope = Scope::Factory; s.query.category = int(Category::Pad); s.query.tags = {"Evolving", "Alien"}; s.refresh(lib); s.selected = 1;
           drawBrowser(p, pal, lib, s);
           if (scale == 2) { static xs::menu::MenuState rm; auto r = xs::presets::layout::listRow(6); browserRightClick(s, r.x + 120, r.y + 10); rm.open(p, menus::rowMenu(lib, s.selected), r.x + 120, r.y + 10); drawMenu(p, pal, rm); }
+        } else if (which == 3) {
+          for (int y = 48; y < 568; y += 40) p.gradient({0, y, 992, 40}, 0x2A2E32, 0x1F2226);   // stand-in face
+          namespace ms = xs::presets::mutatesheet; ms::State s; s.from = "DYSON SWARM"; s.setSeed(41377);
+          s.locks = (1u << 4) | (1u << 6) | (1u << 8); s.summary = "rejected 9 of 16 tries (3 harsh, 4 too close, 2 silent)";
+          for (int i = 0; i < 7; ++i) { ms::Tile t; t.distance = (i % 3) / 3. + .1; for (int k = 0; k < 64; ++k) { double x = k / 63. * 6.2832; t.thumb[size_t(k)] = float(std::sin(x + i) * .6 + std::sin(2 * x) * .25 * (i % 4) / 3 + std::sin(5 * x + i) * .12); } s.tiles.push_back(t); }
+          s.selected = 2; s.generations = 2; ms::draw(p, pal, s);
         } else if (which == 2) {
           using namespace xs::menu;
           for (int y = 48; y < 568; y += 40) p.gradient({0, y, 992, 40}, 0x2A2E32, 0x1F2226);
@@ -75,7 +82,7 @@ int main(int argc, char **argv) {
         }
       }
       GdiFlush();
-      auto name = out + "/" + (which == 2 ? "themed-menu" : which ? "preset-save" : "preset-browser") + (scale == 2 ? "@2x" : "") + ".bmp";
+      auto name = out + "/" + (which == 3 ? "mutate-sheet" : which == 2 ? "themed-menu" : which ? "preset-save" : "preset-browser") + (scale == 2 ? "@2x" : "") + ".bmp";
       bool ok = save(name, w, h, static_cast<uint32_t *>(bits));
       SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc);
       if (!ok) { std::fprintf(stderr, "could not write %s\n", name.c_str()); return 1; }
