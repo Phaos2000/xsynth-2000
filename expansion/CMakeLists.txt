@@ -495,7 +495,7 @@ target_compile_definitions(xsynth_programmer_tests PRIVATE NOMINMAX WIN32_LEAN_A
 target_link_libraries(xsynth_programmer_tests PRIVATE gdiplus comdlg32 shell32 advapi32)
 add_test(NAME wave_programmer COMMAND xsynth_programmer_tests)
 # Wave Programmer phases 2-3e and the EDT editor-data container (portable; xsynth_table_assets links below).
-foreach(xsynth_wave_test edit_data:EditorDataTests themed_menu:ThemedMenuTests preset_document:PresetDocumentTests preset_library:PresetLibraryTests preset_browser:PresetBrowserTests preset_host:PresetEditorHostTests preset_factory:PresetFactoryTests browser_widgets:BrowserWidgetsTests mutate_sheet:PresetMutateSheetTests resynth:ResynthTests bake:BakeTests capture_tap:CaptureTapTests keyframes:KeyframeTests draw_tools:DrawToolsTests table_ops:TableOpsTests noise_table:NoiseTableTests adaptive_frames:AdaptiveFramesTests)
+foreach(xsynth_wave_test edit_data:EditorDataTests themed_menu:ThemedMenuTests preset_document:PresetDocumentTests preset_library:PresetLibraryTests preset_browser:PresetBrowserTests preset_host:PresetEditorHostTests preset_factory:PresetFactoryTests browser_widgets:BrowserWidgetsTests mutate_sheet:PresetMutateSheetTests mutate_controller:MutateControllerTests resynth:ResynthTests bake:BakeTests capture_tap:CaptureTapTests keyframes:KeyframeTests draw_tools:DrawToolsTests table_ops:TableOpsTests noise_table:NoiseTableTests adaptive_frames:AdaptiveFramesTests)
  string(REPLACE ":" ";" xsynth_wave_pair ${xsynth_wave_test})
  list(GET xsynth_wave_pair 0 xsynth_wave_name)
  list(GET xsynth_wave_pair 1 xsynth_wave_source)
@@ -508,7 +508,7 @@ foreach(xsynth_wave_test edit_data:EditorDataTests themed_menu:ThemedMenuTests p
  add_test(NAME ${xsynth_wave_name} COMMAND xsynth_${xsynth_wave_name}_tests)
 endforeach()
 # MORPH: snapshot morph engine/MRPH (morph), editor page (morph_ui), MORPH -> TABLE bake (morph_bake); preset mutation laws (mutate) and its render guard (mutate_guard).
-foreach(xsynth_morph_test morph:MorphTests morph_bake:MorphBakeTests mutate:MutateTests mutate_guard:MutateGuardTests)
+foreach(xsynth_morph_test morph:MorphTests morph_bake:MorphBakeTests mutate:MutateTests mutate_guard:MutateGuardTests mutate_engine:MutateEngineTests)
  string(REPLACE ":" ";" xsynth_morph_pair ${xsynth_morph_test})
  list(GET xsynth_morph_pair 0 xsynth_morph_name)
  list(GET xsynth_morph_pair 1 xsynth_morph_source)
