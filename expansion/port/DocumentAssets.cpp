@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. All routines in this file run outside process().
 #include "Core.h"
+#include "Morph.h"
 #include <complex>
 #include <mutex>
 #include <sstream>
@@ -35,13 +36,14 @@ static void fft(std::vector<std::complex<double>>&a,bool inverse){
     for(size_t i=0;i<n;i+=length){std::complex<double>w(1,0);for(size_t j=0;j<length/2;++j){auto u=a[i+j],v=a[i+j+length/2]*w;a[i+j]=u+v;a[i+j+length/2]=u-v;w*=step;}}}
   if(inverse)for(auto&x:a)x/=double(n);
 }
-std::shared_ptr<const UserTable> prepareUser(std::vector<float>samples,int length,int frames,std::string name,uint32_t rate,uint32_t transforms){
+std::shared_ptr<const UserTable> prepareUser(std::vector<float>samples,int length,int frames,std::string name,uint32_t rate,uint32_t transforms,std::vector<float>positions){
   if(length<16||length>4096||frames<1||frames>256||size_t(length)*frames!=samples.size()||samples.size()>1048576||name.size()>255||!validUtf8(name))throw std::runtime_error("USER dimensions exceed limits");
   for(float x:samples)if(!std::isfinite(x)||std::abs(x)>1)throw std::runtime_error("USER samples outside[-1,1]");
+  if(!validPositions(positions,frames))throw std::runtime_error("USER frame positions invalid");
   auto hash=documentState::contentHash(length,frames,samples);auto&cache=preparedCache();
-  {std::lock_guard<std::mutex>lock(cache.nonRealtimeOnly);for(auto&e:cache.entries)if(e.hash==hash)if(auto t=e.table.lock())if(t->name==name&&t->sourceRate==rate&&t->transforms==transforms)return t;}
+  {std::lock_guard<std::mutex>lock(cache.nonRealtimeOnly);for(auto&e:cache.entries)if(e.hash==hash)if(auto t=e.table.lock())if(t->name==name&&t->sourceRate==rate&&t->transforms==transforms&&t->playback.positions==positions)return t;}
   auto result=std::make_shared<UserTable>();result->name=std::move(name);result->sourceRate=rate;result->transforms=transforms;
-  auto&t=result->playback;t.length=length;t.frames=frames;t.rootBin=1;t.pcm=std::move(samples);
+  auto&t=result->playback;t.length=length;t.frames=frames;t.rootBin=1;t.pcm=std::move(samples);t.positions=std::move(positions);
   std::copy_n(result->name.c_str(),std::min(result->name.size(),t.name.size()-1),t.name.data());
   int density=256;while(density<length)density*=2;
   for(int h=(length-1)/2;h>0;h/=2)t.levels.push_back({density,h,std::vector<float>(size_t(density)*frames)});
@@ -58,9 +60,13 @@ std::shared_ptr<const UserTable> prepareUser(std::vector<float>samples,int lengt
       fft(filtered,true);for(int i=0;i<density;++i)level.samples[size_t(frame)*density+i]=float(filtered[i].real());
     }
   }
-  {std::lock_guard<std::mutex>lock(cache.nonRealtimeOnly);for(auto&e:cache.entries)if(e.hash==hash)if(auto prior=e.table.lock())if(prior->name==result->name&&prior->sourceRate==rate&&prior->transforms==transforms)return prior;
+  {std::lock_guard<std::mutex>lock(cache.nonRealtimeOnly);for(auto&e:cache.entries)if(e.hash==hash)if(auto prior=e.table.lock())if(prior->name==result->name&&prior->sourceRate==rate&&prior->transforms==transforms&&prior->playback.positions==result->playback.positions)return prior;
     auto&e=cache.entries[cache.next++%cache.entries.size()];e.hash=hash;e.table=result;
   }
   return result;
 }
 }} // namespace xs::table
+namespace xs { namespace morph {
+std::vector<uint8_t> encodePayload(const Set&s){return s.empty()?std::vector<uint8_t>{}:encode(s);}
+bool decodePayload(const uint8_t*p,size_t n,uint16_t version,std::shared_ptr<const Set>&out){Set s;if(!decode(p,n,version,s)){out.reset();return false;}out=s.empty()?nullptr:std::make_shared<const Set>(s);return true;}
+}}

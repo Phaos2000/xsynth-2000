@@ -36,7 +36,7 @@ struct Scope{
 #include "perf-before/Core.h"
 #undef xs
 #define xs production_before
-#include "pre-wavetable/Core.h"
+#include "performance-baseline/Core.h"
 #undef xs
 #define xs perf_profile
 #include "perf-profile/Core.h"

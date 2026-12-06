@@ -16,7 +16,7 @@ inline constexpr double PercentileBias=0.22314355131420976;
 
 inline NoiseTable noiseTable(const std::vector<float>&mono,double rate,ResynthOptions o,const ResynthControl&control={}){
   using convert::Complex;const double tau=6.283185307179586476925286766559;
-  o.average=1;auto tonal=resynthesize(mono,rate,o,control);           // pitch track and region, as the tonal import uses
+  o.average=1;o.adaptive=false;auto tonal=resynthesize(mono,rate,o,control);           // pitch track and region, as the tonal import uses
   const int F=tonal.frames,M=tonal.length,N=4096;const auto&t=tonal.track;
   if(t.times.empty())throw std::runtime_error("No pitch found: nothing to separate");
   std::vector<double>hann(static_cast<size_t>(N));double w2=0;for(int i=0;i<N;++i){hann[size_t(i)]=.5-.5*std::cos(tau*i/N);w2+=hann[size_t(i)]*hann[size_t(i)];}

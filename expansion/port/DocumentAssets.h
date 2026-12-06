@@ -4,7 +4,10 @@
 #include "TableReader.h"
 #include <memory>
 #include <string>
-namespace xs { namespace table {
+namespace xs { namespace morph { struct Set;
+std::vector<uint8_t> encodePayload(const Set&);
+bool decodePayload(const uint8_t*p,size_t n,uint16_t version,std::shared_ptr<const Set>&out); }
+namespace table {
 constexpr size_t UserSlots=16,MaxCanonicalBytes=8*1024*1024,MaxStateBytes=8519680;
 inline bool validUtf8(const std::string&text){
   size_t i=0;while(i<text.size()){uint8_t first=uint8_t(text[i++]);if(!first)return false;if(first<128)continue;int continuation=first>=0xc2&&first<=0xdf?1:first>=0xe0&&first<=0xef?2:first>=0xf0&&first<=0xf4?3:-1;if(continuation<0||text.size()-i<size_t(continuation))return false;
@@ -25,7 +28,12 @@ struct Document {
   std::array<std::shared_ptr<const UserTable>,UserSlots> slots{};
   std::shared_ptr<const DrawDocument> draw;
   std::array<uint8_t,MatrixSlots> matrixTargets{}; // LFO modifier destination per matrix slot (0 = parameter route)
+  std::shared_ptr<const morph::Set> morph; // MRPH sub-chunk (EDT container); null = no morph
 };
 const Bank& factoryBank(); // Constructed before audio starts; never lazy-called by render.
-std::shared_ptr<const UserTable> prepareUser(std::vector<float> samples,int length,int frames,std::string name,uint32_t sourceRate=0,uint32_t transforms=0);
+// positions: optional ADAPTIVE FRAMES map (see Table::positions); empty = even.
+std::shared_ptr<const UserTable> prepareUser(std::vector<float> samples,int length,int frames,std::string name,uint32_t sourceRate=0,uint32_t transforms=0,std::vector<float> positions={});
+// The map is valid when empty, or one entry per frame (2+ frames), 0 first, 1 last, strictly increasing.
+inline bool validPositions(const std::vector<float>&q,int frames){if(q.empty())return true;if(frames<2||q.size()!=size_t(frames)||q.front()!=0||q.back()!=1)return false;
+  for(size_t i=1;i<q.size();++i)if(!(q[i]>q[i-1]))return false;return true;}
 }} // namespace xs::table

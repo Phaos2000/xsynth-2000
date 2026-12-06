@@ -12,15 +12,18 @@ enum Param : int {
   Loop2, VoiceMode, Voices, GlideMode, BendRange, MasterTune, Pressure, Division,
   MatrixFirst, PreviousCount=MatrixFirst+18, ExpandedDestinationFirst=PreviousCount, PreUnisonCount=ExpandedDestinationFirst+6, Unison=PreUnisonCount, Detune, DetuneRouteFirst, PreFourLfoCount=DetuneRouteFirst+6, ExtraLfoFirst=PreFourLfoCount, NewMatrixFirst=ExtraLfoFirst+27, NewDestinationFirst=NewMatrixFirst+18, SourceExtensionFirst=NewDestinationFirst, PreWavetableCount=SourceExtensionFirst+12, OscSourceFirst=PreWavetableCount, PositionRouteFirst=OscSourceFirst+12, RasterFirst=PositionRouteFirst+12, PreWidthCount=RasterFirst+2, Width=PreWidthCount, PrePedalCount=Width+1, Sustain=PrePedalCount, Sostenuto, PreDualCount=Sostenuto+1, Eg2Sync=PreDualCount, Eg2Rate, VcfBCutoff, VcfBResonance, VcfBKeytrack, VcfBType, VcfBSlope, VcfRoute, BFilterRouteFirst, PreDistortionCount=BFilterRouteFirst+12, DistMode=PreDistortionCount, DistDrive, DistMix, DistPlace, PreVoicesCount, VoicesExtension=PreVoicesCount, PreAuditCount,
   // 2026-12 audit appendix. Every decoder default below reproduces the previous sound.
-  CutoffLaw=PreAuditCount, VcfBFollow, DistLaw, DistQuality, DistOutput, Eg1Shape, Eg2Shape, Eg1Range, Eg2Range, SustainRouteFirst, PitchLimit=SustainRouteFirst+12, LfoTargetFirst, PreMatrixLineCount=LfoTargetFirst+12,
-  // 2026-11-08 matrix line (installed plugin), appended after the audit block:
+  CutoffLaw=PreAuditCount, VcfBFollow, DistLaw, DistQuality, DistOutput, Eg1Shape, Eg2Shape, Eg1Range, Eg2Range, SustainRouteFirst, PitchLimit=SustainRouteFirst+12, LfoTargetFirst, PreMorphCount=LfoTargetFirst+12,
+  // MORPH (2026-12): host parameters of the snapshot morph; inert until a snapshot exists.
+  MorphFirst=PreMorphCount, MorphPosition=MorphFirst, MorphSource, MorphDepth, MorphCurve, MorphSnapshots, MorphSwitch, MorphGlide, MorphImpulse, MorphYPosition, MorphYSource, MorphEnd,
+  // 2026-11-08 matrix line (installed plugin), appended after MORPH:
   // drive extension and 4 LFOs x 5 features (delay, fade in, skew, start phase, run).
-  DriveExtension=PreMatrixLineCount, LfoFeaturesFirst, Count=LfoFeaturesFirst+20
+  PreMatrixLineCount=MorphEnd, DriveExtension=PreMatrixLineCount, LfoFeaturesFirst, Count=LfoFeaturesFirst+20
 };
 constexpr int oscParam(int oscillator,int field){return OscSourceFirst+oscillator*6+field;}
 static_assert(PreDistortionCount==196&&DistMode==196&&DistPlace==199&&PreVoicesCount==200&&VoicesExtension==200&&PreAuditCount==201,"appended IDs preserve all existing encodings");
-static_assert(CutoffLaw==201&&SustainRouteFirst==210&&PitchLimit==222&&LfoTargetFirst==223&&PreMatrixLineCount==235,"audit appendix IDs are permanent");
-static_assert(DriveExtension==235&&LfoFeaturesFirst==236&&Count==256,"matrix-line IDs follow the audit block (shift after MORPH lands)");
+static_assert(CutoffLaw==201&&SustainRouteFirst==210&&PitchLimit==222&&LfoTargetFirst==223&&PreMorphCount==235,"audit appendix IDs are permanent");
+static_assert(MorphFirst==235&&MorphEnd-MorphFirst==10,"MORPH block: position, source, depth, curve, snapshots, switch, glide, impulse, Y position, Y source");
+static_assert(PreMatrixLineCount==245&&DriveExtension==245&&LfoFeaturesFirst==246&&Count==266,"matrix-line IDs follow the MORPH block");
 constexpr int LegacyCount=32, AllNotesOff=32, AllSoundsOff=33;
 constexpr int NativeWidth=992, NativeHeight=568;
 constexpr int LegacySourceCount=11, SourceCount=14, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, HistoricalDestinationCount=48, LfoModifierDestinationFirst=48, DestinationCount=64;
@@ -114,7 +117,9 @@ constexpr bool sourceExtension(int id){return id>=SourceExtensionFirst&&id<PreWa
 inline constexpr int stepsFor(int id) {
  if(id>=LfoFeaturesFirst)return (id-LfoFeaturesFirst)%5==4?4:0;
  if(id==DriveExtension)return 0;
- if(id>=LfoTargetFirst&&id<PreMatrixLineCount)return 3;
+
+ if(id>=MorphFirst&&id<MorphEnd){constexpr int steps[]={0,13,0,3,3,2,0,9,0,13};return steps[id-MorphFirst];}
+ if(id>=LfoTargetFirst&&id<PreMorphCount)return 3;
  if(id>=SustainRouteFirst&&id<PitchLimit)return 2;
  if(id==PitchLimit)return 1;
  if(id==CutoffLaw||id==DistLaw||id==Eg1Range||id==Eg2Range)return 1;
@@ -149,6 +154,8 @@ inline constexpr int stepsFor(int id) {
 inline double extraDefault(int id) {
  if(id>=LfoFeaturesFirst)return (id-LfoFeaturesFirst)%5==2?.5:0.;
  if(id==DistOutput)return .5; // 0 dB trim; every other audit-appendix default is the legacy behavior (0).
+ // MORPH: inert until a snapshot exists. Source Mod Wheel, depth +100 %, glide 5 ms, impulse 1/16.
+ if(id>=MorphFirst&&id<MorphEnd){constexpr double d[]={0,1./13,1,0,0,0,.1,6./9,0,0};return d[id-MorphFirst];}
  if(id==DistDrive)return .5;
  if(id==DistMix||id==DistPlace)return 1;
  if(id==Eg2Rate)return 5./9;
@@ -182,9 +189,6 @@ inline double cutoffHzLaw(double n){return 20*std::pow(1100.,std::clamp(n,0.,1.)
 inline double cutoffHzAtA4(double n,bool hzLaw){return hzLaw?cutoffHzLaw(n):440*(50*n);}
 // Inverse used by the legacy-law knob: drag in octaves, store the historical linear value.
 inline double legacyCutoffFromOctaves(double octaves){return std::clamp(std::exp2(octaves)/50.,0.,1.);}
-// Mod wheel closes the VCF in octaves (full travel = -6 oct), evenly across its
-// travel and never to silence (it was a linear-Hz multiply that muted at 1).
-inline float wheelClose(double wheel){return std::exp2(-6.f*float(wheel));}
 inline void cutoffText(double hz,bool tracked,char*out,size_t size){
  if(hz>=1000)std::snprintf(out,size,"%.2f kHz%s",hz/1000,tracked?" @A4":"");else std::snprintf(out,size,"%.0f Hz%s",hz,tracked?" @A4":"");
 }
@@ -192,9 +196,20 @@ inline double envelopeRangeScale(double n){return n>=.5?3.:1.;}
 inline void extraText(int id,double n,char *out,size_t size) {
  if(id>=LfoFeaturesFirst){int field=(id-LfoFeaturesFirst)%5;if(field<2)std::snprintf(out,size,"%.4fs",lfoTime(n,field));else if(field==2)std::snprintf(out,size,"%+.1f%%",(n*2-1)*100);else if(field==3)std::snprintf(out,size,"%.1f deg",n*360);else choiceText("Follow Phase|1x|2x|4x|8x",discrete(id,n),out,size);return;}
  if(id==DriveExtension){std::snprintf(out,size,"%.1f%%",n*100);return;}
+ if(id>=MorphFirst&&id<MorphEnd){int k=discrete(id,n);switch(id-MorphFirst){
+  case 0:std::snprintf(out,size,"%.1f%%",n*100);return;
+  case 1:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2",k,out,size);return;
+  case 2:std::snprintf(out,size,"%+.1f%%",(n*2-1)*100);return;
+  case 3:choiceText("LINEAR|EXP|LOG|S-CURVE",k,out,size);return;
+  case 4:choiceText("A > B|A > B > C|A > B > C > D|VECTOR XY",k,out,size);return;
+  case 5:choiceText("HOLD A|AT 50%|AT NOTE-ON",k,out,size);return;
+  case 6:std::snprintf(out,size,"%.1f ms",500*n*n);return;
+  case 8:std::snprintf(out,size,"%.1f%%",n*100);return;
+  case 9:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2",k,out,size);return;
+  default:choiceText("4/1|2/1|1/1|1/2|1/4|1/8|1/16|1/32|1/64|1/128",k,out,size);return;}}
  if(id>=PreAuditCount){int k=discrete(id,n);
   if(id==CutoffLaw)choiceText("x NOTE|HZ",k,out,size);
-  else if(id==VcfBFollow)choiceText("OFF|ENV+LFO|ENV+LFO+WHEEL",k,out,size);
+  else if(id==VcfBFollow)choiceText("OFF|ENV+LFO|ENV+LFO",k,out,size);
   else if(id==DistLaw)choiceText("LEGACY|NEW",k,out,size);
   else if(id==DistQuality)choiceText("RAW|ADAA|ADAA+2X",k,out,size);
   else if(id==DistOutput)std::snprintf(out,size,"%+.1f dB",n*24-12);

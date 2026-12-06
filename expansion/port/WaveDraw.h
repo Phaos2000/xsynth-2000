@@ -52,7 +52,7 @@
       entry.frames.erase(std::remove_if(entry.frames.begin(),entry.frames.end(),[&](const table::DrawFrame&f){return f.index==selectedFrame;}),entry.frames.end());
       table::DrawFrame record;record.index=uint16_t(selectedFrame);record.length=authored.length;record.points=authored.points;entry.frames.push_back(record);
       entry.hash=documentState::contentHash(length,count,samples);
-      doc.slots[targetSlot]=table::prepareUser(std::move(samples),length,count,copy?"DRAW FRAME":old->name,copy?0:old->sourceRate,copy?0:old->transforms);
+      doc.slots[targetSlot]=table::prepareUser(std::move(samples),length,count,copy?"DRAW FRAME":old->name,copy?0:old->sourceRate,copy?0:old->transforms,copy?std::vector<float>{}:old->playback.positions);
       doc.draw=metadata;return DrawPublication{std::move(doc),targetSlot,oscillator,revision,copy};
     });
     drawBusy(true);setStatus(L"PREPARING COMPLETED EDIT | AUDIO THREAD UNCHANGED");SetTimer(window,1,20,nullptr);
@@ -105,7 +105,7 @@
         if(k==4){bool inside=false;for(auto it=keySet.begin();std::next(it)!=keySet.end();++it)inside|=i>*it&&i<*std::next(it);if(inside)continue;}
         f.index=uint16_t(i);kept.push_back(f);}
       entry.frames=kept;entry.hash=documentState::contentHash(t.length,t.frames,t.pcm);
-      doc.slots[targetSlot]=table::prepareUser(std::move(t.pcm),t.length,t.frames,old->name,old->sourceRate,old->transforms);doc.draw=metadata;
+      doc.slots[targetSlot]=table::prepareUser(std::move(t.pcm),t.length,t.frames,old->name,old->sourceRate,old->transforms,t.frames==old->playback.frames?old->playback.positions:std::vector<float>{}); // DUPLICATE/DELETE fall back to even spacingdoc.draw=metadata;
       std::wstring done=k==1?L"FRAME DUPLICATED":k==2?L"FRAME DELETED":L"MORPH FILL: "+std::to_wstring(filled)+L" FRAMES";
       return DrawPublication{std::move(doc),targetSlot,oscillator,revision,false,true,done};
     });

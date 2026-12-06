@@ -2,6 +2,7 @@
 #include "Version.h"
 #include "PresetBrowser.h"
 #include "InitState.h"
+#include "Morph.h"
 #include <string>
 #include <shellapi.h>
 int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR, int) {
@@ -15,6 +16,8 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR, int) {
   editor.read = [&] { return state; };
   editor.begin = editor.end = [](int) {};
   editor.change = [&](int i, double n) { state[i] = n; };
+  editor.restoreDocument=[&](const xs::State&s,const xs::table::Document&doc){state=s;assets=doc;return true;};
+  double morphPosition=-1,morphY=0;editor.readMorphPosition=[&]{return morphPosition;};editor.readMorphY=[&]{return morphY;};
   int argc = 0;
   auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   for(int i=1;i<argc;++i)if(std::wcscmp(argv[i],L"--theme")==0) {
@@ -42,6 +45,20 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR, int) {
   for(int i=1;i<argc;++i)if(std::wcscmp(argv[i],L"--init")==0)state=xs::factory::initState();
   for(int i=1;i<argc;++i)if(std::wcscmp(argv[i],L"--distortion")==0&&i+1<argc){int mode=_wtoi(argv[++i]);if(mode>=0&&mode<=10){state[xs::DistMode]=mode/10.;state[xs::DistDrive]=.65;state[xs::DistMix]=.7;}}
   for(int i=1;i<argc;++i){if(!std::wcscmp(argv[i],L"--limit-invalid")){state[xs::Loop2]=1;state[xs::Eg2Sync]=1;state[xs::Eg2Rate]=1;state[15]=state[16]=state[18]=.7;}if(!std::wcscmp(argv[i],L"--filter-b"))editor.selectedFilter=1;if(!std::wcscmp(argv[i],L"--features")){state[xs::Loop2]=1;state[xs::Eg2Sync]=2./3;state[xs::VcfRoute]=.5;}}
+  // MORPH previews: --morph POS installs a demo A > B > C set (filter, XMOD,
+  // drive, LFO, a matrix amount, a wave switch); --morph-edit K, --morph-page.
+  for(int i=1;i<argc;++i){
+    if(!std::wcscmp(argv[i],L"--morph")&&i+1<argc){morphPosition=_wtof(argv[++i]);xs::morph::Set m;
+      auto&b=m.overlays[0];b.put(21,.62);b.put(22,.7);b.put(xs::XDepth,.6);b.put(xs::DistDrive,.55);b.put(4,.62);b.put(xs::MatrixFirst+2,.25);b.put(24,1);b.put(9,.35);
+      auto&c=m.overlays[1];c.put(21,.86);c.put(22,.35);c.put(12,.8);
+      state[xs::MorphSnapshots]=1./3;state[xs::DistMode]=.2;state[xs::DistDrive]=.2;
+      assets.morph=std::make_shared<const xs::morph::Set>(m);}
+    if(!std::wcscmp(argv[i],L"--morph-edit")&&i+1<argc)editor.morphEdit=_wtoi(argv[++i]);
+    if(!std::wcscmp(argv[i],L"--morph-page"))editor.morphPage=1;
+    // --morph-xy Y (after --morph X): VECTOR XY with a D corner.
+    if(!std::wcscmp(argv[i],L"--morph-xy")&&i+1<argc&&assets.morph){morphY=_wtof(argv[++i]);auto m=*assets.morph;auto&dd=m.overlays[2];dd.put(21,.4);dd.put(22,.9);dd.put(xs::XDepth,.9);
+      state[xs::MorphSnapshots]=1;state[xs::MorphYSource]=3./13;assets.morph=std::make_shared<const xs::morph::Set>(m);}
+  }
   bool programmer=false;
   for(int i=1;i<argc;++i){if(!std::wcscmp(argv[i],L"--programmer"))programmer=true;
     if(!std::wcscmp(argv[i],L"--wavetable")&&i+1<argc){std::wstring mode=argv[++i];

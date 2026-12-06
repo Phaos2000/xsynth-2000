@@ -18,6 +18,7 @@
 #include "WaveProgrammer.h"
 #include "ParamText.h"
 #include "NewInstanceDefaults.h"
+#include "MorphUi.h"
 #include <commdlg.h>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +28,7 @@
 #include <objidl.h>
 #include <gdiplus.h>
 #include <string>
+#include <tuple>
 #include <windowsx.h>
 #include <shellapi.h>
 namespace xs {
@@ -99,7 +101,7 @@ struct Editor::Impl {
   void updateClock(){guiTempo=owner->readTempo?owner->readTempo():120;guiRate=owner->readSampleRate?owner->readSampleRate():48000;if(!std::isfinite(guiTempo)||guiTempo<=0)guiTempo=120;if(!std::isfinite(guiRate)||guiRate<=0)guiRate=48000;}
   bool rateAllowed(const State&s,int division){return discrete(Eg2Sync,s[Eg2Sync])!=3||features::rateValid(s,division,guiTempo,guiRate,owner->lastEg2Cycle);}
   void featureSelect(const Control&c,int direction,bool wheel){
-    auto s=owner->read();int id=c.id;updateClock();int count=id==Loop2?2:id==Eg2Sync?5:id==Eg2Rate?10:5;
+    auto s=shown();int id=c.id;updateClock();int count=id==Loop2?2:id==Eg2Sync?5:id==Eg2Rate?10:5;
     int current=id==Loop2?features::cycle(s,owner->lastEg2Cycle):id==Eg2Sync?features::loopMode(s):discrete(id,s[id]);int chosen=wheel?std::clamp(current+direction,0,count-1):(current+direction+count)%count;
     auto set=[&](int p,double n){owner->begin(p);edit(p,n);owner->end(p);};
     if(id==Eg2Rate&&!wheel){HMENU menu=CreatePopupMenu();for(int i=0;i<10;++i)AppendMenuA(menu,MF_STRING|(i==current?MF_CHECKED:0)|(rateAllowed(s,i)?0:MF_GRAYED),i+1,eg2::Rates[i]);POINT p{z(c.x),z(c.y+66)};ClientToScreen(window,&p);PopupScope modal(*this);UINT result=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);DestroyMenu(menu);if(!result)return;chosen=int(result)-1;}
@@ -124,7 +126,8 @@ struct Editor::Impl {
   std::wstring preferenceKey;
   bool themeOverride=false;
   void finishPointer(){
-    if(drag>=0){int id=drag;drag=-100;endManual(id);}
+    if(drag>=0){int id=drag;drag=-100;if(!morphOwns(id))endManual(id);}
+    morphAltPoint=0;flushMorph();
     draggingAmount=false;amountAxis=0;pendingMatrixMenu=-1;pendingVcoTableMenu=-1;pressedAction=0;pressedParam=-1;
     if(GetCapture()==window)ReleaseCapture();
     if(window)InvalidateRect(window,nullptr,FALSE);
@@ -393,7 +396,7 @@ struct Editor::Impl {
     return {left,top,left+std::max(1,z(3)),top+std::max(1,z(3))};
   }
   void hoverRoutes(POINT point) {
-    unsigned mask=0;auto state=owner->read();
+    unsigned mask=0;auto state=shown();
     for(const auto &c:controls)if(c.kind==ControlKind::Knob) {
       unsigned routes=modulationRoutes(state,effectiveId(c,state));if(!routes)continue;
       auto bounds=markerBounds(c.x,c.y,c.label);InflateRect(&bounds,z(2),z(2));
@@ -478,7 +481,7 @@ struct Editor::Impl {
   }
   bool vcoAction(int x,int y,int wheel,bool reverse=false){
     for(int o=0;o<2;++o){int left=vcoGrid::left(o);if(!vcoGrid::contains(vcoGrid::sourceMode(o),x,y)&&!vcoGrid::contains(vcoGrid::wave(o),x,y)&&!(y>=vcoGrid::Row2&&y<vcoGrid::Row2+vcoGrid::Height&&x>=left&&x<left+vcoGrid::Width))continue;
-      auto s=owner->read();int source=discrete(oscParam(o,0),s[oscParam(o,0)]),relative=x-left;
+      auto s=shown();int source=discrete(oscParam(o,0),s[oscParam(o,0)]),relative=x-left;
       auto set=[&](int id,double n){owner->begin(id);edit(id,n);owner->end(id);};
       if(vcoGrid::contains(vcoGrid::sourceMode(o),x,y)){
         // Only a deliberate button click changes the analytic/table family.
@@ -574,7 +577,9 @@ struct Editor::Impl {
       if(c.kind==ControlKind::Selector || c.kind==ControlKind::Toggle) { if(x>=c.x && x<c.x+c.w && y>=c.y && y<c.y+(c.kind==ControlKind::Toggle?22:18))return &c; }
       else if(x>=c.x-5 && x<c.x+40 && y>=c.y-5 && y<c.y+63)return &c;
     }
-    for(const auto &c:routes)if(x>=c.x && x<c.x+c.w && y>=c.y && y<c.y+(c.kind==ControlKind::Amount?faceGrid::AmountHeight:18))return &c;
+    auto inside=[&](const Control&c){return x>=c.x && x<c.x+c.w && y>=c.y && y<c.y+(c.kind==ControlKind::Amount?faceGrid::AmountHeight:18);};
+    if(owner->morphPage==1){for(const auto &c:morphControls)if(morphShows(c)&&inside(c))return &c;}
+    else for(const auto &c:routes)if(inside(c))return &c;
     return nullptr;
   }
   int lfoShapeIndex(int id,const State &state) const {
@@ -591,11 +596,11 @@ struct Editor::Impl {
   void chooseVoices(int chosen){
     auto change=[&](int id,double n){owner->begin(id);edit(id,n);owner->end(id);};
     // 32 is the maximum (old 64 entry retired); always edit the base selector.
-    change(Voices,chosen/5.);if(owner->read()[VoicesExtension]!=0)change(VoicesExtension,0);
+    change(Voices,chosen/5.);if(shown()[VoicesExtension]!=0)change(VoicesExtension,0);
   }
   void select(const Control &c,int direction=1) {
     if(features::isFeatureSelector(c.id)){featureSelect(c,direction,false);return;}
-    auto state=owner->read();int id=effectiveId(c,state),slot=matrixSlot(id);
+    auto state=shown();int id=effectiveId(c,state),slot=matrixSlot(id);
     if(lfoBase(id)==LfoPhase){HMENU menu=CreatePopupMenu();int current=lfoRunChoice(state,lfoOwner(id));for(int i=0;i<7;++i)AppendMenuA(menu,MF_STRING|(i==current?MF_CHECKED:0),i+1,LfoRunNames[i]);POINT p{z(c.x),z(c.y+66)};ClientToScreen(window,&p);PopupScope modal(*this);int result=int(TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr));DestroyMenu(menu);if(result)chooseLfoRun(id,result-1);return;}
     bool destination=matrixDestination(id),source=matrixSource(id),wave=lfoBase(id)==26;
     int lfo=id>=ExtraLfoFirst&&id<NewMatrixFirst?(id-ExtraLfoFirst)/9+1:0;
@@ -809,14 +814,345 @@ struct Editor::Impl {
     SetTextAlign(dc, previousAlignment);
     SelectObject(dc, previousFont);
   }
+  // ------------------------------------------------------------ MORPH (M1)
+  // Snapshot editing, ring overlays, header chip, tabs and the MORPH page
+  // (docs/MORPH-MODULATOR-DESIGN.md sections 4, 5, 9). Snapshot edits travel through
+  // restoreDocument (MRPH sub-chunk), never as host parameter edits. The GUI
+  // computes every shown value from one position read from the processor.
+  morph::Set pendingMorph{};bool morphPending=false;ULONGLONG lastMorphStore=0;
+  morph::Plan morphPlan{};
+  int morphScroll=0,morphPressed=0,morphHold=-1,morphAltPoint=0;bool morphLatch=false;
+  const std::array<Control,10> morphControls=morphUi::controls();
+  bool morphShows(const Control&c) const {return (c.id!=MorphYSource&&c.id!=MorphYPosition)||morph::vector(owner->read()[MorphSnapshots]);}
+  using MorphKey=std::tuple<double,uint64_t,int,int,int,int,int,bool,bool,double>;
+  MorphKey lastMorphKey{-1.,0,0,0,0,0,0,false,false,-1.};
+  morphUi::Colours morphColours() const {return morphUi::colours(themeId);}
+  morph::Set morphSet() const {
+    if(morphPending)return pendingMorph;
+    auto doc=owner->readAssets?owner->readAssets():table::Document{};
+    return doc.morph?*doc.morph:morph::Set{};
+  }
+  double morphPosition() const {
+    double p=owner->readMorphPosition?owner->readMorphPosition():0;
+    return std::isfinite(p)?std::clamp(p,0.,1.):0;
+  }
+  double morphPositionY() const {
+    double p=owner->readMorphY?owner->readMorphY():0;
+    return std::isfinite(p)?std::clamp(p,0.,1.):0;
+  }
+  MorphKey morphKey() const {
+    return {morphPosition(),owner->readAssetsRevision?owner->readAssetsRevision():0,owner->morphEdit,owner->morphPage,morphScroll,morphPressed,morphHold,morphLatch,morphPending,morphPositionY()};
+  }
+  int morphBuild(const State&a){auto set=morphSet();morphPlan.build(set,morph::points(a[MorphSnapshots]),a.data(),morph::vector(a[MorphSnapshots]));return morphPlan.pointCount;}
+  bool morphActive() const {return morphPlan.rows>0;}
+  State morphLive(const State&a,double position,double y=0) const {
+    const int c=int(std::round(a[MorphCurve]*3));State out=a;const double p=morph::curve(c,position),q=morph::curve(c,y);const int policy=int(std::round(a[MorphSwitch]*2));
+    for(int r=0;r<morphPlan.rows;++r)out[morphPlan.id[r]]=morphPlan.value2(r,p,q,p,q,policy);
+    return out;
+  }
+  // What the panel edits: A normally, the selected snapshot (with inheritance) in EDIT mode.
+  State shown(){
+    auto s=owner->read();
+    if(owner->morphEdit>0){
+      morphBuild(s);if(owner->morphEdit>=morphPlan.pointCount){exitMorphEdit();return s;}
+      for(int r=0;r<morphPlan.rows;++r)s[morphPlan.id[r]]=morphPlan.value[r][owner->morphEdit];
+    }
+    return s;
+  }
+  int morphTarget() const {return owner->morphEdit>0?owner->morphEdit:morphAltPoint;}
+  bool morphOwns(int id) const {return morphTarget()>0&&morph::kind(id)!=morph::Kind::Excluded;}
+  bool morphEditValue(int id,double value){
+    if(!morphOwns(id))return false;
+    auto s=morphSet();if(!s.overlays[morphTarget()-1].put(id,value))return false;
+    storeMorph(s);return true;
+  }
+  void storeMorph(const morph::Set&s){
+    pendingMorph=s;morphPending=true;
+    if(GetTickCount64()-lastMorphStore>=50)flushMorph();
+    if(window)InvalidateRect(window,nullptr,FALSE);
+  }
+  void flushMorph(){
+    if(!morphPending)return;
+    morphPending=false;lastMorphStore=GetTickCount64();
+    auto doc=owner->readAssets?owner->readAssets():table::Document{};
+    doc.morph=pendingMorph.empty()?nullptr:std::make_shared<const morph::Set>(pendingMorph);
+    if(owner->restoreDocument&&!owner->restoreDocument(owner->read(),doc))MessageBeep(MB_ICONWARNING);
+  }
+  void morphAudition(){if(owner->auditionMorph)owner->auditionMorph(owner->morphEdit>0?owner->morphEdit:morphHold>=0?morph::MaxPoints+morphHold:-1);}
+  void enterMorphEdit(int point){flushMorph();owner->morphEdit=point;morphHold=-1;morphAudition();if(window)InvalidateRect(window,nullptr,FALSE);}
+  void exitMorphEdit(){flushMorph();if(owner->morphEdit>0||morphHold>=0){owner->morphEdit=0;morphHold=-1;morphAudition();}if(window)InvalidateRect(window,nullptr,FALSE);}
+  // Raw (un-inked) drawing: morph colours are defined per theme in MorphUi.h.
+  void fillRaw(int x,int y,int w,int h,uint32_t rgb){
+    if(w<=0||h<=0)return;RECT r{z(x),z(y+48),z(x+w),z(y+h+48)};auto brush=CreateSolidBrush(ref(rgb));FillRect(dc,&r,brush);DeleteObject(brush);
+  }
+  void textRaw(int x,int y,int w,int h,const char*s,COLORREF c,UINT align=DT_CENTER,bool bold=false,bool ellipsis=true){
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,c);auto f=SelectObject(dc,bold?header:font);
+    RECT r{z(x),z(y+48),z(x+w),z(y+h+48)};DrawTextA(dc,s,-1,&r,align|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|(ellipsis?DT_END_ELLIPSIS:0));SelectObject(dc,f);
+  }
+  void morphTag(int x,int y,int w){const auto k=morphColours();for(int j=0;j<morphUi::TagSize;++j)fillRaw(x+w-morphUi::TagSize+j,y+j,morphUi::TagSize-j,1,k.accent);}
+  static Gdiplus::Color gdi(uint32_t rgb){return Gdiplus::Color(255,BYTE(rgb>>16),BYTE(rgb>>8),BYTE(rgb));}
+  // Ring overlay on the knob's existing tick ring (centre x+15, y+15, radius 21).
+  void morphKnob(const Control&c,int id,int r,const State&live,const State&s){
+    const auto k=morphColours();const int count=morphPlan.pointCount,editing=owner->morphEdit;
+    double v[morph::MaxPoints]{},lo=1,hi=0;
+    for(int i=0;i<count;++i){v[i]=stepped(id,morphPlan.value[r][i]);lo=std::min(lo,v[i]);hi=std::max(hi,v[i]);}
+    const double a=v[0],now=editing?v[editing]:stepped(id,live[id]);
+    Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    const float cx=float((c.x+15)*scale),cy=float((c.y+15+48)*scale),radius=float(morphUi::Ring*scale);
+    auto point=[&](double n,float&x,float&y){double t=(1.25-n*1.5)*Pi;x=cx+radius*float(std::cos(t));y=cy-radius*float(std::sin(t));};
+    auto arc=[&](double n0,double n1,uint32_t rgb){if(n1-n0<1e-6)return;Gdiplus::Pen pen(gdi(rgb),float(morphUi::RingStroke*scale));
+      g.DrawArc(&pen,cx-radius,cy-radius,2*radius,2*radius,float(270*n0-225),float(270*(n1-n0)));};
+    auto dot=[&](double n,double size,const uint32_t*inside,uint32_t edge){float x,y;point(n,x,y);float rr=float(size*scale);
+      if(inside){Gdiplus::SolidBrush b(gdi(*inside));g.FillEllipse(&b,x-rr,y-rr,2*rr,2*rr);}
+      Gdiplus::Pen p(gdi(edge),float(std::max(1.,scale)));g.DrawEllipse(&p,x-rr,y-rr,2*rr,2*rr);};
+    arc(lo,hi,k.dim);
+    for(int t=0;t<11;++t){double n=t/10.;if(n>=lo-1e-9&&n<=hi+1e-9){float x,y;point(n,x,y);float rr=float(morphUi::TickDot*scale);Gdiplus::SolidBrush b(gdi(k.accent));g.FillEllipse(&b,x-rr,y-rr,2*rr,2*rr);}}
+    if(!editing)arc(std::min(a,now),std::max(a,now),k.accent);
+    const auto bg=tone({36,70,79});const uint32_t hollow=uint32_t(bg.r)<<16|uint32_t(bg.g)<<8|uint32_t(bg.b);
+    if(editing)dot(a,morphUi::SnapRing,&hollow,k.dim);
+    for(int i=1;i<count;++i)if(i!=editing)dot(v[i],morphUi::SnapRing,&hollow,k.accent);
+    dot(now,morphUi::LiveDot,&k.live,k.accent);
+    if(editing&&((morphPlan.explicitMask[r]>>editing)&1)){
+      // The needle moves to the snapshot value, in morph colour.
+      double angle=(1.25-now*1.5)*Pi;Gdiplus::Pen pen(gdi(k.accent),float(2*scale));
+      g.DrawLine(&pen,float((c.x+15+3*std::cos(angle))*scale),float((c.y+48+15-3*std::sin(angle))*scale),float((c.x+15+13*std::cos(angle))*scale),float((c.y+48+15-13*std::sin(angle))*scale));
+    }
+    const Control geometry{id,c.x,c.y,40,c.label,ControlKind::Knob,c.valueWidth};const auto field=fieldBounds(geometry);
+    well(field.x,field.y,field.w,field.h);char value[64]{};valueText(id,editing?s:live,value,sizeof value);
+    textRaw(field.x,field.y,c.valueWidth,moduleGrid::ValueHeight,value,ref(k.text),DT_CENTER,false,false); // same clipping as knob()
+  }
+  void morphOverlays(const State&s,const State&live){
+    if(!morphActive())return;
+    for(const auto&c:controls){
+      if(c.id==24||c.id==25||c.id==Engine1||c.id==Engine2)continue;
+      int id=effectiveId(c,s),r=morphPlan.rowOf[id];if(r<0)continue;
+      if(c.kind==ControlKind::Knob)morphKnob(c,id,r,live,s);
+      else{if(!owner->morphEdit){if(c.kind==ControlKind::Toggle)toggle(c,live);else selector(c,live);}morphTag(c.x,c.y,c.w);}
+    }
+    // VCO wave / sample / frame fields are painted by drawVcos, not by controls.
+    bool vco=false;for(int o=0;o<2;++o)for(int id:{24+o,oscParam(o,4),oscParam(o,5)})if(morphPlan.rowOf[id]>=0)vco=true;
+    if(vco){
+      if(!owner->morphEdit)drawVcos(live);
+      for(int o=0;o<2;++o){const bool table=s[oscParam(o,0)]!=0;
+        if(!table&&morphPlan.rowOf[24+o]>=0){auto b=vcoGrid::wave(o);morphTag(b.x,b.y,b.w);}
+        if(table&&morphPlan.rowOf[oscParam(o,4)]>=0){auto b=vcoGrid::sample(o);morphTag(b.x,b.y,b.w);}
+        if(table&&morphPlan.rowOf[oscParam(o,5)]>=0){auto b=vcoGrid::frame(o);morphTag(b.x,b.y,b.w);}
+      }
+    }
+    if(owner->morphPage==0)for(const auto&c:routes)if(c.kind==ControlKind::Amount){
+      int r=morphPlan.rowOf[c.id];if(r<0)continue;const auto k=morphColours();
+      if(!owner->morphEdit)amount(c,live);morphTag(c.x,c.y,c.w);
+      double target=morphPlan.value[r][morphPlan.pointCount-1];int x=c.x+5+int(std::round(target*(c.w-10)));
+      fillRaw(x,c.y+12,1,6,k.accent);
+    }
+  }
+  void morphChip(double position,double positionY=0){
+    const auto b=morphUi::Chip;const int y=b.y-48;const auto k=morphColours();const bool editing=owner->morphEdit>0,active=morphActive();
+    gradient(b.x,y,b.w,b.h,{139,153,150},{52,82,88});bevel(b.x,y,b.w,b.h,editing||morphPressed==1);
+    char label[32]{};
+    if(editing)std::snprintf(label,sizeof label,"EDITING %c",char('A'+owner->morphEdit));
+    else if(active&&morphPlan.xy)std::snprintf(label,sizeof label,"XY %d / %d",int(std::round(position*100)),int(std::round(positionY*100)));
+    else if(active)std::snprintf(label,sizeof label,"MORPH %d %%",int(std::round(position*100)));
+    else std::snprintf(label,sizeof label,"MORPH");
+    const COLORREF colour=!active&&!editing?ref(style().secondaryText):morphUi::textOnButtons(themeId)?ref(k.text):ref(style().primaryText);
+    if(!active){textRaw(b.x,y+4,b.w,16,label,colour);return;}
+    textRaw(b.x,y+1,b.w,morphUi::ChipTextBand-2,label,colour);
+    const int left=b.x+morphUi::ChipInset,w=b.w-2*morphUi::ChipInset,top=y+morphUi::ChipTextBand,count=morphPlan.xy?2:morphPlan.pointCount;
+    fillRaw(left,top,w,morphUi::ChipTrackH,k.dim);
+    const double shownAt=editing?(morphPlan.xy?double(owner->morphEdit&1):double(owner->morphEdit)/(count-1)):position; // XY: the chip track shows X
+    fillRaw(left,top,int(std::round(shownAt*w)),morphUi::ChipTrackH,k.accent);
+    for(int i=0;i<count;++i)fillRaw(left+int(std::round(i*(w-1)/double(count-1))),top-1,1,morphUi::ChipTrackH+2,k.text);
+    fillRaw(left+int(std::round(shownAt*(w-1)))-1,top-1,3,morphUi::ChipTrackH+2,k.live);
+  }
+  void morphTabs(){
+    const auto k=morphColours();const char*names[]={"MATRIX","MORPH"};
+    for(int i=0;i<2;++i){auto b=morphUi::tab(i);bool on=owner->morphPage==i;
+      gradient(b.x,b.y,b.w,b.h,{139,153,150},{52,82,88});bevel(b.x,b.y,b.w,b.h,on);
+      COLORREF colour=on?(i==1&&morphUi::textOnButtons(themeId)?ref(k.text):ref(style().activePrimary)):ref(style().primaryText);
+      textRaw(b.x,b.y+2+(on?1:0),b.w,b.h-4,names[i],colour);
+      if(on&&i==1)fillRaw(b.x+3,b.y+b.h-4,b.w-6,2,k.accent);
+    }
+  }
+  void morphButton(Bounds b,const char*label,bool pressed,bool enabled,bool morphy=true){
+    const auto k=morphColours();
+    gradient(b.x,b.y,b.w,b.h,{139,153,150},{52,82,88});bevel(b.x,b.y,b.w,b.h,pressed);
+    COLORREF colour=!enabled?ref(style().secondaryText):pressed&&morphy&&morphUi::textOnButtons(themeId)?ref(k.text):pressed?ref(style().activePrimary):ref(style().primaryText);
+    textRaw(b.x+2,b.y+2+(pressed?1:0),b.w-4,b.h-4,label,colour);
+    if(pressed&&morphy)fillRaw(b.x+3,b.y+b.h-4,b.w-6,2,k.accent);
+  }
+  void morphAmount(const Control&c,const State&s){
+    fill(c.x,c.y,c.w,faceGrid::AmountHeight,RGB(245,245,235));bevel(c.x,c.y,c.w,faceGrid::AmountHeight,true);
+    char value[32]{};valueText(c.id,s,value,sizeof value);text(c.x+2,c.y+1,c.w-4,14,value,RGB(0,0,0));
+    const bool bipolar=c.id==MorphDepth;const int left=c.x+5,span=c.w-10,start=bipolar?c.x+c.w/2:left,end=left+int(std::round(s[c.id]*span));
+    if(end!=start){if(c.id==MorphPosition||c.id==MorphYPosition)fillRaw(std::min(start,end),c.y+14,std::abs(end-start),3,morphColours().accent);else fill(std::min(start,end),c.y+14,std::abs(end-start),3,ref(style().activePrimary));}
+    if(bipolar)line(start,c.y+14,start,c.y+17,RGB(0,0,0));
+  }
+  std::vector<int> morphRows() const {std::vector<int> ids;for(int id=0;id<Count;++id)if(morphPlan.rowOf[id]>=0)ids.push_back(id);return ids;}
+  void morphPageDraw(const State&a,const State&s,const State&live,double position,double positionY=0){
+    const auto k=morphColours();const int count=morphPlan.pointCount,editing=owner->morphEdit;const bool xy=morphPlan.xy;
+    const char*chains[]={"A > B","A > B > C","A > B > C > D"};const char*chain=xy?"VECTOR XY":chains[count-2];
+    const char*headings[2][3]={{"SETUP","SNAPSHOTS","MORPH"},{"PARAMETER",chain,"NOW"}};
+    for(int half=0;half<2;++half)for(int column=0;column<3;++column)
+      text(half*matrixGrid::HalfWidth+matrixGrid::FieldX[column],matrixGrid::LabelY,matrixGrid::FieldWidth[column],matrixGrid::LabelHeight,headings[half][column],ref(style().secondaryText));
+    for(const auto&c:morphControls){if(!morphShows(c))continue;if(c.kind==ControlKind::Amount)morphAmount(c,a);else{auto field=c;field.label="";selector(field,a);}}
+    // Row 1: position track.
+    auto track=morphUi::field(0,1,0);if(!xy)well(track.x,track.y,track.w,track.h);
+    if(xy){
+      // Two tracks, X (A..B) and Y (A..C), each with its live marker.
+      const double at[2]={editing?double(editing&1):position,editing?double(editing>>1):positionY};const char*axis[2]={"X","Y"};
+      // Two wells on the A/B and C/D sub-button edges.
+      for(int i=0;i<2;++i){
+        const auto b=morphUi::axisTrack(i,0);well(b.x,b.y,b.w,b.h);
+        const int left=b.x+3*morphUi::TrackInset,w=b.w-4*morphUi::TrackInset,mid=b.y+b.h/2;
+        textRaw(b.x+morphUi::TrackInset,b.y,morphUi::AxisW,b.h,axis[i],ref(k.text));fillRaw(left,mid-1,w,3,k.dim);
+        if(morphActive())fillRaw(left,mid-1,int(std::round(at[i]*w)),3,k.accent);
+        fillRaw(left,mid-4,1,9,k.text);fillRaw(left+w-1,mid-4,1,9,k.text);
+        if(morphActive())fillRaw(left+int(std::round(at[i]*(w-1)))-1,mid-3,3,7,k.live);
+      }
+    } else {
+    const int left=track.x+morphUi::TrackInset,w=track.w-2*morphUi::TrackInset,mid=track.y+track.h/2;
+    fillRaw(left,mid-1,w,3,k.dim);
+    const double shownAt=editing?double(editing)/(count-1):position;
+    if(morphActive())fillRaw(left,mid-1,int(std::round(shownAt*w)),3,k.accent);
+    for(int i=0;i<count;++i){int x=left+int(std::round(i*(w-1)/double(count-1)));fillRaw(x,mid-4,1,9,k.text);}
+    if(morphActive())fillRaw(left+int(std::round(shownAt*(w-1)))-1,mid-3,3,7,k.live);
+    }
+    // Rows 2, 4, 5: snapshot, command and hold buttons.
+    for(int i=0;i<4;++i){char label[2]={char('A'+i),0};morphButton(morphUi::sub(i,1),label,i==editing,i<count);}
+    morphButton(morphUi::field(0,2,1),"DONE",false,editing>0,false);
+    const char*commands[]={"COPY","SWAP","CLEAR","TO A"};
+    for(int i=0;i<4;++i)morphButton(morphUi::sub(i,3),commands[i],morphPressed==31+i,i<3?editing>0:(!editing&&morphActive()),false);
+    { char vary[16]{};std::snprintf(vary,sizeof vary,"VARY %c...",char('A'+std::max(1,editing)));morphButton(morphUi::field(0,2,3),vary,morphPressed==39,true,false); }
+    const char*holds[]={"HOLD B","HOLD C","HOLD D","LATCH"};
+    for(int i=0;i<3;++i)morphButton(morphUi::sub(i,4),holds[i],morphHold==i+1,!editing&&i+1<count);
+    morphButton(morphUi::sub(3,4),holds[3],morphLatch,!editing);
+    morphButton(morphUi::field(0,2,4),"BAKE TABLE...",morphPressed==49,!editing&&morphActive(),false);
+    // Row 6: status.
+    const auto rows=morphRows();int discreteRows=0;for(int r=0;r<morphPlan.rows;++r)if(morphPlan.kinds[r]==morph::Kind::Discrete)++discreteRows;
+    char policy[24]{},source[24]{},status[160]{};choiceText(morph::SwitchNames,int(std::round(a[MorphSwitch]*2)),policy,sizeof policy);choiceText(morph::SourceNames,morph::sourceIndex(a[MorphSource]),source,sizeof source);
+    const bool held=discreteRows>0&&int(std::round(a[MorphSwitch]*2))==0;
+    if(xy){
+      // Row 5 holds Y SOURCE and Y position; the status shrinks to the middle column.
+      if(rows.empty())std::snprintf(status,sizeof status,"XY   press B, C or D and turn knobs");
+      else if(held)std::snprintf(status,sizeof status,"XY   %d switch%s held at A",discreteRows,discreteRows==1?"":"es");
+      else std::snprintf(status,sizeof status,"XY   %d move%s   %d switch%s%s",int(rows.size()),rows.size()==1?"":"s",discreteRows,discreteRows==1?"":"es",editing?"   EDIT":"");
+      auto st=morphUi::field(0,1,5);well(st.x,st.y,st.w,st.h);textRaw(st.x+6,st.y,st.w-12,st.h,status,held?morphColours().accent:ref(style().readoutText),DT_LEFT);
+    } else {
+    if(rows.empty())std::snprintf(status,sizeof status,"%s   No parameter moves yet: press B and turn knobs, or Alt-drag a knob",chain);
+    // HOLD A keeps every switch at A, so a switch stored in B/C/D would be silently unused: say so.
+    else if(held)std::snprintf(status,sizeof status,"%s   %d switch%s held at A: set SWITCH to AT 50%%",chain,discreteRows,discreteRows==1?"":"es");
+    else std::snprintf(status,sizeof status,"%s   %d parameter%s move   %d switch%s (%s)   Source %s%s",chain,int(rows.size()),rows.size()==1?"":"s",discreteRows,discreteRows==1?"":"es",policy,source,editing?"   EDITING":"");
+    auto st=morphUi::status();well(st.x,st.y,st.w,st.h);textRaw(st.x+6,st.y,st.w-12,st.h,status,held?morphColours().accent:ref(style().readoutText),DT_LEFT);
+    }
+    // Right half: every parameter that moves.
+    morphScroll=std::clamp(morphScroll,0,std::max(0,int(rows.size())-morphUi::ListRows));
+    for(int line=0;line<morphUi::ListRows;++line){
+      auto nameField=morphUi::field(1,0,line),bar=morphUi::field(1,1,line),now=morphUi::field(1,2,line);
+      well(nameField.x,nameField.y,nameField.w,nameField.h);well(bar.x,bar.y,bar.w,bar.h);well(now.x,now.y,now.w,now.h);
+      int index=morphScroll+line;if(index>=int(rows.size()))continue;
+      int id=rows[index],r=morphPlan.rowOf[id];char name[48]{},value[64]{};morphUi::name(id,name,sizeof name);
+      textRaw(nameField.x+3,nameField.y,nameField.w-6,nameField.h,name,ref(style().readoutText));
+      const int bl=bar.x+morphUi::TrackInset,bw=bar.w-2*morphUi::TrackInset,bm=bar.y+bar.h/2;fillRaw(bl,bm,bw,1,k.dim);
+      for(int i=0;i<count;++i){int x=bl+int(std::round(stepped(id,morphPlan.value[r][i])*(bw-1)));bool held=i==0||((morphPlan.explicitMask[r]>>i)&1);
+        fillRaw(x,bm-3,1,7,i==0?style().secondaryText:held?k.accent:k.dim);}
+      double nowValue=editing?s[id]:live[id];int x=bl+int(std::round(stepped(id,nowValue)*(bw-1)));fillRaw(x-1,bm-2,3,5,k.live);
+      valueText(id,editing?s:live,value,sizeof value);textRaw(now.x+3,now.y,now.w-6,now.h,value,ref(k.text));
+    }
+    if(int(rows.size())>morphUi::ListRows){
+      const int top=matrixGrid::row(0),height=matrixGrid::row(morphUi::ListRows-1)+moduleGrid::SelectorHeight-top;
+      fillRaw(morphUi::ScrollX,top,morphUi::ScrollW,height,k.dim);
+      int thumb=std::max(8,height*morphUi::ListRows/int(rows.size())),offset=(height-thumb)*morphScroll/std::max(1,int(rows.size())-morphUi::ListRows);
+      fillRaw(morphUi::ScrollX,top+offset,morphUi::ScrollW,thumb,k.accent);
+    }
+  }
+  void morphFrame(){
+    const auto k=morphColours();const int f=morphUi::EditFrame;
+    fillRaw(0,-48,NativeWidth,f,k.accent);fillRaw(0,NativeHeight-48-f,NativeWidth,f,k.accent);
+    fillRaw(0,-48,f,NativeHeight,k.accent);fillRaw(NativeWidth-f,-48,f,NativeHeight,k.accent);
+  }
+  // Page buttons: 11..14 A..D, 19 DONE, 31..34 COPY/SWAP/CLEAR/TO A, 39 VARY, 41..44 HOLD B..D/LATCH, 49 BAKE.
+  int morphButtonAt(int x,int y) const {
+    if(owner->morphPage!=1)return 0;
+    for(int row:{1,3,4})for(int i=0;i<4;++i)if(vcoGrid::contains(morphUi::sub(i,row),x,y))return row*10+1+i;
+    for(int row:{1,3,4})if(vcoGrid::contains(morphUi::field(0,2,row),x,y))return row*10+9;
+    return 0;
+  }
+  void morphCopyMenu(int count){
+    HMENU menu=CreatePopupMenu();int items=0;
+    for(int from=0;from<count;++from)for(int to=1;to<count;++to)if(from!=to){char label[32]{};std::snprintf(label,sizeof label,"Copy %c to %c",char('A'+from),char('A'+to));AppendMenuA(menu,MF_STRING,1+from*4+to,label);++items;}
+    auto b=morphUi::sub(0,3);POINT p{z(b.x),z(b.y+48+b.h)};ClientToScreen(window,&p);
+    UINT chosen=0;{PopupScope modal(*this);chosen=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);}DestroyMenu(menu);
+    if(!chosen||!items)return;int from=int(chosen-1)/4,to=int(chosen-1)%4;
+    auto set=morphSet();auto a=owner->read();morphBuild(a);
+    for(int r=0;r<morphPlan.rows;++r)set.overlays[to-1].put(morphPlan.id[r],morphPlan.value[r][from]);
+    storeMorph(set);flushMorph();
+  }
+  // VARY: fill the snapshot (B, or the one being edited) with A plus a random
+  // offset on every continuous morphable control. Pitch, tuning and volume stay
+  // as A; unused matrix amounts are skipped. Undo = CLEAR or Alt+double-click.
+  void morphVary(int point,double amount){
+    auto a=owner->read();auto set=morphSet();auto&o=set.overlays[point-1];
+    auto random=[&]{randomSeed^=randomSeed<<13;randomSeed^=randomSeed>>17;randomSeed^=randomSeed<<5;return (randomSeed>>8)/16777216.;};
+    for(int id=0;id<Count;++id){
+      if(morph::kind(id)!=morph::Kind::Continuous||id==0||id==2||id==MasterTune||id==23||id==Detune)continue;
+      if(matrixSlot(id)>=0&&!effectiveSource(a,matrixSlot(id)))continue;
+      o.put(id,std::clamp(a[id]+amount*(2*random()-1),0.,1.));
+    }
+    storeMorph(set);flushMorph();
+  }
+  void morphVaryMenu(int point){
+    HMENU menu=CreatePopupMenu();const int amounts[]={10,25,50};
+    for(int i=0;i<3;++i){char label[48]{};std::snprintf(label,sizeof label,"Vary %c from A by +/-%d %%",char('A'+point),amounts[i]);AppendMenuA(menu,MF_STRING,i+1,label);}
+    auto b=morphUi::field(0,2,3);POINT p{z(b.x),z(b.y+48+b.h)};ClientToScreen(window,&p);
+    UINT chosen=0;{PopupScope modal(*this);chosen=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);}DestroyMenu(menu);
+    if(chosen)morphVary(point,amounts[chosen-1]/100.);
+  }
+  void morphCommand(int code){
+    auto a=owner->read();const int count=morphBuild(a),editing=owner->morphEdit;
+    auto host=[&](int id,double v){owner->begin(id);owner->change(id,v);owner->end(id);};
+    if(code>=11&&code<=14){int point=code-11;if(point>=count)return;if(point==0)exitMorphEdit();else enterMorphEdit(point);return;}
+    if(code==19){exitMorphEdit();return;}
+    if(code==49&&!editing&&morphActive()){flushMorph();if(!programmer)programmer=std::make_unique<WaveProgrammer>(*owner);programmer->openBakeMorph(window,0);return;}
+    if(code==31&&editing){morphCopyMenu(count);return;}
+    if(code==32&&editing){ // A <-> edited snapshot, for the parameters it holds
+      auto set=morphSet();auto&o=set.overlays[editing-1];
+      for(int i=0;i<o.count;++i){int id=o.entries[i].id;double b=o.entries[i].value,old=a[id];host(id,b);o.entries[i].value=stepped(id,old);}
+      storeMorph(set);flushMorph();return;
+    }
+    if(code==33&&editing){auto set=morphSet();set.overlays[editing-1]=morph::Overlay{};storeMorph(set);flushMorph();return;}
+    if(code==34&&!editing&&morphActive()){ // freeze the live position into A; B..D stay
+      auto live=morphLive(a,morphPosition(),morphPositionY());for(int r=0;r<morphPlan.rows;++r){int id=morphPlan.id[r];if(live[id]!=a[id])host(id,live[id]);}return;
+    }
+    if(code>=41&&code<=43&&!editing){int point=code-40;if(point>=count)return;morphHold=morphLatch&&morphHold==point?-1:point;morphAudition();return;}
+    if(code==39){morphVaryMenu(std::max(1,editing));return;}
+    if(code==44&&!editing){morphLatch=!morphLatch;if(!morphLatch&&morphHold>=0){morphHold=-1;morphAudition();}return;}
+  }
+  bool morphPointerDown(int x,int y){
+    auto chip=morphUi::Chip;if(x>=chip.x&&x<chip.x+chip.w&&y+48>=chip.y&&y+48<chip.y+chip.h){
+      owner->morphPage=owner->morphPage==1&&!owner->morphEdit?0:1;morphPressed=1;SetCapture(window);InvalidateRect(window,nullptr,FALSE);return true;}
+    for(int i=0;i<2;++i)if(vcoGrid::contains(morphUi::tabHit(i),x,y)){finishPointer();owner->morphPage=i;highlightedRoutes=0;InvalidateRect(window,nullptr,FALSE);return true;}
+    int code=morphButtonAt(x,y);if(!code)return false;
+    morphPressed=code;SetCapture(window);morphCommand(code);InvalidateRect(window,nullptr,FALSE);return true;
+  }
+  bool morphPointerUp(){
+    if(!morphPressed)return false;
+    int code=morphPressed;morphPressed=0;if(GetCapture()==window)ReleaseCapture();
+    if(code>=41&&code<=43&&!morphLatch&&morphHold>=0){morphHold=-1;morphAudition();}
+    InvalidateRect(window,nullptr,FALSE);return true;
+  }
+  bool morphWheel(int x,int y,int step){
+    if(owner->morphPage!=1||x<matrixGrid::HalfWidth||y<matrixGrid::row(0)||y>=matrixGrid::row(morphUi::ListRows-1)+moduleGrid::SelectorHeight)return false;
+    morphScroll=std::max(0,morphScroll+step);InvalidateRect(window,nullptr,FALSE);return true;
+  }
   void render(const State &s) {
     if (!dc)
       prepare();
     if(s[Loop2]>0)owner->lastEg2Cycle=features::cycle(s);updateClock();
     const auto presetLabel=presets.label(s);
     const bool protecting=owner->readProtect&&owner->readProtect();
+    const auto morphNow=morphKey();
     if(!background.empty() && s==last && protecting==lastProtect && presetLabel==lastPresetLabel && aboutOpen==lastAboutOpen &&
-       pressedAction==lastPressedAction && pressedParam==lastPressedParam && highlightedRoutes==lastHighlightedRoutes)return;
+       pressedAction==lastPressedAction && pressedParam==lastPressedParam && highlightedRoutes==lastHighlightedRoutes && morphNow==lastMorphKey)return;
     GdiFlush();
     for(int o=0;o<2;++o)if(s[oscParam(o,0)]!=last[oscParam(o,0)]){if(drag>=0)finishPointer();background.clear();}
     if (background.empty()) {
@@ -848,6 +1184,9 @@ struct Editor::Impl {
     bevel(ProtectX,ProtectY,ProtectW,ProtectH,pressedAction==-4);
     text(ProtectX+3,ProtectY+2,ProtectW-6,ProtectH-4,protecting?"ON":"OFF",protecting?ref(style().activePrimary):ref(style().primaryText));
     for(int tab=0;tab<4;++tab){auto b=lfoTabs::bounds(tab);gradient(b.x,b.y,b.w,b.h,{139,153,150},{52,82,88});bevel(b.x,b.y,b.w,b.h,tab==selectedLfo);char label[2]={char('1'+tab),0};text(b.x,b.y+2,b.w,b.h-4,label,tab==selectedLfo?ref(style().activePrimary):ref(style().primaryText));}
+    const auto morphA=owner->read();morphBuild(morphA);const double morphAt=morphActive()?std::get<0>(morphNow):0,morphAtY=morphActive()?std::get<9>(morphNow):0;
+    const auto morphNowState=morphActive()?morphLive(morphA,morphAt,morphAtY):morphA;
+    if(owner->morphPage==0){
     for(const auto &c:routes) {
       if(c.kind==ControlKind::Amount)amount(c,s);
       else { auto field=c;field.label="";selector(field,s); }
@@ -859,18 +1198,21 @@ struct Editor::Impl {
       int offset=matrixGrid::origin(i),y=matrixGrid::row(i);char number[4]{};std::snprintf(number,sizeof number,"%d",i+1);
       text(offset+10,y,14,moduleGrid::SelectorHeight,number,ref(style().secondaryText));text(offset+132,y,14,moduleGrid::SelectorHeight,">");
     }
+    } else morphPageDraw(morphA,s,morphNowState,morphAt,morphAtY);
+    morphTabs();morphOverlays(s,morphNowState);
     if(modulated(s,-1))fill(144,8,3,3,RGB(66,184,208));
     if(modulated(s,-2))fill(432,8,3,3,RGB(66,184,208));
     if(pressedAction)headerButtons(true);
-    presetStrip(presetLabel);
-    for(int slot=0;slot<MatrixSlots;++slot)if(highlightedRoutes&(1u<<slot)) {
+    presetStrip(presetLabel);morphChip(morphAt,morphAtY);
+    for(int slot=0;slot<MatrixSlots;++slot)if(owner->morphPage==0&&(highlightedRoutes&(1u<<slot))) {
       int offset=matrixGrid::origin(slot),y=matrixGrid::row(slot);
       line(offset+28,y-2,offset+486,y-2,RGB(127,215,216));
       line(offset+28,y+19,offset+486,y+19,RGB(127,215,216));
     }
+    if(owner->morphEdit>0)morphFrame();
     if (aboutOpen)
       aboutPanel();
-    lastProtect=protecting;last = s;lastAboutOpen=aboutOpen;lastPressedAction=pressedAction;lastPressedParam=pressedParam;lastHighlightedRoutes=highlightedRoutes;lastPresetLabel=presetLabel;
+    lastMorphKey=morphNow;lastProtect=protecting;last = s;lastAboutOpen=aboutOpen;lastPressedAction=pressedAction;lastPressedParam=pressedParam;lastHighlightedRoutes=highlightedRoutes;lastPresetLabel=presetLabel;
   }
   double manualValue(int id)const{auto s=owner->read();return id==DistDrive?effectiveDrive(s)*.5:s[id];}
   void beginManual(int id){owner->begin(id);if(id==DistDrive)owner->begin(DriveExtension);}
@@ -884,6 +1226,7 @@ struct Editor::Impl {
   void edit(int id, double value) {
     value = std::clamp(value, 0., 1.);
     value=stepped(id,value);
+    if(morphEditValue(id,value)){if(window)InvalidateRect(window,nullptr,FALSE);return;}
     owner->change(id, value);
     if (window)
       InvalidateRect(window, nullptr, FALSE);
@@ -904,9 +1247,10 @@ struct Editor::Impl {
   void settingsMenu(int section){
     auto s=owner->read();HMENU menu=CreatePopupMenu();
     if(section==4){
-      static const wchar_t*follow[]={L"Off",L"Env + LFO",L"Env + LFO + wheel"};
+      // The wheel no longer closes VCF A (phaos 12-06), so B follows env + LFO only.
+      static const wchar_t*follow[]={L"Off",L"Env + LFO"};
       // Cutoff law switch removed (phaos 12-06): new patches always use the Hz law.
-      choices(menu,L"Filter B follows A modulation",follow,3,110,discrete(VcfBFollow,s[VcfBFollow]));
+      choices(menu,L"Filter B follows A modulation",follow,2,110,std::min(1,discrete(VcfBFollow,s[VcfBFollow])));
     }else{
       static const wchar_t*quality[]={L"Raw",L"Anti-aliased (ADAA)",L"ADAA + 2x oversampling"};
       static const wchar_t*trim[]={L"-12 dB",L"-6 dB",L"-3 dB",L"0 dB",L"+3 dB",L"+6 dB"};static const int trimDb[]={-12,-6,-3,0,3,6};
@@ -1114,7 +1458,7 @@ struct Editor::Impl {
       importedName=std::filesystem::path(path).stem().wstring();
     }
   }
-  int hit(int x,int y) { auto c=controlAt(x,y);return c?effectiveId(*c,owner->read()):-100; }
+  int hit(int x,int y) { auto c=controlAt(x,y);return c?effectiveId(*c,shown()):-100; }
   static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     auto *self = reinterpret_cast<Impl *>(GetWindowLongPtrW(w, GWLP_USERDATA));
     if (msg == WM_NCCREATE) {
@@ -1140,7 +1484,7 @@ struct Editor::Impl {
     case WM_ERASEBKGND:
       return 1;
     case WM_PRINTCLIENT:
-      self->render(self->owner->read());
+      self->render(self->shown());
       BitBlt(reinterpret_cast<HDC>(wp), 0, 0, self->width, self->height,
              self->dc, 0, 0, SRCCOPY);
       return 0;
@@ -1151,7 +1495,7 @@ struct Editor::Impl {
         ScreenToClient(w, &p);
         bool clickable = contains(self->logoBounds(), p) ||
             self->aboutOpen;
-        if(!self->aboutOpen){int x=self->unscaled(p.x),y=self->unscaled(p.y);for(auto b:{ui::PresetPrevious,ui::PresetField,ui::PresetNext})if(x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h)clickable=true;}
+        if(!self->aboutOpen){int x=self->unscaled(p.x),y=self->unscaled(p.y);for(auto b:{ui::PresetPrevious,ui::PresetField,ui::PresetNext,morphUi::Chip})if(x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h)clickable=true;}
         SetCursor(LoadCursor(nullptr, clickable ? IDC_HAND : IDC_ARROW));
         return TRUE;
       }
@@ -1159,14 +1503,15 @@ struct Editor::Impl {
     case WM_PAINT: {
       PAINTSTRUCT ps;
       auto target = BeginPaint(w, &ps);
-      self->render(self->owner->read());
+      self->render(self->shown());
       BitBlt(target, 0, 0, self->width, self->height, self->dc, 0, 0, SRCCOPY);
       EndPaint(w, &ps);
       return 0;
     }
     case WM_TIMER:
       {double oldTempo=self->guiTempo,oldRate=self->guiRate;self->updateClock();if(oldTempo!=self->guiTempo||oldRate!=self->guiRate)self->background.clear();}
-      if (self->last != self->owner->read()||self->background.empty())
+      if(self->morphPending&&self->drag<0)self->flushMorph();
+      if (self->last != self->shown()||self->background.empty()||self->morphKey()!=self->lastMorphKey)
         InvalidateRect(w, nullptr, FALSE);
       return 0;
     case WM_LBUTTONDOWN: {
@@ -1205,17 +1550,18 @@ struct Editor::Impl {
         if(self->owner->changeProtect)self->owner->changeProtect(!(self->owner->readProtect&&self->owner->readProtect()));
         self->pressedAction=-4;SetCapture(w);InvalidateRect(w,nullptr,FALSE);return 0;
       }
+      if(self->morphPointerDown(x,y))return 0;
       if(self->deferVcoTableMenu(x,y))return 0;
       if(self->vcoAction(x,y,0)){InvalidateRect(w,nullptr,FALSE);return 0;}
       if(self->filterTab(x,y)>=0){self->selectFilter(self->filterTab(x,y));return 0;}
       if(self->lfoTab(GET_X_LPARAM(lp),GET_Y_LPARAM(lp))>=0){self->selectLfo(self->lfoTab(GET_X_LPARAM(lp),GET_Y_LPARAM(lp)));return 0;}
       const auto *control=self->controlAt(x,y);
-      if(control && (matrixSlot(control->id)>=0||control->id==Eg2Rate||control->id==DistMode) && control->kind==ControlKind::Selector) {
+      if(control && (matrixSlot(control->id)>=0||control->id==Eg2Rate||control->id==DistMode||control->id==MorphSource||control->id==MorphYSource||control->id==MorphImpulse) && control->kind==ControlKind::Selector) {
         // Open on the completed opening click, not while its button is held.
         self->pendingMatrixMenu=control->id;SetCapture(w);return 0;
       }
       if(control && (control->kind==ControlKind::Selector || control->kind==ControlKind::Toggle)) {
-        if(!isDropdown(*control,self->owner->read())){self->pressedParam=control->id;SetCapture(w);}
+        if(!isDropdown(*control,self->shown())){self->pressedParam=control->id;SetCapture(w);}
         self->select(*control);InvalidateRect(w,nullptr,FALSE);return 0;
       }
       auto id = self->hit(x, y);
@@ -1226,7 +1572,12 @@ struct Editor::Impl {
         self->draggingAmount=control && control->kind==ControlKind::Amount;
         self->amountAxis=0;
         self->startValue = self->manualValue(id);
-        self->beginManual(id);
+        // Alt + drag: set this knob's B target directly, without EDIT mode.
+        if(!self->owner->morphEdit&&(GetKeyState(VK_MENU)&0x8000)&&morph::kind(id)!=morph::Kind::Excluded){
+          auto a=self->owner->read();self->morphBuild(a);int r=self->morphPlan.rowOf[id];
+          self->morphAltPoint=1;self->startValue=r>=0?self->morphPlan.value[r][1]:a[id];
+        }
+        if(!self->morphOwns(id))self->beginManual(id);
         SetCapture(w);
         return 0;
       }
@@ -1241,7 +1592,7 @@ struct Editor::Impl {
             InvalidateRect(w, nullptr, FALSE);
           } else {
             self->owner->begin(b.id);
-            self->edit(b.id, self->owner->read()[b.id] >= .5 ? 0 : 1);
+            self->edit(b.id, self->shown()[b.id] >= .5 ? 0 : 1);
             self->owner->end(b.id);
           }
           break;
@@ -1291,6 +1642,7 @@ struct Editor::Impl {
       }
       return 0;
     case WM_LBUTTONUP:
+      if(self->morphPointerUp())return 0;
       if(self->pendingVcoTableMenu>=0){
         int o=self->pendingVcoTableMenu;self->pendingVcoTableMenu=-1;
         if(GetCapture()==w)ReleaseCapture();
@@ -1307,17 +1659,18 @@ struct Editor::Impl {
       if(self->pressedParam>=0){self->pressedParam=-1;if(GetCapture()==w)ReleaseCapture();InvalidateRect(w,nullptr,FALSE);}
       if(self->pressedAction==-3||self->pressedAction==-4){self->pressedAction=0;ReleaseCapture();InvalidateRect(w,nullptr,FALSE);}
       if (self->drag >= 0) {
-        self->endManual(self->drag);
-        self->drag = -100;
+        if(!self->morphOwns(self->drag))self->endManual(self->drag);
+        self->drag = -100;self->morphAltPoint=0;self->flushMorph();
         ReleaseCapture();
       }
       return 0;
     case WM_CAPTURECHANGED:
       self->pendingMatrixMenu=-1;self->pendingVcoTableMenu=-1;self->pressedParam=-1;self->swallowLeftRelease=false;
       if(self->pressedAction==-3||self->pressedAction==-4){self->pressedAction=0;InvalidateRect(w,nullptr,FALSE);}
+      if(self->morphPressed){int code=self->morphPressed;self->morphPressed=0;if(code>=41&&code<=43&&!self->morphLatch&&self->morphHold>=0){self->morphHold=-1;self->morphAudition();}InvalidateRect(w,nullptr,FALSE);}
       if (self->drag >= 0) {
-        self->endManual(self->drag);
-        self->drag = -100;
+        if(!self->morphOwns(self->drag))self->endManual(self->drag);
+        self->drag = -100;self->morphAltPoint=0;self->flushMorph();
       }
       return 0;
     case WM_CANCELMODE:
@@ -1331,27 +1684,28 @@ struct Editor::Impl {
       if(!wheelDelta)return 0;
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
       ScreenToClient(w, &pt);
+      if(self->morphWheel(self->unscaled(pt.x),self->unscaled(pt.y)-48,selectorStep))return 0;
       if(self->vcoAction(self->unscaled(pt.x),self->unscaled(pt.y)-48,selectorStep)){InvalidateRect(w,nullptr,FALSE);return 0;}
       int id = self->hit(self->unscaled(pt.x), self->unscaled(pt.y) - 48);
       if (id >= 0) {
         if(features::isFeatureSelector(id)){const auto*c=self->controlAt(self->unscaled(pt.x),self->unscaled(pt.y)-48);self->featureSelect(*c,selectorStep,true);InvalidateRect(w,nullptr,FALSE);return 0;}
-        if(id==Voices){auto state=self->owner->read();if(selectorStep)self->chooseVoices(std::clamp(voiceChoice(state)+selectorStep,0,5));return 0;}
-        if(id>=LfoFeaturesFirst&&(id-LfoFeaturesFirst)%5<2&&self->owner->read()[lfoParam((id-LfoFeaturesFirst)/5,4)]>=.5){auto s=self->owner->read();self->owner->begin(id);self->edit(id,std::clamp(std::round(s[id]*30)+double(wheelDelta)/WHEEL_DELTA,0.,30.)/30.);self->owner->end(id);return 0;}
-        if(lfoBase(id)==LfoPhase){auto s=self->owner->read();self->chooseLfoRun(id,std::clamp(lfoRunChoice(s,lfoOwner(id))+selectorStep,0,6));return 0;}
+        if(id==Voices){auto state=self->shown();if(selectorStep)self->chooseVoices(std::clamp(voiceChoice(state)+selectorStep,0,5));return 0;}
+        if(id>=LfoFeaturesFirst&&(id-LfoFeaturesFirst)%5<2&&self->shown()[lfoParam((id-LfoFeaturesFirst)/5,4)]>=.5){auto s=self->shown();self->owner->begin(id);self->edit(id,std::clamp(std::round(s[id]*30)+double(wheelDelta)/WHEEL_DELTA,0.,30.)/30.);self->owner->end(id);return 0;}
+        if(lfoBase(id)==LfoPhase){auto s=self->shown();self->chooseLfoRun(id,std::clamp(lfoRunChoice(s,lfoOwner(id))+selectorStep,0,6));return 0;}
         if(lfoBase(id)==26){
           const auto *control=self->controlAt(self->unscaled(pt.x),self->unscaled(pt.y)-48);
-          auto state=self->owner->read();int delta=GET_WHEEL_DELTA_WPARAM(wp);
+          auto state=self->shown();int delta=GET_WHEEL_DELTA_WPARAM(wp);
           if(delta)self->chooseLfoShape(id,std::clamp(self->lfoShapeIndex(id,state)+selectorStep,0,selectorCount(*control,state)-1));
           return 0;
         }
         if(matrixSource(id)){
-          auto state=self->owner->read();int slot=matrixSlot(id),position=std::clamp(sourceMenu::position(effectiveSource(state,slot))+selectorStep,0,SourceCount-1),next=sourceMenu::identity(position);
+          auto state=self->shown();int slot=matrixSlot(id),position=std::clamp(sourceMenu::position(effectiveSource(state,slot))+selectorStep,0,SourceCount-1),next=sourceMenu::identity(position);
           auto change=[&](int p,double v){self->owner->begin(p);self->edit(p,v);self->owner->end(p);};
           if(next<LegacySourceCount){change(SourceExtensionFirst+slot,0);change(id,next/10.);}else change(SourceExtensionFirst+slot,(next-10)/3.);return 0;
         }
         if(matrixDestination(id)){
           self->wheelPitchId=-1;self->wheelPitchDestination=-1;self->wheelPitchRemainder=0;
-          auto state=self->owner->read();int slot=matrixSlot(id),was=self->matrixRouteDestination(state,slot),next=destinationMenu::step(was,selectorStep);
+          auto state=self->shown();int slot=matrixSlot(id),was=self->matrixRouteDestination(state,slot),next=destinationMenu::step(was,selectorStep);
           auto change=[&](int p,double v){self->owner->begin(p);self->edit(p,v);self->owner->end(p);};
           if(next>=LfoModifierDestinationFirst&&next<DestinationCount){if(self->owner->setMatrixDestination)self->owner->setMatrixDestination(slot,next);return 0;}
           if(was>=LfoModifierDestinationFirst&&was<DestinationCount&&self->owner->setMatrixDestination&&!self->owner->setMatrixDestination(slot,0))return 0;
@@ -1395,6 +1749,9 @@ struct Editor::Impl {
         return proc(w,WM_LBUTTONDOWN,wp,lp);
       int id =
           self->hit(self->unscaled(GET_X_LPARAM(lp)), self->unscaled(GET_Y_LPARAM(lp)) - 48);
+      if(id>=0&&(GetKeyState(VK_MENU)&0x8000)&&morph::kind(id)!=morph::Kind::Excluded){
+        auto set=self->morphSet();if(set.overlays[std::max(1,self->owner->morphEdit)-1].erase(id)){self->storeMorph(set);self->flushMorph();}return 0;
+      }
       if (id >= 0) {
         self->beginManual(id);
         {auto state=self->owner->read();self->editManual(id,id==DistDrive?(defaultFor(DistDrive,state)+defaultFor(DriveExtension,state))*.5:defaultFor(id,state));}
@@ -1405,6 +1762,9 @@ struct Editor::Impl {
       }
       return 0;
     }
+    case WM_KEYDOWN:
+      if(wp==VK_ESCAPE&&(self->owner->morphEdit>0||self->morphHold>=0)){self->exitMorphEdit();return 0;}
+      break;
     case WM_DESTROY:
       KillTimer(w, 1);
       self->window = nullptr;
@@ -1437,12 +1797,15 @@ HWND Editor::open(HWND parent, int w, int h) {
   return hwnd;
 }
 void Editor::close() {
+  impl->flushMorph();
+  if((morphEdit>0||impl->morphHold>=0)&&auditionMorph)auditionMorph(-1);
+  morphEdit=0;impl->morphHold=-1;impl->morphLatch=false;
   impl->programmer.reset();
   impl->aboutOpen = false;
   impl->highlightedRoutes=0;
   if (impl->window) {
     if (impl->drag >= 0) {
-      end(impl->drag);
+      if(!impl->morphOwns(impl->drag))end(impl->drag);
       impl->drag = -100;
     }
     DestroyWindow(impl->window);
@@ -1470,7 +1833,7 @@ bool Editor::snapshot(const wchar_t *path, int percent, bool dithering, bool abo
   resize(NativeWidth * percent / 100, NativeHeight * percent / 100);
   const bool previousAbout = impl->aboutOpen;
   impl->aboutOpen = about;
-  impl->render(read());
+  impl->render(impl->shown());
   impl->aboutOpen = previousAbout;
   Gdiplus::Bitmap b(impl->image, nullptr);
   UINT size = 0, count = 0;

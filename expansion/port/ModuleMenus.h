@@ -19,8 +19,9 @@ template<class S>inline Menu moduleMenu(int panel,const S&s,bool canPaste){
     for(int i=0;i<count;++i)m.push_back(MenuItem::radio(labels[i],firstCommand+i,i==current).sound(current==defaultIndex));
   };
   if(panel==4){
-    static const char*follow[]={"Off","Env + LFO","Env + LFO + wheel"};
-    group("FILTER B FOLLOWS A",follow,3,110,discrete(VcfBFollow,s[VcfBFollow]),0);
+    // The wheel no longer closes VCF A (phaos 12-06), so B follows env + LFO only.
+    static const char*follow[]={"Off","Env + LFO"};
+    group("FILTER B FOLLOWS A",follow,2,110,std::min(1,discrete(VcfBFollow,s[VcfBFollow])),0);
     return m;
   }
   if(panel==5){

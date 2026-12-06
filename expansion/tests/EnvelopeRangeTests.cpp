@@ -13,9 +13,9 @@ void*operator new[](size_t n){return ::operator new(n);}void operator delete(voi
 static void check(bool b,const char*m){if(!b)throw std::runtime_error(m);}
 namespace xs {struct DspValidationProbe {
  static void compatibility(){
-  static_assert(Voices==52&&hostId(Voices)==0x1034&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&PreAuditCount==201&&Count==235,"stable IDs");
+  static_assert(Voices==52&&hostId(Voices)==0x1034&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&PreAuditCount==201&&PreMorphCount==235,"stable IDs");
   check(stepsFor(Voices)==5&&extraDefault(Voices)==.6,"VOICES encoding changed");
-  constexpr int expected[]={1,2,4,8,16,128};
+  constexpr int expected[]={1,2,4,8,16,32};
   for(int k=0;k<6;++k){check(VoiceCounts[discrete(Voices,k/5.)]==expected[k],"VOICES historical position");
    auto s=defaults();s[Voices]=k/5.;for(int id:{9,10,12,15,16,18})s[id]=(id%7)/6.;
    for(int version=1;version<=7;++version){int count=version<=3?PreviousCount:version==4?PreUnisonCount:version==5?PreFourLfoCount:PreWavetableCount;auto bytes=version==7?encode(s):historicalState(s,count,version);State restored;check(decode(bytes.data(),bytes.size(),restored),"Historic normalized state decode");check(restored[Voices]==s[Voices],"VOICES normalized meaning migrated");for(int id:{9,10,12,15,16,18})check(restored[id]==s[id],"Historical EG value changed");}
@@ -62,8 +62,8 @@ namespace xs {struct DspValidationProbe {
   }
   // Explicit long-release dense capacity pressure with EG2 loop and pedal.
   auto e=std::make_unique<Engine>();e->state=defaults();e->state[VoiceMode]=1;e->state[Voices]=1;e->state[Unison]=1;e->state[12]=1;e->state[Loop2]=1;e->reset(48000);e->next();watching=true;
-  for(int n=0;n<16;++n)e->note(36+n,true,.7f,n);for(int f=0;f<2048;++f)e->next();check(e->activeVoices()==128&&e->steals==0,"Dense EG capacity");e->set(Sustain,1);for(int n=0;n<16;++n)e->note(36+n,false,0,n);for(int f=0;f<1024;++f)e->next();check(e->activeVoices()==128,"Pedal lost long notes");e->set(Sustain,0);for(int f=0;f<1024;++f)e->next();check(e->activeVoices()==128,"Long tail truncated");e->note(64,true,.7f,99);for(int f=0;f<256;++f)e->next();check(e->steals==1&&e->activeVoices()==128,"Whole-note capacity steal");watching=false;check(!allocs&&!frees,"Dense EG realtime allocation/free");
-  std::cout<<"PASS "<<cases<<" lifecycle scenarios, "<<frames<<" stereo frames; dense 128-member release/pedal/steal; no render allocations/frees\n";
+  for(int n=0;n<Engine::MemberCapacity/8;++n)e->note(36+n,true,.7f,n);for(int f=0;f<2048;++f)e->next();check(e->activeVoices()==Engine::MemberCapacity&&e->steals==0,"Dense EG capacity");e->set(Sustain,1);for(int n=0;n<Engine::MemberCapacity/8;++n)e->note(36+n,false,0,n);for(int f=0;f<1024;++f)e->next();check(e->activeVoices()==Engine::MemberCapacity,"Pedal lost long notes");e->set(Sustain,0);for(int f=0;f<1024;++f)e->next();check(e->activeVoices()==Engine::MemberCapacity,"Long tail truncated");e->note(64,true,.7f,99);for(int f=0;f<256;++f)e->next();check(e->steals==1&&e->activeVoices()==Engine::MemberCapacity,"Whole-note capacity steal");watching=false;check(!allocs&&!frees,"Dense EG realtime allocation/free");
+  std::cout<<"PASS "<<cases<<" lifecycle scenarios, "<<frames<<" stereo frames; dense full-pool release/pedal/steal; no render allocations/frees\n";
  }
 };}
 int main(){try{_mm_setcsr(_mm_getcsr()|0x8040);xs::DspValidationProbe::compatibility();xs::DspValidationProbe::transitions();xs::DspValidationProbe::lifecycle();return 0;}catch(const std::exception&e){watching=false;std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}}

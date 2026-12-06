@@ -24,6 +24,14 @@ public:
   // UI recall only, not a new audio parameter or document format. The host
   // controller retains this when an editor is closed and opened again.
   std::array<int,2> lastTableSource{1,1};
+  // MORPH (UI only). readMorphPosition: live position 0..1 from the processor
+  // (-1 when inactive); auditionMorph: play exactly at snapshot 0..3 (EDIT),
+  // glide to snapshot 4..7 - 4 over the IMPULSE time (HOLD), -1 = live.
+  std::function<double()> readMorphPosition;
+  std::function<double()> readMorphY; // VECTOR XY: live Y 0..1 (0 otherwise)
+  std::function<void(int)> auditionMorph;
+  int morphPage=0; // 0 = MATRIX, 1 = MORPH (recall only)
+  int morphEdit=0; // 0 = live/A, 1..3 = editing B..D (never persisted)
   explicit Editor(const wchar_t *preferenceKey = theme::PreferenceKey);
   ~Editor();
   HWND open(HWND parent, int width = NativeWidth, int height = NativeHeight);

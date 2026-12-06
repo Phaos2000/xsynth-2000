@@ -57,6 +57,7 @@ struct Converted {
   std::vector<float>samples;int length=0,frames=0;
   bool resampled=false,reduced=false,peakFitted=false;float gain=1;
   std::string details; // shown in the import panel / entry details
+  std::vector<float>positions; // ADAPTIVE FRAMES map (Table::positions); empty = even
 };
 
 // Turns the analyzed layout into canonical frames: power-of-two cycle length,

@@ -22,6 +22,10 @@ struct Table {
   std::vector<Level> levels;
   // Set by markLevels when band harmonics never rise; enables chooseBandNear's exact local search.
   bool descending=false;
+  // ADAPTIVE FRAMES: empty = frames evenly spaced (the default). Otherwise one
+  // position per frame, 0 first, 1 last, strictly increasing: frame f sits at
+  // Position positions[f], so uneven frames keep their timing.
+  std::vector<float> positions;
 };
 inline void markLevels(Table&t){t.descending=!t.levels.empty();for(size_t i=0;i+1<t.levels.size();++i)if(t.levels[i].harmonic<t.levels[i+1].harmonic)t.descending=false;}
 // Bank owns all memory for the complete experiment. Reader references are const;
@@ -64,29 +68,37 @@ struct FrameChoice {int a=0,b=0;float blend=0;};
 struct BandChoice {const Level*high=nullptr;const Level*low=nullptr;float blend=0;};
 P8_INLINE FrameChoice chooseFrames(const Table&t,float position,Frame frame,ReadStats*s=nullptr){
   if(s)++s->frameSelections;
+  if(!t.positions.empty()){const float p=std::clamp(position,0.f,1.f);const auto&q=t.positions;
+    int b=int(std::upper_bound(q.begin()+1,q.end()-1,p)-q.begin()),a=b-1;float u=(p-q[size_t(a)])/(q[size_t(b)]-q[size_t(a)]);
+    if(frame==Frame::Step){int s=u<.5f?a:b;return {s,s,0};}
+    return {a,b,u};}
   float u=std::clamp(position,0.f,1.f)*(t.frames-1);
   if(frame==Frame::Step){int a=std::min(t.frames-1,int(u+.5f));return {a,a,0};}
   int a=std::min(t.frames-1,int(u));return {a,std::min(a+1,t.frames-1),u-a};
 }
 P8_INLINE BandChoice chooseBand(const Table&t,double frequency,double sr,ReadStats*s=nullptr){
   if(s)++s->bandSelections;
-  double available=frequency==0?1e300:.45*sr/std::abs(frequency);
+  // Harmonics up to .55 x sr fold back above .45 x sr (21.6 kHz at 48 kHz, 19.8 kHz at
+  // 44.1 kHz), so they stay inaudible. The richest level that fits plays at full
+  // weight; a quarter-octave crossfade from the next level down only smooths the
+  // switch. (Until 12-06 the top octave was weighted down: full level only to ~6-10 kHz.)
+  double available=frequency==0?1e300:.55*sr/std::abs(frequency);
   for(size_t i=0;i+1<t.levels.size();++i){const auto&a=t.levels[i];if(a.harmonic>available)continue;
-    return {&a,&t.levels[i+1],float(std::clamp(available/a.harmonic-1.,0.,1.))};}
+    return {&a,&t.levels[i+1],float(std::clamp((available/a.harmonic-1.)/.19,0.,1.))};}
   return {nullptr,&t.levels.back(),0};
 }
 // Same result as chooseBand bit for bit. With non-rising harmonics the qualifying levels
 // form a suffix, so the search starts at the previous choice (hint) instead of level 0;
 // blend is exactly 1 without the division once available>=2*harmonic.
 P8_INLINE BandChoice chooseBandNear(const Table&t,double frequency,double sr,int hint){
-  double available=frequency==0?1e300:.45*sr/std::abs(frequency);
+  double available=frequency==0?1e300:.55*sr/std::abs(frequency);
   if(!t.descending||!(available==available)||t.levels.size()<2)return chooseBand(t,frequency,sr);
   const Level*L=t.levels.data();const int last=int(t.levels.size())-1;int k=std::clamp(hint,0,last);
   while(k>0&&L[k-1].harmonic<=available)--k;
   while(k<last&&L[k].harmonic>available)++k;
   if(k==last)return {nullptr,&L[last],0};
   const auto&a=L[k];
-  return {&a,&L[k+1],available>=2.0*a.harmonic?1.f:float(std::clamp(available/a.harmonic-1.,0.,1.))};
+  return {&a,&L[k+1],available>=2.0*a.harmonic?1.f:float(std::clamp((available/a.harmonic-1.)/.19,0.,1.))};
 }
 inline int bandIndex(const Table&t,const BandChoice&b){
   auto*d=t.levels.data();auto n=t.levels.size();
