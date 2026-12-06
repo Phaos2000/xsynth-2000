@@ -11,7 +11,10 @@
     b.types.select(type,transitionSamples);b.slope.select(stages-1,transitionSamples);
     float tracking=bTrackingBase,hz=v.hz*tuneBend*v.tune;
     float tracked=tracking==1?hz:tracking==0?440:440*std::pow(std::max(.01f,hz/440),tracking);
-    float cutoff=std::clamp(tracked*bCutoffBase*(v.mod[44]!=0?std::exp2(v.mod[44]*4):1.f),0.f,.49f*sr);
+    float matrix=v.mod[44]!=0?std::exp2(v.mod[44]*4):1.f;
+    float cutoff=!bFollow?std::clamp(tracked*bCutoffBase*matrix,0.f,.49f*sr)
+      // Follow A: reuse VCF A's envelope and LFO terms (law-consistent); wheel only in ENV+LFO+WHEEL.
+      :std::clamp(tracked*(bCutoffBase+v.followAdd)*v.followMul*matrix*(bFollow==2?1-float(state[31]):1.f),0.f,.49f*sr);
     float nominal=std::clamp(bNominalBase-v.mod[45]*1.5f,.005f,2.f);
     bool law=nominal!=b.cachedDamping||type!=b.cachedFilterType||stages!=b.cachedFilterStages;
     if(law)b.cachedCalibration=highcut::productionRatio(nominal,type,stages);

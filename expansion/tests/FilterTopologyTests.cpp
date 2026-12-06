@@ -9,7 +9,7 @@ static bool watch=false;static size_t allocs=0,frees=0;
 void*operator new(size_t n){if(watch)++allocs;if(auto*p=std::malloc(n?n:1))return p;throw std::bad_alloc();}void*operator new[](size_t n){return ::operator new(n);}void operator delete(void*p)noexcept{if(watch&&p)++frees;std::free(p);}void operator delete[](void*p)noexcept{::operator delete(p);}void operator delete(void*p,size_t)noexcept{::operator delete(p);}void operator delete[](void*p,size_t)noexcept{::operator delete(p);}
 using P=xs::DspValidationProbe;using V=P::Voice;using filterAudit::check;
 static void endpoints(){
- static_assert(xs::hostId(21)==0x1015&&xs::hostId(22)==0x1016&&xs::PreDualCount==176&&xs::PreDistortionCount==196&&xs::PreVoicesCount==200&&xs::Count==201,"filter IDs/count changed");
+ static_assert(xs::hostId(21)==0x1015&&xs::hostId(22)==0x1016&&xs::PreDualCount==176&&xs::PreDistortionCount==196&&xs::PreVoicesCount==200&&xs::PreAuditCount==201&&xs::Count==222,"filter IDs/count changed");
  auto e=std::make_unique<xs::Engine>();int cases=0;
  for(int sr:{44100,48000,96000,192000})for(int type=0;type<4;++type)for(int stages:{1,2})for(float res:{0.f,.5f,.9f})for(float f:{100.f,1000.f,float(sr)*.49f}){
   V a,b;P::configure(a,f,res,sr,type,stages,0);P::configure(b,f,res,sr,type,stages,2);

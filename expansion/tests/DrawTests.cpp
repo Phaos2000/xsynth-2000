@@ -8,7 +8,7 @@ static int assertions=0;
 void check(bool b,const char*why){++assertions;if(!b)throw std::runtime_error(why);}
 int main(){try{
   using namespace xs;
-  static_assert(Count==201,"DRAW must not add/change parameter IDs");
+  static_assert(PreAuditCount==201&&Count==222&&CutoffLaw==201&&SustainRouteFirst==210,"DRAW must not add/change parameter IDs (audit appendix 201..221 only)");
   for(int n:{32,64,128,256}){
     draw::Frame f;f.length=uint16_t(n);draw::stroke(f,0,.25,n-1,.75);
     for(int i=0;i<n;++i)check(f.points[i]==draw::quantize(.25+.5*i/(n-1)),"Skipped mouse indices left holes");

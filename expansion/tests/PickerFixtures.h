@@ -104,7 +104,7 @@ inline BOOL WINAPI fixtureMenu(HMENU menu, UINT flags, int, int, int, HWND owner
     }
     return popupChoice;
   }
-  if(expectedContext>=0){check((flags&TPM_RIGHTBUTTON)&&GetMenuItemCount(menu)==(expectedContext<2?8:7),"Linked wrong context model");++contextMenus;return 0;}
+  if(expectedContext>=0){check((flags&TPM_RIGHTBUTTON)&&GetMenuItemCount(menu)==(expectedContext==4?2:expectedContext==5?3:expectedContext<2?8:10),"Linked wrong context model");++contextMenus;return 0;}
   if (factorySelection != -1) {
     check(GetMenuItemCount(menu) == 5, "Linked factory grouping");
     check(GetMenuItemID(menu,0)==xs::factory::InitCommand && (GetMenuState(menu,1,MF_BYPOSITION)&MF_SEPARATOR),"INIT is not first/separate");

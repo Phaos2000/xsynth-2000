@@ -5,6 +5,11 @@
   distortion::Storage<DistortionSlots> distortionBank;
   distortion::Control distortionControl;
   int distortionIndex(const Voice&v)const{
+    // Derived from the voice address (voices are copied/swapped between banks);
+    // no per-voice cache, which keeps the Engine inside its memory budget.
+    return locateDistortion(v);
+  }
+  int locateDistortion(const Voice&v)const{
     auto address=reinterpret_cast<uintptr_t>(&v);
     auto locate=[&](const Voice*base,int count){auto first=reinterpret_cast<uintptr_t>(base);return address>=first&&address<first+sizeof(Voice)*count?int((address-first)/sizeof(Voice)):-1;};
     int index=locate(pool.data(),MemberCapacity);if(index>=0)return index;
@@ -18,10 +23,10 @@
     if(a>=0&&b>=0&&a!=b)(*distortionBank)[a]=(*distortionBank)[b];
   }
   void resetDistortion(){
-    distortionControl.reset(sr,discrete(DistMode,state[DistMode]),state[DistDrive],state[DistMix],discrete(DistPlace,state[DistPlace]));
+    distortionControl.reset(sr,discrete(DistMode,state[DistMode]),state[DistDrive],state[DistMix],discrete(DistPlace,state[DistPlace]),discrete(DistLaw,state[DistLaw]),discrete(DistQuality,state[DistQuality]),state[DistOutput]);
     for(auto&s:*distortionBank)s.clear();
   }
-  void requestDistortion(){distortionControl.request(discrete(DistMode,state[DistMode]),state[DistDrive],state[DistMix],discrete(DistPlace,state[DistPlace]));}
+  void requestDistortion(){distortionControl.request(discrete(DistMode,state[DistMode]),state[DistDrive],state[DistMix],discrete(DistPlace,state[DistPlace]),discrete(DistLaw,state[DistLaw]),discrete(DistQuality,state[DistQuality]),state[DistOutput]);}
   float distortedSample(Voice&v,float x){
     // Preserve Engine's existing logical-note fault retirement and counters.
     // A shaper must not conceal a nonfinite upstream filter/oscillator frame.

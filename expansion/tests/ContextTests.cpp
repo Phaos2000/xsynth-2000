@@ -33,13 +33,20 @@ BOOL WINAPI popup(HMENU menu, UINT flags, int, int, int, HWND, const RECT *) {
   if(expectedChildMenu){check((flags & TPM_RIGHTBUTTON)==0,"Child opened module menu");return 0;}
   check((flags & TPM_RIGHTBUTTON) != 0 && expectedSection >= 0, "Wrong popup route");
   int count = GetMenuItemCount(menu);
-  check(count == (expectedSection < 2 ? 8 : 7), "Wrong section menu model");
+  if (expectedSection >= 4) {
+    // VCF / DISTORTION panels: settings-only menus (no copy/paste/mutate).
+    check(count == (expectedSection == 4 ? 2 : 3), "Wrong settings menu model");
+    for (int i = 0; i < count; ++i) check(GetSubMenu(menu, i) != nullptr, "Settings entry is not a submenu");
+    return command;
+  }
+  // Oscillators: 8 entries. Envelopes: 7 + separator + Attack shape + Time range.
+  check(count == (expectedSection < 2 ? 8 : 10), "Wrong section menu model");
   wchar_t label[128]{};
   GetMenuStringW(menu, 2, label, 128, MF_BYPOSITION);
   check(std::wstring(label) ==
             (expectedSection < 2 ? L"Paste to other oscillator" : L"Paste to other envelope"),
         "Wrong Copy/Paste kind");
-  auto mutate = GetSubMenu(menu, count - 1);
+  auto mutate = GetSubMenu(menu, expectedSection < 2 ? 7 : 6);
   check(mutate && GetMenuItemCount(mutate) == 4, "Mutate actions lost");
   for (int i = 0; i < 4; ++i)
     check(GetMenuItemID(mutate, i) == 10 + i, "Mutate IDs changed");
@@ -116,7 +123,7 @@ int main(int argc, char **argv) {
     Imports imports;
     std::ofstream table(argc > 1 ? argv[1] : "context-regions.csv");
     table << "region,x,y,width,height,layout,menu,overlap\n";
-    constexpr int menus[] = {0, -1, 1, -1, -1, -1, -1, -1, 2, 3, -1, -1};
+    constexpr int menus[] = {0, -1, 1, -1, 4, 5, -1, -1, 2, 3, -1, -1};
     constexpr const char *names[] = {"VCO1", "XMOD", "VCO2", "MIXER", "VCF", "DISTORTION", "AMP",
                                      "LFO",  "EG1",  "EG2",  "VOICE", "MATRIX"};
     auto parent = CreateWindowW(L"STATIC", L"Context audit", WS_POPUP, 0, 0, 1920, 1136, nullptr,
@@ -267,7 +274,7 @@ int main(int argc, char **argv) {
     check(state==themeState,"THEME changed synth state");click(editorWindow,60,24);
     check(edits == 0, "Cancelled context menus changed parameters");
     // Existing actions identify oscillator/envelope ownership using actual state edits.
-    constexpr int ids[4][11]={{0,1,24,Engine1,147,148,149,150,151,152,RasterFirst},{2,3,25,Engine2,153,154,155,156,157,158,RasterFirst+1},{9,10,11,12,Curve1,Velocity1,13,14,-1,-1,-1},{15,16,17,18,Curve2,Velocity2,19,20,Loop2,Eg2Sync,Eg2Rate}};
+    constexpr int ids[4][13]={{0,1,24,Engine1,147,148,149,150,151,152,RasterFirst,-1,-1},{2,3,25,Engine2,153,154,155,156,157,158,RasterFirst+1,-1,-1},{9,10,11,12,Curve1,Velocity1,13,14,Eg1Shape,Eg1Range,-1,-1,-1},{15,16,17,18,Curve2,Velocity2,19,20,Eg2Shape,Eg2Range,Loop2,Eg2Sync,Eg2Rate}};
     for (int section = 0; section < 4; ++section) {
       int panel = section == 0 ? 0 : section == 1 ? 2 : section == 2 ? 8 : 9;
       auto b = context::pixels(panels[panel], 1);
@@ -298,7 +305,7 @@ int main(int argc, char **argv) {
           check(state[id] == stepped(id, .41), "Copy/Paste semantics changed");
       command = 3;
       right(editorWindow, b.x + 20, b.y + 20);
-      int other = section ^ 1, count = other < 2 ? 11 : other == 2 ? 8 : 11;
+      int other = section ^ 1, count = other < 2 ? 11 : other == 2 ? 10 : 13;
       for (int i = 0; i < count; ++i)
         check(state[ids[other][i]] ==
                   stepped(ids[other][i], ids[section][i] < 0 ? defaults()[ids[other][i]] : .41),

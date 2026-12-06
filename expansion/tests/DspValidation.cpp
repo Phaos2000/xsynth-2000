@@ -63,7 +63,7 @@ void require(bool v, const char *m) {
   if (!v)
     throw std::runtime_error(m);
 }
-void option(xs::Engine &e, int id, int v) {if(xs::legacyDestination(id)){if(v>=44)e.set(xs::BFilterRouteFirst+(id-xs::MatrixFirst)/3,(v-43)/2.);else if(v>=42)e.set(xs::PositionRouteFirst+(id-xs::MatrixFirst)/3,(v-41)/2.);else if(v==xs::EstablishedDestinationCount)e.set(xs::DetuneRouteFirst+(id-xs::MatrixFirst)/3,1.);else e.set(xs::ExpandedDestinationFirst+(id-xs::MatrixFirst)/3,(v+1)/double(xs::EstablishedDestinationCount));}else e.set(id, double(v) / xs::stepsFor(id)); }
+void option(xs::Engine &e, int id, int v) {if(xs::legacyDestination(id)){if(v>=46)e.set(xs::SustainRouteFirst+(id-xs::MatrixFirst)/3,(v-45)/2.);else if(v>=44)e.set(xs::BFilterRouteFirst+(id-xs::MatrixFirst)/3,(v-43)/2.);else if(v>=42)e.set(xs::PositionRouteFirst+(id-xs::MatrixFirst)/3,(v-41)/2.);else if(v==xs::EstablishedDestinationCount)e.set(xs::DetuneRouteFirst+(id-xs::MatrixFirst)/3,1.);else e.set(xs::ExpandedDestinationFirst+(id-xs::MatrixFirst)/3,(v+1)/double(xs::EstablishedDestinationCount));}else e.set(id, double(v) / xs::stepsFor(id)); }
 void fixture(xs::Engine &e, double sr = 48000) {
   e.reset(sr);
   option(e, xs::VoiceMode, 2);

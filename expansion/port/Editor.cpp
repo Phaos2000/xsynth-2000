@@ -15,6 +15,8 @@
 #include "DestinationMenu.h"
 #include "RomMenu.h"
 #include "WaveProgrammer.h"
+#include "ParamText.h"
+#include "NewInstanceDefaults.h"
 #include <commdlg.h>
 #include <cstdio>
 #include <fstream>
@@ -39,6 +41,16 @@ struct Button {
 };
 constexpr Button buttons[] = {{ui::LoadPatch.x,ui::LoadPatch.y-48,-1,"LOAD PATCH"},{ui::SavePatch.x,ui::SavePatch.y-48,-2,"SAVE PATCH"}};
 using Color=theme::Color;
+// Classic-law cutoffs are linear in Hz; edit them in octave space so each
+// drag pixel/wheel step is the same musical distance across the whole range.
+double cutoffKnob(const State&s,double start,double delta){
+  if(s[CutoffLaw]>=.5)return start+delta;
+  const double l=std::log(1100.);double u=start>1./1100?std::log(1100*start)/l:0;
+  if(start<=1./1100&&delta<=0)return delta<0?0:start;
+  u+=delta;return u<0?0:std::pow(1100.,u)/1100;
+}
+double cutoffToHzLaw(double n){return n>1./1100?std::clamp(std::log(1100*n)/std::log(1100.),0.,1.):0;}
+double cutoffFromHzLaw(double u){return std::pow(1100.,std::clamp(u,0.,1.))/1100;}
 Color mix(Color a, Color b, double t) {
   return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
 }
@@ -92,7 +104,7 @@ struct Editor::Impl {
     if(id==Eg2Rate&&!rateAllowed(s,chosen))return;set(id,chosen/double(count-1));
   }
   int lfoTab(int x,int y)const{for(int i=0;i<4;++i){auto b=lfoTabs::bounds(i);if(x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h)return i;}return -1;}
-  struct SectionCopy { std::array<double,11> values{}; int kind=0,count=0; } copied;
+  struct SectionCopy { std::array<double,13> values{}; int kind=0,count=0; } copied;
   uint32_t randomSeed=0x5068616f;
   HFONT font{}, header{}, presetFont{}, linkFont{};
   std::vector<uint32_t> background;
@@ -402,6 +414,7 @@ struct Editor::Impl {
     if(matrixSource(id)){std::snprintf(out,size,"%s",Sources[effectiveSource(s,matrixSlot(id))]);return;}
     if(matrixDestination(id)){std::snprintf(out,size,"%s",Destinations[routeDestination(s,matrixSlot(id))]);return;}
     if(id>=ExtraLfoFirst&&id<NewMatrixFirst){State proxy=s;int l=(id-ExtraLfoFirst)/9+1;for(int f=0;f<9;++f)proxy[LfoBaseIds[f]]=s[lfoParam(l,f)];valueText(lfoBase(id),proxy,out,size);return;}
+    if(id<24||id==VcfBCutoff){if(text::format(id,s[id],text::context(s),out,size))return;}
     // Keep fine depth edits visible without rounding the stored/automated value.
     if(id==5 || id==6 || id==13 || id==14 || id==19 || id==20) {
       std::snprintf(out,size,"%.1f%%",s[id]*100);return;
@@ -584,6 +597,7 @@ struct Editor::Impl {
     else if(wave)chooseLfoShape(id,chosen);
     else if(source){int sourceId=sourceMenu::identity(chosen);if(sourceId<LegacySourceCount){change(SourceExtensionFirst+slot,0);change(id,sourceId/10.);}else change(SourceExtensionFirst+slot,(sourceId-10)/3.);}
     else if(destination){
+      change(SustainRouteFirst+slot,chosen>=46?(chosen-45)/2.:0.);if(chosen>=46)return;
       change(BFilterRouteFirst+slot,chosen>=44?(chosen-43)/2.:0.);if(chosen>=44)return;
       change(PositionRouteFirst+slot,chosen>=42?(chosen-41)/2.:0.);if(chosen>=42)return;
       if(slot>=6){change(id,chosen/41.);return;}
@@ -821,14 +835,66 @@ struct Editor::Impl {
     if (window)
       InvalidateRect(window, nullptr, FALSE);
   }
+  // Right-click settings that have no panel control (audit appendix). Checked
+  // items show the current value; commands >=100 are handled by applySetting.
+  static void choices(HMENU menu,const wchar_t*title,const wchar_t*const*labels,int count,int base,int current){
+    HMENU sub=CreatePopupMenu();
+    for(int i=0;i<count;++i)AppendMenuW(sub,MF_STRING|(i==current?MF_CHECKED:0),base+i,labels[i]);
+    AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(sub),title);
+  }
+  void envelopeSettings(HMENU menu,int e,const State&s){
+    static const wchar_t*shape[]={L"Follow curve",L"Swell",L"Smooth"},*range[]={L"x1 (classic)",L"x3 (long)"};
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    choices(menu,L"Attack shape",shape,3,150,discrete(Eg1Shape+e,s[Eg1Shape+e]));
+    choices(menu,L"Time range",range,2,160,discrete(Eg1Range+e,s[Eg1Range+e]));
+  }
+  void settingsMenu(int section){
+    auto s=owner->read();HMENU menu=CreatePopupMenu();
+    if(section==4){
+      static const wchar_t*law[]={L"Classic (x note, linear)",L"Hz (log, 20 Hz - 22 kHz)"},*follow[]={L"Off",L"Env + LFO",L"Env + LFO + wheel"};
+      choices(menu,L"Cutoff law",law,2,100,discrete(CutoffLaw,s[CutoffLaw]));
+      choices(menu,L"Filter B follows A modulation",follow,3,110,discrete(VcfBFollow,s[VcfBFollow]));
+    }else{
+      static const wchar_t*law[]={L"Classic",L"New (level-matched)"},*quality[]={L"Raw",L"Anti-aliased (ADAA)",L"ADAA + 2x oversampling"};
+      static const wchar_t*trim[]={L"-12 dB",L"-6 dB",L"-3 dB",L"0 dB",L"+3 dB",L"+6 dB"};static const int trimDb[]={-12,-6,-3,0,3,6};
+      int currentTrim=-1;for(int i=0;i<6;++i)if(std::abs(s[DistOutput]*24-12-trimDb[i])<.05)currentTrim=i;
+      choices(menu,L"Distortion law",law,2,120,discrete(DistLaw,s[DistLaw]));
+      choices(menu,L"Quality",quality,3,130,discrete(DistQuality,s[DistQuality]));
+      choices(menu,L"Output trim",trim,6,140,currentTrim);
+    }
+    POINT point{};GetCursorPos(&point);
+    UINT command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);
+    DestroyMenu(menu);if(command)applySetting(section,int(command),s);
+  }
+  void applySetting(int section,int command,const State&s){
+    auto change=[&](int id,double value){if(s[id]==stepped(id,std::clamp(value,0.,1.)))return;owner->begin(id);edit(id,value);owner->end(id);};
+    if(command>=100&&command<102){
+      bool hz=command==101;if(hz==(s[CutoffLaw]>=.5))return;
+      // Keep both cutoffs at the same A4 frequency across the law change.
+      change(CutoffLaw,hz?1:0);
+      change(21,hz?cutoffToHzLaw(s[21]):cutoffFromHzLaw(s[21]));
+      change(VcfBCutoff,hz?cutoffToHzLaw(s[VcfBCutoff]):cutoffFromHzLaw(s[VcfBCutoff]));
+    }else if(command>=110&&command<113)change(VcfBFollow,(command-110)/2.);
+    else if(command>=120&&command<122){
+      bool upgrade=command==121;if(upgrade==(s[DistLaw]>=.5))return;
+      change(DistLaw,upgrade?1:0);
+      // Approximate conversion: the new law has no inherent dry blend, so fold it into MIX.
+      if(upgrade)change(DistMix,s[DistMix]*s[DistDrive]);
+      if(!upgrade&&s[DistQuality]==.5)change(DistQuality,0);
+    }else if(command>=130&&command<133)change(DistQuality,(command-130)/2.);
+    else if(command>=140&&command<146){static const int trimDb[]={-12,-6,-3,0,3,6};change(DistOutput,(trimDb[command-140]+12)/24.);}
+    else if(command>=150&&command<153)change(Eg1Shape+(section-2),(command-150)/2.);
+    else if(command>=160&&command<162)change(Eg1Range+(section-2),command-160);
+  }
   void sectionMenu(int x,int y) {
     const int section=context::sectionAt(x,y,width,height);
     if(section<0)return;
     PopupScope modal(*this);
-    static constexpr int ids[4][11]={{0,1,24,Engine1,147,148,149,150,151,152,RasterFirst},
-      {2,3,25,Engine2,153,154,155,156,157,158,RasterFirst+1},{9,10,11,12,Curve1,Velocity1,13,14,-1,-1,-1},
-      {15,16,17,18,Curve2,Velocity2,19,20,Loop2,Eg2Sync,Eg2Rate}};
-    int count=section<2?11:section==2?8:11,kind=section<2?1:2;
+    if(section>=4){settingsMenu(section);return;}
+    static constexpr int ids[4][13]={{0,1,24,Engine1,147,148,149,150,151,152,RasterFirst,-1,-1},
+      {2,3,25,Engine2,153,154,155,156,157,158,RasterFirst+1,-1,-1},{9,10,11,12,Curve1,Velocity1,13,14,Eg1Shape,Eg1Range,-1,-1,-1},
+      {15,16,17,18,Curve2,Velocity2,19,20,Eg2Shape,Eg2Range,Loop2,Eg2Sync,Eg2Rate}};
+    int count=section<2?11:section==2?10:13,kind=section<2?1:2;
     HMENU menu=CreatePopupMenu(),mutate=CreatePopupMenu();
     AppendMenuW(menu,MF_STRING,1,L"Copy");
     AppendMenuW(menu,MF_STRING|(copied.kind==kind?0:MF_GRAYED),2,L"Paste");
@@ -839,22 +905,24 @@ struct Editor::Impl {
     AppendMenuW(mutate,MF_STRING,10,L"5%");AppendMenuW(mutate,MF_STRING,11,L"10%");
     AppendMenuW(mutate,MF_STRING,12,L"20%");AppendMenuW(mutate,MF_STRING,13,L"40%");
     AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(mutate),L"Mutate...");
+    if(kind==2)envelopeSettings(menu,section-2,owner->read());
     POINT point{};GetCursorPos(&point);
     UINT command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);
     DestroyMenu(menu); if(!command)return;
     auto state=owner->read();
     auto change=[&](int id,double value){owner->begin(id);edit(id,value);owner->end(id);};
+    if(command>=100){applySetting(section,command,state);return;}
     if(command==1) { copied.kind=kind;copied.count=count;for(int i=0;i<count;++i)copied.values[i]=state[ids[section][i]];return; }
     if(command==4) { for(int i=0;i<11;++i){change(ids[0][i],state[ids[1][i]]);change(ids[1][i],state[ids[0][i]]);}return; }
     if(command==2 || command==3) {
-      int target=command==3?(section^1):section,n=target<2?11:target==2?8:11;
-      for(int i=0;i<n;++i)change(ids[target][i],i<copied.count?copied.values[i]:newInstanceState()[ids[target][i]]);
+      int target=command==3?(section^1):section,n=target<2?11:target==2?10:13;
+      for(int i=0;i<n;++i)if(ids[target][i]>=0)change(ids[target][i],i<copied.count?copied.values[i]:defaultFor(ids[target][i],state));
       return;
     }
     auto random=[&]{randomSeed^=randomSeed<<13;randomSeed^=randomSeed>>17;randomSeed^=randomSeed<<5;return (randomSeed>>8)/16777216.;};
     for(int i=0;i<count;++i) {
       int id=ids[section][i]; double value=state[id];
-      if(command==5)value=newInstanceState()[id];
+      if(command==5)value=defaultFor(id,state);
       else if(command==6)value=random();
       else {
         double amount=command==10?.05:command==11?.1:command==12?.2:.4;
@@ -948,7 +1016,10 @@ struct Editor::Impl {
       return;
     if (save) {
       const wchar_t *extension=wcsrchr(path,L'.');
-      if(extension&&_wcsicmp(extension,L".Xpatch")==0){auto s=owner->read();if(s[oscParam(0,0)]||s[oscParam(1,0)]||s[RasterFirst]||s[RasterFirst+1]){MessageBoxW(window,L"ROM/USER/RASTER cannot be exported as an original Xpatch. Save a native preset.",L"Xsynth 2000",MB_ICONERROR);return;}}
+      if(extension&&_wcsicmp(extension,L".Xpatch")==0){auto s=owner->read();// Like other expansion features, appendix settings are dropped on export,
+          // except the two that change what the classic knobs mean.
+          if(s[CutoffLaw]>=.5||s[Eg1Range]>=.5||s[Eg2Range]>=.5){MessageBoxW(window,L"This patch uses the Hz cutoff law or a x3 envelope time range, which change what the classic knobs mean. Switch them back (right-click the VCF / EG panels) or save a native preset.",L"Xsynth 2000",MB_ICONERROR);return;}
+          if(s[oscParam(0,0)]||s[oscParam(1,0)]||s[RasterFirst]||s[RasterFirst+1]){MessageBoxW(window,L"ROM/USER/RASTER cannot be exported as an original Xpatch. Save a native preset.",L"Xsynth 2000",MB_ICONERROR);return;}}
       auto b = extension && _wcsicmp(extension,L".Xpatch")==0 ? exportPatch(owner->read()) : encodeDocument(owner->read(),owner->readAssets?owner->readAssets():table::Document{});
       // Complete a sibling temporary file before replacing an existing preset.
       wchar_t temporary[MAX_PATH]{};
@@ -1154,6 +1225,8 @@ struct Editor::Impl {
         // Imported/state/automation values and Shift fine edits remain continuous.
         if ((self->drag == 0 || self->drag == 2) && !(wp & MK_SHIFT))
           value = std::round(value * 48.0) / 48.0;
+        if (self->drag == 21 || self->drag == VcfBCutoff)
+          value = cutoffKnob(self->owner->read(), self->startValue, value - self->startValue);
         self->edit(self->drag, value);
       }
       return 0;
@@ -1217,6 +1290,7 @@ struct Editor::Impl {
         if(matrixDestination(id)){
           auto state=self->owner->read();int slot=matrixSlot(id),next=std::clamp(routeDestination(state,slot)+selectorStep,0,DestinationCount-1);
           auto change=[&](int p,double v){self->owner->begin(p);self->edit(p,v);self->owner->end(p);};
+          change(SustainRouteFirst+slot,next>=46?(next-45)/2.:0.);if(next>=46)return 0;
           change(BFilterRouteFirst+slot,next>=44?(next-43)/2.:0.);if(next>=44)return 0;
           change(PositionRouteFirst+slot,next>=42?(next-41)/2.:0.);if(next>=42)return 0;
           if(slot>=6){change(id,next/41.);return 0;}
@@ -1228,6 +1302,7 @@ struct Editor::Impl {
         const auto*wheelControl=self->controlAt(self->unscaled(pt.x),self->unscaled(pt.y)-48);
         if(wheelControl&&(wheelControl->kind==ControlKind::Selector||wheelControl->kind==ControlKind::Toggle))direction=-direction;
         if((id==0||id==2)&&!(GET_KEYSTATE_WPARAM(wp)&MK_SHIFT)){if(self->wheelPitchId!=id){self->wheelPitchId=id;self->wheelPitchRemainder=0;}self->wheelPitchRemainder+=GET_WHEEL_DELTA_WPARAM(wp);int ticks=self->wheelPitchRemainder/WHEEL_DELTA;self->wheelPitchRemainder%=WHEEL_DELTA;if(ticks)value=std::clamp(std::round(value*48-24)+ticks,-24.,24.)/48+.5;}
+        else if(id==21||id==VcfBCutoff)value=cutoffKnob(self->owner->read(),value,direction*((GET_KEYSTATE_WPARAM(wp)&MK_SHIFT)?.001:.01));
         else value+=direction*(stepsFor(id)?1./stepsFor(id):(GET_KEYSTATE_WPARAM(wp)&MK_SHIFT)?.001:.01);
         self->edit(id,value);
         self->owner->end(id);
@@ -1249,7 +1324,7 @@ struct Editor::Impl {
           self->hit(self->unscaled(GET_X_LPARAM(lp)), self->unscaled(GET_Y_LPARAM(lp)) - 48);
       if (id >= 0) {
         self->owner->begin(id);
-        self->edit(id, newInstanceState()[id]);
+        self->edit(id, defaultFor(id,self->owner->read()));
         self->owner->end(id);
         if(id==26) {
           self->owner->begin(LfoRandom);self->edit(LfoRandom,0);self->owner->end(LfoRandom);

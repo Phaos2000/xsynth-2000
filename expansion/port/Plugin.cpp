@@ -1,4 +1,5 @@
 // GPL-2.0-or-later. Original Xsynth (C) 1999 S. J. Brookes.
+#include "ParamText.h"
 #include "Core.h"
 #include "NewInstanceDefaults.h"
 #include "OutputProtect.h"
@@ -344,12 +345,16 @@ public:
     int index=xs::parameterIndex(id);
     if(index<0 || !xs::valid(value))return kInvalidArgument;
     if(index==xs::Voices)EditControllerEx1::setParamNormalized(xs::hostId(xs::VoicesExtension),0.);
-    if(index>=xs::PositionRouteFirst&&index<xs::RasterFirst)EditControllerEx1::setParamNormalized(xs::hostId(xs::BFilterRouteFirst+index-xs::PositionRouteFirst),0.);
-    if(xs::matrixDestination(index)||xs::expandedDestination(index)||(index>=xs::DetuneRouteFirst&&index<xs::PreFourLfoCount)){int slot=xs::matrixDestination(index)?xs::matrixSlot(index):xs::expandedDestination(index)?index-xs::ExpandedDestinationFirst:index-xs::DetuneRouteFirst;EditControllerEx1::setParamNormalized(xs::hostId(xs::PositionRouteFirst+slot),0.);EditControllerEx1::setParamNormalized(xs::hostId(xs::BFilterRouteFirst+slot),0.);}
+    if(index>=xs::PositionRouteFirst&&index<xs::RasterFirst){EditControllerEx1::setParamNormalized(xs::hostId(xs::BFilterRouteFirst+index-xs::PositionRouteFirst),0.);EditControllerEx1::setParamNormalized(xs::hostId(xs::SustainRouteFirst+index-xs::PositionRouteFirst),0.);}
+    if(index>=xs::BFilterRouteFirst&&index<xs::PreDistortionCount)EditControllerEx1::setParamNormalized(xs::hostId(xs::SustainRouteFirst+index-xs::BFilterRouteFirst),0.);
+    if(xs::matrixDestination(index)||xs::expandedDestination(index)||(index>=xs::DetuneRouteFirst&&index<xs::PreFourLfoCount)){int slot=xs::matrixDestination(index)?xs::matrixSlot(index):xs::expandedDestination(index)?index-xs::ExpandedDestinationFirst:index-xs::DetuneRouteFirst;EditControllerEx1::setParamNormalized(xs::hostId(xs::PositionRouteFirst+slot),0.);EditControllerEx1::setParamNormalized(xs::hostId(xs::BFilterRouteFirst+slot),0.);EditControllerEx1::setParamNormalized(xs::hostId(xs::SustainRouteFirst+slot),0.);}
     if(xs::matrixSource(index))EditControllerEx1::setParamNormalized(xs::hostId(xs::SourceExtensionFirst+xs::matrixSlot(index)),0.);
     if(xs::legacyDestination(index)||xs::expandedDestination(index))EditControllerEx1::setParamNormalized(xs::hostId(xs::DetuneRouteFirst+(xs::legacyDestination(index)?(index-xs::MatrixFirst)/3:index-xs::ExpandedDestinationFirst)),0.);
     if(xs::legacyDestination(index))EditControllerEx1::setParamNormalized(xs::hostId(xs::ExpandedDestinationFirst+(index-xs::MatrixFirst)/3),0.);
-    return EditControllerEx1::setParamNormalized(id,xs::stepped(index,value));
+    auto result=EditControllerEx1::setParamNormalized(id,xs::stepped(index,value));
+    // Readouts of other parameters depend on these (cutoff law, keytrack, EG time range).
+    if((index==xs::CutoffLaw||index==xs::Keytrack||index==xs::VcfBKeytrack||index==xs::Eg1Range||index==xs::Eg2Range)&&componentHandler)componentHandler->restartComponent(kParamValuesChanged);
+    return result;
   }
   static FUnknown *create(void *) { return static_cast<IEditController *>(new Controller); }
   tresult PLUGIN_API initialize(FUnknown *c) override {
@@ -387,6 +392,8 @@ public:
     for(int i=34;i<xs::Count;++i) {
       char label[96]{};
       if(i==xs::VoicesExtension)std::snprintf(label,sizeof label,"Voice count extension");
+      else if(i>=xs::SustainRouteFirst)std::snprintf(label,sizeof label,"Matrix %d sustain destination",i-xs::SustainRouteFirst+1);
+      else if(i>=xs::PreAuditCount){const char*names[]={"VCF cutoff law","VCF B follow","Distortion law","Distortion quality","Distortion output","EG1 attack shape","EG2 attack shape","EG1 time range","EG2 time range"};std::snprintf(label,sizeof label,"%s",names[i-xs::PreAuditCount]);}
       else if(i>=xs::PreDistortionCount){const char*names[]={"Distortion mode","Distortion drive","Distortion mix","Distortion placement"};std::snprintf(label,sizeof label,"%s",names[i-xs::PreDistortionCount]);}
       else if(i>=xs::PreDualCount){const char*names[]={"EG2 sync policy","EG2 sync rate","VCF B cutoff","VCF B resonance","VCF B keytrack","VCF B type","VCF B slope","VCF route"};if(i<xs::BFilterRouteFirst)std::snprintf(label,sizeof label,"%s",names[i-xs::PreDualCount]);else std::snprintf(label,sizeof label,"Matrix %d VCF B destination",i-xs::BFilterRouteFirst+1);}
       else if(i==xs::Sustain||i==xs::Sostenuto)std::snprintf(label,sizeof label,"MIDI %s",i==xs::Sustain?"Sustain":"Sostenuto");
@@ -404,7 +411,9 @@ public:
       else if(xs::expandedDestination(i))std::snprintf(label,sizeof label,"Matrix %d Expanded Destination",i-xs::ExpandedDestinationFirst+1);
       else std::snprintf(label,sizeof label,"Matrix %d %s",(i-xs::MatrixFirst)/3+1,(i-xs::MatrixFirst)%3==0?"Source":(i-xs::MatrixFirst)%3==1?"Destination":"Amount");
       String128 title{};UString(title,128).fromAscii(label);
-      parameters.addParameter(title,nullptr,xs::stepsFor(i),d[i],i==xs::Pressure||i==xs::Sustain||i==xs::Sostenuto?ParameterInfo::kIsHidden:ParameterInfo::kCanAutomate,xs::hostId(i));
+      // Laws are patch-format choices: not automatable, and a host "reset to default" keeps the legacy law.
+      bool law=i==xs::CutoffLaw||i==xs::DistLaw;
+      parameters.addParameter(title,nullptr,xs::stepsFor(i),law?0.:d[i],i==xs::Pressure||i==xs::Sustain||i==xs::Sostenuto?ParameterInfo::kIsHidden:law?0:ParameterInfo::kCanAutomate,xs::hostId(i));
     }
     return kResultOk;
   }
@@ -419,7 +428,7 @@ public:
     }
     // Legacy-only patches can still travel through ordinary parameter edits
     // when a minimal host has no component messaging connection.
-    if(!delivered){for(const auto&t:doc.slots)if(t)return false;for(int slot=0;slot<6;++slot)if(state[xs::ExpandedDestinationFirst+slot]>0||state[xs::DetuneRouteFirst+slot]>0)return false;for(int slot=0;slot<xs::MatrixSlots;++slot)if(state[xs::SourceExtensionFirst+slot]>0||state[xs::BFilterRouteFirst+slot]>0)return false;}
+    if(!delivered){for(const auto&t:doc.slots)if(t)return false;for(int slot=0;slot<6;++slot)if(state[xs::ExpandedDestinationFirst+slot]>0||state[xs::DetuneRouteFirst+slot]>0)return false;for(int slot=0;slot<xs::MatrixSlots;++slot)if(state[xs::SourceExtensionFirst+slot]>0||state[xs::BFilterRouteFirst+slot]>0||state[xs::SustainRouteFirst+slot]>0)return false;}
     publishAssets(doc);for(int i=0;i<xs::Count;++i)setParamNormalized(xs::hostId(i),state[i]);
     return true;
   }
@@ -457,14 +466,17 @@ public:
     }
     return kResultFalse;
   }
+  // Law/range/keytrack context for the host's text and plain values.
+  xs::text::Context textContext(){xs::State s=xs::defaults();for(int id:{int(xs::CutoffLaw),int(xs::Keytrack),int(xs::VcfBKeytrack),int(xs::Eg1Range),int(xs::Eg2Range)})s[id]=getParamNormalized(xs::hostId(id));return xs::text::context(s);}
+  static bool isMatrixAmount(int id){int slot=xs::matrixSlot(id);return slot>=0&&id==xs::matrixId(slot,2);}
   tresult PLUGIN_API getParamStringByValue(ParamID hostId, ParamValue value, String128 text) override {
     int id=xs::parameterIndex(hostId);if(id<0)return kInvalidArgument;
     if (id >= HostParameterCount || !xs::valid(value)) return kInvalidArgument;
     value = xs::stepped(id, value);
-    char b[64]{};
-    if (id >= 34) xs::extraText(id,value,b,sizeof b);
-    else if (id < 24)
-      std::snprintf(b, sizeof b, "%.5g", xs::physical(id, value));
+    char b[64]{};auto context=textContext();
+    if (xs::text::format(id,value,context,b,sizeof b)) {}
+    else if (id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst&&xs::lfoBase(id)==6&&context.hzLaw) xs::text::format(6,value,context,b,sizeof b);
+    else if (id >= 34) xs::extraText(id,value,b,sizeof b);
     else if (id < 27) {
       const char *w[] = {"sine", "triangle", "up sawtooth", "down sawtooth", "square", "pulse"};
       std::snprintf(b, sizeof b, "%s", w[std::clamp(int(std::round(value * 5)), 0, 5)]);
@@ -483,6 +495,12 @@ public:
       return kInvalidArgument;
     char b[128]{};
     UString(text, 128).toAscii(b, 128);
+    auto context=textContext();
+    if(id<24||id==xs::VcfBCutoff){double n=0;if(!xs::text::parse(id,b,context,n))return kResultFalse;value=xs::stepped(id,n);return kResultOk;}
+    if((id==xs::Curve1||id==xs::Curve2)&&!std::strcmp(b,"LOG")){value=1;return kResultOk;} // pre-rename host text
+    if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst&&xs::lfoBase(id)==6&&context.hzLaw){double n=0;if(!xs::text::parse(6,b,context,n))return kResultFalse;value=n;return kResultOk;}
+    if(id==xs::VcfBResonance||id==xs::VcfBKeytrack){char*e=nullptr;double v=std::strtod(b,&e);if(e==b||!std::isfinite(v)||!xs::text::unit(e,{"%"}))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
+    if(id==xs::DistOutput){char*e=nullptr;double v=std::strtod(b,&e);if(e==b||!std::isfinite(v)||!xs::text::unit(e,{"dB"}))return kResultFalse;value=std::clamp((v+12)/24,0.,1.);return kResultOk;}
     if(id>=xs::OscSourceFirst&&id<xs::PositionRouteFirst&&((id-xs::OscSourceFirst)%6==1||(id-xs::OscSourceFirst)%6==2)){char*end=nullptr;long number=std::strtol(b,&end,10);if(end==b||*end||number<0||number>xs::stepsFor(id))return kResultFalse;value=number/double(xs::stepsFor(id));return kResultOk;}
     if(id>=34 && xs::stepsFor(id)>0) {
       for(int i=0;i<=xs::stepsFor(id);++i) { char choice[96]{};xs::extraText(id,double(i)/xs::stepsFor(id),choice,sizeof choice);
@@ -516,7 +534,7 @@ public:
     if (end == b || *end || !std::isfinite(v))
       return kResultFalse;
     if(id==xs::Detune){value=std::clamp(v/50,0.,1.);return kResultOk;}
-    if(id==xs::MasterTune || (id>=xs::MatrixFirst && (id-xs::MatrixFirst)%3==2)) {
+    if(id==xs::MasterTune || isMatrixAmount(id)) {
       value=std::clamp(v/200+.5,0.,1.);return kResultOk;
     }
     value = xs::stepped(id, id < 24 ? xs::normalized(id, v) : std::clamp(v, 0., 1.));
@@ -524,23 +542,29 @@ public:
   }
   ParamValue PLUGIN_API normalizedParamToPlain(ParamID hostId, ParamValue v) override {
     int id=xs::parameterIndex(hostId);if(id<0)return 0;
+    if(id<24||id==xs::VcfBCutoff)return xs::text::plain(id,v,textContext());
+    if(id==xs::DistOutput)return v*24-12;
     if(id>=34 && xs::stepsFor(id))return xs::discrete(id,v);
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return xs::lfoBase(id)==4?xs::physical(4,v):v*100;
     if(id==xs::Width||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return v*100;
     if(id==xs::Detune)return v*50;
     if(id==xs::MasterTune)return (v*2-1)*100;
-    if(id>=xs::MatrixFirst)return (v*2-1)*100;
+    if(isMatrixAmount(id))return (v*2-1)*100;
+    if(id>=34)return v*100;
     if (id >= 24 && id < 27) return std::round(std::clamp(v, 0., 1.) * 5.);
     if (id >= 27 && id < 30) return xs::stepped(id, v);
     return id < 24 ? xs::physical(id, v) : EditControllerEx1::normalizedParamToPlain(hostId, v);
   }
   ParamValue PLUGIN_API plainParamToNormalized(ParamID hostId, ParamValue v) override {
     int id=xs::parameterIndex(hostId);if(id<0)return 0;
+    if(id<24||id==xs::VcfBCutoff)return xs::text::fromPlain(id,v,textContext());
+    if(id==xs::DistOutput)return std::clamp((v+12)/24,0.,1.);
     if(id>=34 && xs::stepsFor(id))return std::round(std::clamp(v,0.,double(xs::stepsFor(id))))/xs::stepsFor(id);
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return xs::lfoBase(id)==4?xs::normalized(4,std::max(.1,v)):std::clamp(v/100,0.,1.);
     if(id==xs::Width||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return std::clamp(v/100,0.,1.);
     if(id==xs::Detune)return std::clamp(v/50,0.,1.);
-    if(id==xs::MasterTune || id>=xs::MatrixFirst)return std::clamp(v/200+.5,0.,1.);
+    if(id==xs::MasterTune || isMatrixAmount(id))return std::clamp(v/200+.5,0.,1.);
+    if(id>=34)return std::clamp(v/100,0.,1.);
     if (id >= 24 && id < 27) return std::round(std::clamp(v, 0., 5.)) / 5.;
     if (id >= 27 && id < 30) return xs::stepped(id, v);
     return id < 24 ? xs::normalized(id, v) : EditControllerEx1::plainParamToNormalized(hostId, v);

@@ -9,18 +9,21 @@ enum Param : int {
   Engine1=34, Engine2, XMode, XDirection, XDepth, MixerMode, FilterType, Keytrack,
   LfoClock, LfoPhase, LfoPolarity, LfoRandom, Curve1, Velocity1, Curve2, Velocity2,
   Loop2, VoiceMode, Voices, GlideMode, BendRange, MasterTune, Pressure, Division,
-  MatrixFirst, PreviousCount=MatrixFirst+18, ExpandedDestinationFirst=PreviousCount, PreUnisonCount=ExpandedDestinationFirst+6, Unison=PreUnisonCount, Detune, DetuneRouteFirst, PreFourLfoCount=DetuneRouteFirst+6, ExtraLfoFirst=PreFourLfoCount, NewMatrixFirst=ExtraLfoFirst+27, NewDestinationFirst=NewMatrixFirst+18, SourceExtensionFirst=NewDestinationFirst, PreWavetableCount=SourceExtensionFirst+12, OscSourceFirst=PreWavetableCount, PositionRouteFirst=OscSourceFirst+12, RasterFirst=PositionRouteFirst+12, PreWidthCount=RasterFirst+2, Width=PreWidthCount, PrePedalCount=Width+1, Sustain=PrePedalCount, Sostenuto, PreDualCount=Sostenuto+1, Eg2Sync=PreDualCount, Eg2Rate, VcfBCutoff, VcfBResonance, VcfBKeytrack, VcfBType, VcfBSlope, VcfRoute, BFilterRouteFirst, PreDistortionCount=BFilterRouteFirst+12, DistMode=PreDistortionCount, DistDrive, DistMix, DistPlace, PreVoicesCount, VoicesExtension=PreVoicesCount, Count
+  MatrixFirst, PreviousCount=MatrixFirst+18, ExpandedDestinationFirst=PreviousCount, PreUnisonCount=ExpandedDestinationFirst+6, Unison=PreUnisonCount, Detune, DetuneRouteFirst, PreFourLfoCount=DetuneRouteFirst+6, ExtraLfoFirst=PreFourLfoCount, NewMatrixFirst=ExtraLfoFirst+27, NewDestinationFirst=NewMatrixFirst+18, SourceExtensionFirst=NewDestinationFirst, PreWavetableCount=SourceExtensionFirst+12, OscSourceFirst=PreWavetableCount, PositionRouteFirst=OscSourceFirst+12, RasterFirst=PositionRouteFirst+12, PreWidthCount=RasterFirst+2, Width=PreWidthCount, PrePedalCount=Width+1, Sustain=PrePedalCount, Sostenuto, PreDualCount=Sostenuto+1, Eg2Sync=PreDualCount, Eg2Rate, VcfBCutoff, VcfBResonance, VcfBKeytrack, VcfBType, VcfBSlope, VcfRoute, BFilterRouteFirst, PreDistortionCount=BFilterRouteFirst+12, DistMode=PreDistortionCount, DistDrive, DistMix, DistPlace, PreVoicesCount, VoicesExtension=PreVoicesCount, PreAuditCount,
+  // 2026-12 audit appendix. Every decoder default below reproduces the previous sound.
+  CutoffLaw=PreAuditCount, VcfBFollow, DistLaw, DistQuality, DistOutput, Eg1Shape, Eg2Shape, Eg1Range, Eg2Range, SustainRouteFirst, Count=SustainRouteFirst+12
 };
 constexpr int oscParam(int oscillator,int field){return OscSourceFirst+oscillator*6+field;}
-static_assert(PreDistortionCount==196&&DistMode==196&&DistPlace==199&&PreVoicesCount==200&&VoicesExtension==200&&Count==201,"appended IDs preserve all existing encodings");
+static_assert(PreDistortionCount==196&&DistMode==196&&DistPlace==199&&PreVoicesCount==200&&VoicesExtension==200&&PreAuditCount==201,"appended IDs preserve all existing encodings");
+static_assert(CutoffLaw==201&&SustainRouteFirst==210&&Count==222,"audit appendix IDs are permanent");
 constexpr int LegacyCount=32, AllNotesOff=32, AllSoundsOff=33;
 constexpr int NativeWidth=992, NativeHeight=568;
-constexpr int LegacySourceCount=11, SourceCount=14, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, DestinationCount=46;
+constexpr int LegacySourceCount=11, SourceCount=14, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, DestinationCount=48;
 inline constexpr const char *Sources[]={"OFF","LFO 1","EG1","EG2","Velocity","Key","Mod Wheel","Pressure","Pitch Bend","Note Random","Constant","LFO 2","LFO 3","LFO 4"};
 inline constexpr const char *Destinations[]={"VCO1 Pitch","VCO1 Shape","VCO1 Level","VCO2 Pitch","VCO2 Shape","VCO2 Level","XMOD Depth","Mixer Balance","VCF Cutoff","VCF Resonance","LFO Rate","LFO Depth (Legacy Both)","EG1 Attack","EG1 Decay","EG1 Release","EG2 Attack","EG2 Decay","EG2 Release",
- "VCO1 Wave","VCO2 Wave","XMOD Mode","XMOD Direction","Mixer Mode","VCF Type","VCF Slope","VCF Keytrack","LFO Phase","LFO Polarity","LFO Pitch Depth","LFO Filter Depth","EG1 Pitch Depth","EG1 Filter Depth","EG1 Velocity","EG1 Curve","EG2 Pitch Depth","EG2 Filter Depth","EG2 Velocity","EG2 Curve","EG2 Loop","Glide Time","Master Tune","Unison Detune","VCO1 Position","VCO2 Position","VCF B Cutoff","VCF B Resonance"};
+ "VCO1 Wave","VCO2 Wave","XMOD Mode","XMOD Direction","Mixer Mode","VCF Type","VCF Slope","VCF Keytrack","LFO Phase","LFO Polarity","LFO Pitch Depth","LFO Filter Depth","EG1 Pitch Depth","EG1 Filter Depth","EG1 Velocity","EG1 Curve","EG2 Pitch Depth","EG2 Filter Depth","EG2 Velocity","EG2 Curve","EG2 Loop","Glide Time","Master Tune","Unison Detune","VCO1 Position","VCO2 Position","VCF B Cutoff","VCF B Resonance","EG1 Sustain","EG2 Sustain"};
 inline constexpr int DestinationParams[]={0,1,-1,2,3,-1,XDepth,7,21,22,4,5,9,10,12,15,16,18,
- 24,25,XMode,XDirection,MixerMode,FilterType,28,Keytrack,LfoPhase,LfoPolarity,5,6,13,14,Velocity1,Curve1,19,20,Velocity2,Curve2,Loop2,8,MasterTune,Detune,OscSourceFirst+3,OscSourceFirst+9,VcfBCutoff,VcfBResonance};
+ 24,25,XMode,XDirection,MixerMode,FilterType,28,Keytrack,LfoPhase,LfoPolarity,5,6,13,14,Velocity1,Curve1,19,20,Velocity2,Curve2,Loop2,8,MasterTune,Detune,OscSourceFirst+3,OscSourceFirst+9,VcfBCutoff,VcfBResonance,11,17};
 inline constexpr int UnisonCounts[]={1,2,4,8};
 // Keep the six normalized selector positions. Only the maximum physical budget
 // grows; stored/automated values and all lower budgets retain their encoding.
@@ -37,8 +40,8 @@ inline constexpr ExtraSpec extraSpecs[]={
  {"VCF type",3,0,"LP|HP|BP|NOTCH"},{"VCF keytrack",0,1,nullptr},
  {"LFO clock",1,0,"Hz|Sync"},{"LFO phase",2,0,"FREE|KEY|HOST"},
  {"LFO polarity",1,0,"BI|UNI"},{"LFO digital wave",2,0,"CLASSIC|S&H|SMOOTH"},
- {"EG1 curve",2,.5,"LINEAR|EXP|LOG"},{"EG1 velocity",0,0,nullptr},
- {"EG2 curve",2,.5,"LINEAR|EXP|LOG"},{"EG2 velocity",0,0,nullptr},
+ {"EG1 curve",2,.5,"LINEAR|EXP|EASE"},{"EG1 velocity",0,0,nullptr},
+ {"EG2 curve",2,.5,"LINEAR|EXP|EASE"},{"EG2 velocity",0,0,nullptr},
  {"EG2 loop",2,0,"OFF|A-D|A-D-R"},{"Voice mode",2,0,"MONO RETRIG|MONO LEGATO|POLY"},
  {"Voice count",5,.6,"1|2|4|8|16|128"},{"Glide mode",3,1./3,"OFF|ALWAYS|LEGATO|NON-LEGATO"},
  {"Pitch bend range",9,7./9,"0|1|2|3|4|5|7|12|24|48"},
@@ -64,9 +67,13 @@ constexpr int matrixSlot(int id){return id>=MatrixFirst&&id<PreviousCount?(id-Ma
 constexpr bool matrixSource(int id){int slot=matrixSlot(id);return slot>=0&&id==matrixId(slot);}
 constexpr bool matrixDestination(int id){int slot=matrixSlot(id);return slot>=0&&id==matrixId(slot,1);}
 template<class S> inline int effectiveSource(const S&s,int slot){int ext=int(std::round(s[SourceExtensionFirst+slot]*3));return ext?10+ext:int(std::round(s[matrixId(slot)]*10));}
-template<class S> inline int routeDestination(const S&s,int slot){int secondary=int(std::round(s[BFilterRouteFirst+slot]*2));if(secondary)return 43+secondary;int position=int(std::round(s[PositionRouteFirst+slot]*2));return position?41+position:slot<6?effectiveDestination(s,slot):int(std::round(s[matrixId(slot,1)]*41));}
+template<class S> inline int routeDestination(const S&s,int slot){int sustain=int(std::round(s[SustainRouteFirst+slot]*2));if(sustain)return 45+sustain;int secondary=int(std::round(s[BFilterRouteFirst+slot]*2));if(secondary)return 43+secondary;int position=int(std::round(s[PositionRouteFirst+slot]*2));return position?41+position:slot<6?effectiveDestination(s,slot):int(std::round(s[matrixId(slot,1)]*41));}
 constexpr bool sourceExtension(int id){return id>=SourceExtensionFirst&&id<PreWavetableCount;}
 inline constexpr int stepsFor(int id) {
+ if(id>=SustainRouteFirst&&id<Count)return 2;
+ if(id==CutoffLaw||id==DistLaw||id==Eg1Range||id==Eg2Range)return 1;
+ if(id==VcfBFollow||id==DistQuality||id==Eg1Shape||id==Eg2Shape)return 2;
+ if(id==DistOutput)return 0;
  if(id==VoicesExtension)return 2;
  if(id==DistMode)return 10;
  if(id==DistPlace)return 1;
@@ -94,6 +101,7 @@ inline constexpr int stepsFor(int id) {
  return 0;
 }
 inline double extraDefault(int id) {
+ if(id==DistOutput)return .5; // 0 dB trim; every other audit-appendix default is the legacy behavior (0).
  if(id==DistDrive)return .5;
  if(id==DistMix||id==DistPlace)return 1;
  if(id==Eg2Rate)return 5./9;
@@ -120,7 +128,28 @@ inline double divisionBeats(double n) {
  int k=int(std::round(n*29));
  return DivisionBeats[k/3]*(k%3==1?1.5:k%3==2?2./3:1.);
 }
+// Cutoff laws. x NOTE keeps the historical linear 0..50 multiplier of the
+// (key-tracked) note; HZ is an even-octave 20 Hz..22 kHz taper (n=1 equals the
+// historical maximum, 50 x 440 Hz). Both multiply the same 440 Hz-referenced tracking.
+inline double cutoffHzLaw(double n){return 20*std::pow(1100.,std::clamp(n,0.,1.));}
+inline double cutoffHzAtA4(double n,bool hzLaw){return hzLaw?cutoffHzLaw(n):440*(50*n);}
+// Inverse used by the legacy-law knob: drag in octaves, store the historical linear value.
+inline double legacyCutoffFromOctaves(double octaves){return std::clamp(std::exp2(octaves)/50.,0.,1.);}
+inline void cutoffText(double hz,bool tracked,char*out,size_t size){
+ if(hz>=1000)std::snprintf(out,size,"%.2f kHz%s",hz/1000,tracked?" @A4":"");else std::snprintf(out,size,"%.0f Hz%s",hz,tracked?" @A4":"");
+}
+inline double envelopeRangeScale(double n){return n>=.5?3.:1.;}
 inline void extraText(int id,double n,char *out,size_t size) {
+ if(id>=PreAuditCount){int k=discrete(id,n);
+  if(id==CutoffLaw)choiceText("x NOTE|HZ",k,out,size);
+  else if(id==VcfBFollow)choiceText("OFF|ENV+LFO|ENV+LFO+WHEEL",k,out,size);
+  else if(id==DistLaw)choiceText("LEGACY|NEW",k,out,size);
+  else if(id==DistQuality)choiceText("RAW|ADAA|ADAA+2X",k,out,size);
+  else if(id==DistOutput)std::snprintf(out,size,"%+.1f dB",n*24-12);
+  else if(id==Eg1Shape||id==Eg2Shape)choiceText("FOLLOW CURVE|SWELL|SMOOTH",k,out,size);
+  else if(id==Eg1Range||id==Eg2Range)choiceText("x1|x3",k,out,size);
+  else choiceText("Follow destination|EG1 Sustain|EG2 Sustain",k,out,size);
+  return;}
  if(id==VoicesExtension){choiceText("Follow voice count|32|64",discrete(id,n),out,size);return;}
  if(id>=PreDistortionCount){if(id==DistMode)choiceText("OFF|SOFT CLIP|SINE FOLD|HARMONIC|RECTIFY DC|SUB|FEEDBACK FOLD|COMB|WRAP|RATE|SCULPT",discrete(id,n),out,size);else if(id==DistPlace)choiceText("PRE|POST",discrete(id,n),out,size);else std::snprintf(out,size,"%.1f%%",n*100);return;}
  if(id>=PreDualCount){int k=discrete(id,n);if(id==Eg2Sync)choiceText("FREE|RETRIG|FIT|LIMIT",k,out,size);else if(id==Eg2Rate)choiceText("4/1|2/1|1/1|1/2|1/4|1/8|1/16|1/32|1/64|1/128",k,out,size);else if(id==VcfRoute)choiceText("A ONLY|B ONLY|A>B|B>A|A+B",k,out,size);else if(id==VcfBType)choiceText("LP|HP|BP|NOTCH",k,out,size);else if(id==VcfBSlope)std::snprintf(out,size,"%d dB/oct",k?24:12);else if(id>=BFilterRouteFirst)choiceText("Follow destination|VCF B Cutoff|VCF B Resonance",k,out,size);else if(id==VcfBCutoff)std::snprintf(out,size,"%.0f Hz",n*22000);else std::snprintf(out,size,"%.1f%%",n*100);return;}

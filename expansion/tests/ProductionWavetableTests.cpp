@@ -172,7 +172,7 @@ void productionAndLifetime(){
   for(int n=0;n<16;++n)check(std::isfinite(user.next()),"USER lifetime nonfinite");exchange.audioPublish(user.state,message.generation,user.assetOwners());watch=false;
  }
  check(!allocs&&!frees,"USER handoff allocated/freed on render");check(exchange.snapshot().second.slots[0]!=nullptr,"USER snapshot lost assets");
- check(PreWavetableCount==147&&OscSourceFirst==147&&PositionRouteFirst==159&&RasterFirst==171&&PreWidthCount==173&&Width==173&&Sustain==174&&Sostenuto==175&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&Count==201,"append-only ID map");
+ check(PreWavetableCount==147&&OscSourceFirst==147&&PositionRouteFirst==159&&RasterFirst==171&&PreWidthCount==173&&Width==173&&Sustain==174&&Sostenuto==175&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&VoicesExtension==200&&PreAuditCount==201&&CutoffLaw==201&&VcfBFollow==202&&DistLaw==203&&DistQuality==204&&DistOutput==205&&Eg1Shape==206&&Eg2Shape==207&&Eg1Range==208&&Eg2Range==209&&SustainRouteFirst==210&&SustainRouteFirst+11==221&&Count==222,"append-only ID map");
  std::cout<<"Bounded document retries="<<rejected<<" Engine bytes="<<sizeof(Engine)<<'\n';
 }
 int main(int argc,char**argv){try{if(argc==3&&std::string(argv[2])=="--maximum"){maximumState();std::cout<<"PASS maximum USER state "<<checks<<" assertions\n";return 0;}if(argc!=2)return 2;oldParity();raster();readers(argv[1]);importsAndState();rootTransitions();dormantAndPosition();fixedRomCalibration();inaudibleTableClock();downstreamInteractions();productionAndLifetime();std::cout<<"PASS production wavetable integration "<<checks<<" assertions\n";return 0;}catch(const std::exception&e){watch=false;std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

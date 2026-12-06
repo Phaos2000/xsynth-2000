@@ -1,0 +1,47 @@
+name: Audit batch (Windows, MSVC) base vs patch
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'claude/project-thread-xoq78w' ]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.tree }}
+    runs-on: windows-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [ base, patch ]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Use the unpatched base tree
+        if: matrix.tree == 'base'
+        shell: bash
+        run: |
+          base=$(git log --format=%H --grep='^PC current 2026-12-06' -1)
+          git checkout "$base" -- expansion
+          rm -f expansion/port/ParamText.h
+      - name: Configure
+        run: cmake -S expansion -B build -A x64
+      - name: Build all targets (one compiler process)
+        shell: pwsh
+        run: |
+          $env:_CL_ = '/MP1'
+          cmake --build build --config Release --parallel 2 -- -p:CL_MPCount=1 2>&1 | Tee-Object build.log
+          exit 0
+      - name: Build failures
+        shell: bash
+        run: grep -E ' error (C|LNK)[0-9]+' build.log | sort -u | head -200 || true
+      - name: Test
+        shell: bash
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 300 2>&1 | tee ctest.log; true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.tree }}
+          path: |
+            build.log
+            ctest.log

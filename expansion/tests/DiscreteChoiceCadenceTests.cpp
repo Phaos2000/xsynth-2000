@@ -6,12 +6,12 @@
 void check(bool b,const char*m){if(!b)throw std::runtime_error(m);}
 namespace xs{struct DspValidationProbe{
  static void independent(Engine&e){e.noteSharingEnabled=false;}
- static void snapshot(const Engine&e,std::array<std::array<int,23>,128>&prior){for(int i=0;i<128;++i)prior[i]=e.pool[i].selection;}
+ static void snapshot(const Engine&e,std::array<std::array<int,23>,128>&prior){for(int i=0;i<128;++i)std::copy(e.pool[i].selection.begin(),e.pool[i].selection.end(),prior[i].begin());}
  static bool fullChoiceOracle(const Engine&e,const std::array<std::array<int,23>,128>&prior){
   for(int voice=0;voice<128;++voice)if(e.pool[voice].active){const auto&v=e.pool[voice];
    for(int i=0;i<23;++i){int id=DestinationParams[18+i],steps=stepsFor(id);if(!steps)continue;
     float input=std::clamp(float(e.state[id])+v.mod[18+i],0.f,1.f);
-    if(v.selection[i]!=stableChoice(input,steps,prior[voice][i])){std::cerr<<"voice="<<voice<<" choice="<<i<<" id="<<id<<" input="<<input<<" mod="<<v.mod[18+i]<<" prior="<<prior[voice][i]<<" actual="<<v.selection[i]<<" expected="<<stableChoice(input,steps,prior[voice][i])<<"\n";return false;}
+    if(v.selection[i]!=stableChoice(input,steps,prior[voice][i])){std::cerr<<"voice="<<voice<<" choice="<<i<<" id="<<id<<" input="<<input<<" mod="<<v.mod[18+i]<<" prior="<<prior[voice][i]<<" actual="<<int(v.selection[i])<<" expected="<<stableChoice(input,steps,prior[voice][i])<<"\n";return false;}
    }
   }return true;
  }

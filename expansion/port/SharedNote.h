@@ -20,6 +20,7 @@
     // those weights before independent processing resumes; never copy phases.
     to.topology=from.topology;
     to.control=from.control;
+    to.followAdd=from.followAdd;to.followMul=from.followMul;std::copy_n(from.shapeUsed,2,to.shapeUsed);
   }
   static int topologyDominant(const Voice&v){int result=0;for(int t=1;t<4;++t)if(v.topology.weights[t]>v.topology.weights[result])result=t;return result;}
   void adoptSharedTopology(Voice&v,const Voice&note){

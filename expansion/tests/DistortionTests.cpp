@@ -28,14 +28,17 @@ namespace xs {struct DspValidationProbe {
  }
 };}
 int main(){try{using namespace xs;_mm_setcsr(_mm_getcsr()|0x8040);int kernels=0,whole=0,neutral=0;
- static_assert(DistMode==196&&DistPlace==199&&PreVoicesCount==200&&Count==201);
- for(int id=0;id<PreDistortionCount;++id){check(stepsFor(id)==previous_parameters::xs::stepsFor(id),"old step encoding changed");if(id>=34){check(extraDefault(id)==previous_parameters::xs::extraDefault(id),"old default changed");for(double n:{0.,.1,.5,.99,1.}){char a[128]{},b[128]{};extraText(id,n,a,sizeof a);previous_parameters::xs::extraText(id,n,b,sizeof b);check(!std::strcmp(a,b),"old text/enum mapping changed");}}}
+ static_assert(DistMode==196&&DistPlace==199&&PreVoicesCount==200&&PreAuditCount==201&&Count==222);
+ for(int id=0;id<PreDistortionCount;++id){check(stepsFor(id)==previous_parameters::xs::stepsFor(id),"old step encoding changed");if(id>=34){check(extraDefault(id)==previous_parameters::xs::extraDefault(id),"old default changed");for(double n:{0.,.1,.5,.99,1.}){char a[128]{},b[128]{};extraText(id,n,a,sizeof a);previous_parameters::xs::extraText(id,n,b,sizeof b);if((id==Curve1||id==Curve2)&&!std::strcmp(b,"LOG"))check(!std::strcmp(a,"EASE"),"approved LOG->EASE curve rename");else check(!std::strcmp(a,b),"old text/enum mapping changed");}}}
  const int oldModes[]={0,0,10,13,17,18,19,22,4,5,29};
  for(double sr:{44100.,48000.,96000.})for(int mode=1;mode<distortion::ModeCount;++mode)for(double d:{0.,.001,.3,.65,1.})for(int src:{0,1,2}){
   distortion::Configuration cfg;cfg.prepare(mode,d,sr);distortion::History a;v2::State b;v2::Config ref(sr,d,.5);
   watch=true;for(int i=0;i<8192;++i){double phase=130.81278265*i/sr,x=src==0?.35*std::sin(2*v2::Pi*phase):src==1?.35*(2*std::fmod(phase,1.)-1):std::fmod(phase,1.)<.3?.35:-.35;
    double y=distortion::process(x,cfg,a),z=v2::sample(oldModes[mode],x,ref,b);check(std::isfinite(y),"nonfinite kernel");
-   if(mode!=distortion::Comb)check(y==z,"approved audition kernel changed");
+   // Audit 12-05 (approved): SUB zero-crossing/peak-follower fix changes SUB at every rate;
+   // RATE is rate-independent, so it stays exact only at its 48 kHz reference.
+   bool approvedChange=mode==distortion::Sub||(mode==distortion::Rate&&sr!=48000);
+   if(mode!=distortion::Comb&&!approvedChange)check(y==z,"approved audition kernel changed");
    else {check(a.position==b.position&&a.delay==b.delay,"COMB feedback changed");if(!d)check(y==x,"COMB DRIVE0 is not exact dry");}
   }watch=false;++kernels;
  }

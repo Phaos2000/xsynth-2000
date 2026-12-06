@@ -22,7 +22,7 @@ std::vector<double> hostAudio(Module&m,const xs::State&s,int block,bool wideSamp
 }
 int main(int argc,char**argv){try{
  require(argc==3,"DLL and exact preset required");using namespace xs;
- static_assert(Width==173&&Sustain==174&&Sostenuto==175&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&Count==201,"parameter identity changed");
+ static_assert(Width==173&&Sustain==174&&Sostenuto==175&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&PreAuditCount==201&&Count==222,"parameter identity changed");
  std::ifstream f(argv[2],std::ios::binary);std::vector<uint8_t>bytes{std::istreambuf_iterator<char>(f),{}};State saved;table::Document d;require(decodeDocument(bytes.data(),bytes.size(),saved,d),"float fixture decode");auto encoded=encodeDocument(saved,d);State roundtrip;table::Document again;require(decodeDocument(encoded.data(),encoded.size(),roundtrip,again)&&roundtrip==saved,"state semantics changed");
  size_t overs=0,frames=0;
  for(double rate:{44100.,48000.,96000.})for(int u=0;u<4;++u)for(double width:{0.,1.}){
