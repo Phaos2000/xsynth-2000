@@ -1,8 +1,8 @@
-name: Preset library tests (Windows, MSVC)
+name: Preset manager tests (Windows, MSVC)
 on:
   push:
     branches: [ 'claude/project-thread-kovp30' ]
-    paths: [ 'expansion/port/Preset*.h', 'expansion/tests/PresetLibraryTests.cpp', 'expansion/ci/presets/**', '.github/workflows/preset-library-windows.yml' ]
+    paths: [ 'expansion/port/Preset*.h', 'expansion/tests/Preset*.cpp', 'expansion/ci/presets/**', '.github/workflows/preset-library-windows.yml' ]
   workflow_dispatch:
 jobs:
   presets:
@@ -16,3 +16,11 @@ jobs:
         run: cmake --build build-presets --config Release --parallel 1
       - name: Test
         run: ctest --test-dir build-presets -C Release --output-on-failure --timeout 300
+      - name: Snapshot (GDI render of browser and save sheet)
+        run: |
+          mkdir snapshots
+          build-presets\Release\xsynth_preset_browser_snapshot.exe snapshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preset-snapshots
+          path: snapshots/*.bmp

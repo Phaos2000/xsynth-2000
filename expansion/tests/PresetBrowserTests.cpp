@@ -1,0 +1,103 @@
+// GPL-2.0-or-later. Preset browser/save sheet: declared-grid rules, alignment, hit testing,
+// keyboard entry and the name-fits-header rule, through a recording Painter. No Windows.
+#include "PresetBrowserView.h"
+#include <iostream>
+using namespace xs::presets;
+using namespace xs::presets::layout;
+static int failures = 0;
+static void check(bool ok, const char *what) { if (!ok) { std::cerr << "FAIL: " << what << '\n'; ++failures; } }
+struct Recorder final : Painter {
+  std::vector<Rect> rects; int texts = 0; Rect bounds{0, 0, 992, 568}; bool outside = false;
+  void note(Rect r) { rects.push_back(r); if (r.x < bounds.x || r.y < bounds.y || r.r() > bounds.r() || r.b() > bounds.b()) outside = true; }
+  void fill(Rect r, uint32_t) override { note(r); }
+  void gradient(Rect r, uint32_t, uint32_t) override { note(r); }
+  void bevel(Rect r, bool) override { note(r); }
+  void text(int, int, const std::string &, int, bool, uint32_t, Align, int) override { ++texts; }
+  // Rough Tahoma 11 px advance: 6 px per character, 9 px "W"/"M".
+  int textWidth(const std::string &s, int px, bool) override { int w = 0; for (char c : s) w += (c == 'W' || c == 'M') ? 9 : px >= 11 ? 6 : 5; return w; }
+  void star(int, int, int, bool, uint32_t) override {}
+  void dim(Rect, double) override {}
+};
+static bool onGrid(int v, int origin) { return (v - origin) % Module == 0; }
+static bool rectOnGrid(Rect r, int ox, int oy) { return onGrid(r.x, ox) && onGrid(r.y, oy) && r.w % Module == 0 && r.h % Module == 0; }
+static Entry make(const char *name, Category c, std::vector<std::string> tags, int n, Source src = Source::Factory) {
+  Entry e; e.source = src; e.meta.name = name; e.meta.author = n % 2 ? "Phaos" : "Other"; e.meta.category = c; e.meta.tags = tags;
+  std::array<uint8_t, 16> b{}; b[15] = uint8_t(n); e.meta.id = uuidFromBytes(b); e.meta.pack = src == Source::Factory ? "Xsynth 2000 Factory" : "";
+  if (src == Source::User) e.path = std::string(name) + ".XseDev";
+  return e;
+}
+int main() {
+  // ---- Declared grid: browser on a 4 px module from (10, 48); save sheet from (0, 0).
+  for (Rect r : {Search, scope(0), scope(1), scope(2), FavouritesOnly, SortButton, LeftCol, MidCol, InfoCol, TagStrip, List, Cancel, Keep, Import, Folder,
+                 facetBar(CategoryBarY), facetRow(CategoryRowY, 0), facetBar(AuthorBarY), facetBar(PackBarY), facetRow(PackRowY, PackRows - 1), listRow(0), listRow(ListRows - 1),
+                 stripChip(0), stripChip(StripChips * StripRows - 1)})
+    check(onGrid(r.x, ContentLeft) && onGrid(r.y, 48) && r.h % Module == 0, "browser rect on the 4 px grid");
+  for (Rect r : {Sheet, SheetAuthor, SheetCategory, SheetFolder, SheetNewFolder, SheetModWheel, SheetNotes, SheetSave, SheetExport, SheetCancel, sheetChip(0), sheetChip(20)})
+    check(rectOnGrid(r, 0, 0), "save sheet rect on the 4 px grid");
+  check(SheetName.w == HeaderField && rectOnGrid({SheetName.x, SheetName.y, 196, SheetName.h}, 0, 0), "NAME field: declared 195 px exception, origin on grid");
+  // ---- Alignment across groups
+  check(InfoCol.x == ColumnBrowse && Import.x == ColumnBrowse && Cancel.x == ColumnBrowse, "info pane, IMPORT and CANCEL sit under BROWSE");
+  check(Folder.x == ColumnSave && Keep.x == ColumnSave && Keep.r() == ContentRight && InfoCol.r() == ContentRight, "FOLDER/KEEP under SAVE, right edges at 982");
+  check(Search.x == LeftCol.x && Search.w == LeftCol.w && scope(0).x == MidCol.x, "search = left column width; scope starts at the middle column");
+  check(MidCol.r() + Pad == InfoCol.x && LeftCol.r() + Pad == MidCol.x, "regions separated by one 8 px gap");
+  check(stripChip(StripChips - 1).r() == TagStrip.r() - Pad, "tag strip chips fill the strip exactly");
+  check(InfoX + InfoChips * ChipW + (InfoChips - 1) * Gap == InfoCol.r() - Pad, "info chips fill the pane exactly");
+  check(sheetChip(SheetChips - 1).r() == Sheet.r() - Pad && SheetCategory.r() == Sheet.r() - Pad && SheetModWheel.r() == Sheet.r() - Pad && SheetSave.r() == Sheet.r() - Pad, "save sheet right edges align");
+  check(SheetAuthor.r() == SheetNewFolder.r() && SheetCategory.x == SheetModWheel.x, "save sheet columns align");
+  check(listRow(ListRows - 1).b() <= List.b() && PackRowY + PackRows * Row <= RegionBottom - Gap, "rows fit their regions");
+  check(Sheet.b() <= 568 && Sheet.y >= 48 && Sheet.x * 2 + Sheet.w == 992, "save sheet centred inside the face");
+  check(SheetCancel.w == HeaderButtonW && Cancel.w == HeaderButtonW && Import.w == HeaderButtonW, "like with like: action buttons are header-sized");
+
+  // ---- Behaviour
+  Library lib;
+  lib.entries = {make("Dyson Swarm", Category::Pad, {"Evolving", "Alien"}, 1), make("Cryo Choir", Category::Pad, {"Evolving", "Cold"}, 2),
+                 make("Ion Tether", Category::Bass, {"Rhythmic"}, 3), make("My Lead", Category::Lead, {}, 4, Source::User)};
+  for (int i = 0; i < 40; ++i) lib.entries.push_back(make(("Filler " + std::to_string(i)).c_str(), Category::TextureDrone, {"Dark"}, 10 + i));
+  BrowserState s; s.refresh(lib);
+  Recorder rec; Palette pal{}; drawBrowser(rec, pal, lib, s);
+  check(!rec.outside && rec.texts > 50, "browser draws inside the window");
+  auto click = [&](Rect r) { return browserClick(s, lib, r.x + r.w / 2, r.y + r.h / 2); };
+  click(facetRow(CategoryRowY, int(Category::Pad))); check(s.list.size() == 2, "category row filters");
+  click(facetRow(CategoryRowY, int(Category::Pad))); check(s.list.size() == lib.entries.size(), "clicking the category again clears it");
+  auto o = click(listRow(1)); check(o.kind == BrowserOutcome::Load && o.entry == s.list[1] && s.selected == o.entry, "row click loads");
+  check(browserClick(s, lib, listRow(1).x + 40, listRow(1).y + 5, true).kind == BrowserOutcome::Keep, "double-click keeps");
+  o = click(starHit(0)); check(o.kind == BrowserOutcome::FavouriteChanged && lib.isFavourite(lib.entries[size_t(o.entry)]), "star toggles favourite");
+  click(FavouritesOnly); check(s.list.size() == 1, "favourites-only scope"); click(FavouritesOnly);
+  click(scope(2)); check(s.list.size() == 1 && lib.entries[size_t(s.list[0])].meta.name == "My Lead", "USER scope"); click(scope(0));
+  int pages = 1; auto tags = stripTags(0, pages); int evolving = int(std::find(tags.begin(), tags.end(), "Evolving") - tags.begin());
+  check(evolving < int(tags.size()) && pages > 1, "Evolving on the first tag page, more pages exist");
+  click(stripChip(evolving)); check(s.list.size() == 2, "tag chip filters"); click(stripChip(evolving));
+  click(stripChip(StripSlots - 1)); check(s.tagPage == 1, "more chip pages the tags");
+  check(browserWheel(s, -1) && s.scroll == 3, "wheel scrolls three rows");
+  for (char ch : std::string("a:other")) browserKey(s, lib, Key::Char, char32_t(ch));
+  check(s.query.text == "a:other" && s.list.size() == 22 && s.scroll == 0, "typing searches immediately");
+  browserKey(s, lib, Key::Escape); check(s.query.text.empty(), "Escape clears the search first");
+  check(browserKey(s, lib, Key::Escape).kind == BrowserOutcome::Cancel, "then Escape cancels");
+  s.selected = s.list.back(); o = browserKey(s, lib, Key::Down); check(o.kind == BrowserOutcome::Load && o.entry == s.list.front() && s.scroll == 0, "Down wraps and reveals");
+  check(click(Cancel).kind == BrowserOutcome::Cancel && click(Keep).kind == BrowserOutcome::Keep && click(Import).kind == BrowserOutcome::Import, "footer and import buttons");
+
+  // ---- Save sheet
+  SaveSheetState sheet; sheet.meta = derive(lib.entries[0].meta, lib.entries[1].meta.id, "someone", "2026-12-21", false); sheet.meta.name.clear();
+  Recorder r2; drawSaveSheet(r2, pal, sheet); check(!r2.outside, "save sheet draws inside the window");
+  check(!sheetReady(sheet) && !sheet.error.empty() && sheet.focus == SheetField::Name, "empty name is refused with a message");
+  for (char ch : std::string("Dyson Swarm II")) sheetKey(sheet, r2, Key::Char, char32_t(ch));
+  check(sheet.meta.name == "Dyson Swarm II" && sheet.error.empty(), "typing fills the name");
+  SaveSheetState wide; wide.focus = SheetField::Name;
+  for (int i = 0; i < 30; ++i) sheetKey(wide, r2, Key::Char, U'W');
+  check(r2.textWidth(wide.meta.name + " *", 11, false) <= HeaderTextWidth && utf8Length(wide.meta.name) < MaxNameChars, "wide names stop at the header width");
+  SaveSheetState narrow; narrow.focus = SheetField::Name;
+  for (int i = 0; i < 30; ++i) sheetKey(narrow, r2, Key::Char, U'i');
+  check(utf8Length(narrow.meta.name) == MaxNameChars, "narrow names stop at 24 characters");
+  sheetKey(narrow, r2, Key::Backspace); check(utf8Length(narrow.meta.name) == MaxNameChars - 1, "backspace");
+  auto sc = [&](Rect r) { return sheetClick(sheet, r.x + r.w / 2, r.y + r.h / 2); };
+  check(sc(SheetCategory).kind == SheetOutcome::CategoryMenu && sc(SheetFolder).kind == SheetOutcome::FolderMenu && sc(SheetNewFolder).kind == SheetOutcome::NewFolder, "menus");
+  auto st = sheetTags(sheet.meta); check(st[0] == "Evolving" && st[1] == "Alien", "selected tags shown first");
+  sc(sheetChip(0)); check(std::find(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Evolving") == sheet.meta.tags.end(), "chip toggles a tag off");
+  check(sc(sheetChip(20)).kind == SheetOutcome::CustomTag, "last chip adds a custom tag");
+  sc(SheetNotes); sheetKey(sheet, r2, Key::Char, U'x'); sheetKey(sheet, r2, Key::Enter); check(sheet.meta.notes == "x\n", "Enter is a newline in notes");
+  sc(SheetAuthor); check(sheetKey(sheet, r2, Key::Enter).kind == SheetOutcome::Save, "Enter saves from a one-line field");
+  check(sheet.meta.basedOn.name == "Dyson Swarm" && sheetReady(sheet), "based-on kept; ready to save");
+  check(sc(SheetSave).kind == SheetOutcome::Save && sc(SheetCancel).kind == SheetOutcome::Cancel && sc(SheetExport).kind == SheetOutcome::Export, "sheet buttons");
+  if (failures) { std::cerr << failures << " failure(s)\n"; return 1; }
+  std::cout << "preset browser tests passed\n"; return 0;
+}
