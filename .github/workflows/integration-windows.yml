@@ -19,14 +19,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S expansion -B build -A x64
+        run: cmake -S expansion -B build -A x64 -DXSYNTH_BUILD_PC_ONLY_TESTS=OFF
       - name: Build all targets (one compiler process)
         shell: pwsh
         run: |
           $env:_CL_ = '/MP1'
           cmake --build build --config Release --parallel 2 -- /p:CL_MPCount=1 2>&1 | Tee-Object build.log
-          exit 0
+          exit $LASTEXITCODE
       - name: Build failures
+        if: always()
         shell: bash
         run: grep -E ' error (C|LNK)[0-9]+' build.log | sort -u | head -200 || true
       - name: Self-made DSSI test bank (licensed banks are not redistributable)
@@ -35,10 +36,14 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          ctest --test-dir build -C Release -LE pc-only --output-on-failure --timeout 300 > ctest.log 2>&1 || true
+          status=0
+          ctest --test-dir build -C Release -LE pc-only --output-on-failure --timeout 300 > ctest.log 2>&1 || status=$?
           grep -E 'tests passed|\*\*\*|Failed|Not Run' ctest.log || true
-          echo '==== failure output ===='
-          ctest --test-dir build -C Release -LE pc-only --rerun-failed --output-on-failure --timeout 300 2>&1 | grep -vE '^\s*$' | tail -200 || true
+          if [ "$status" -ne 0 ]; then
+            echo '==== failure output ===='
+            ctest --test-dir build -C Release -LE pc-only --rerun-failed --output-on-failure --timeout 300 2>&1 | grep -vE '^\s*$' | tail -200 || true
+          fi
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

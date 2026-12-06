@@ -7,6 +7,7 @@
 #include "UiGeometry.h"
 #include "Theme.h"
 #include "Morph.h"
+#include "ParamNames.h"
 #include <cstdio>
 namespace xs::morphUi {
 // Header chip: same size and gap as LOAD/SAVE PATCH, left of the preset arrows. Window coordinates.
@@ -89,35 +90,6 @@ inline Colours colours(theme::Id id) {
 // buttons use the underline only.
 inline bool textOnButtons(theme::Id id) { return id != theme::Id::Steel; }
 
-// Short parameter names for the MORPH list.
-inline void name(int id, char *out, size_t size) {
-  for(int k = 0; k < DestinationCount; ++k) if(DestinationParams[k] == id && k != 11) { std::snprintf(out, size, "%s", Destinations[k]); return; }
-  if(id == 23) { std::snprintf(out, size, "Volume"); return; }
-  if(id == 4) { std::snprintf(out, size, "LFO 1 Rate"); return; }
-  if(id == 11) { std::snprintf(out, size, "EG1 Sustain"); return; }
-  if(id == 17) { std::snprintf(out, size, "EG2 Sustain"); return; }
-  if(id == 27) { std::snprintf(out, size, "Hard Sync"); return; }
-  if(id == 28) { std::snprintf(out, size, "VCF Slope"); return; }
-  if(id == DistMode) { std::snprintf(out, size, "Dist Mode"); return; }
-  if(id == DistDrive) { std::snprintf(out, size, "Dist Drive"); return; }
-  if(id == DistMix) { std::snprintf(out, size, "Dist Mix"); return; }
-  if(id == DistOutput) { std::snprintf(out, size, "Dist Output"); return; }
-  if(id == DistPlace) { std::snprintf(out, size, "Dist Place"); return; }
-  if(id == Width) { std::snprintf(out, size, "Width"); return; }
-  if(id == VcfBKeytrack) { std::snprintf(out, size, "VCF B Keytrack"); return; }
-  if(id == VcfBType) { std::snprintf(out, size, "VCF B Type"); return; }
-  if(id == VcfBSlope) { std::snprintf(out, size, "VCF B Slope"); return; }
-  if(id == VcfRoute) { std::snprintf(out, size, "VCF Route"); return; }
-  if(id == Eg2Sync) { std::snprintf(out, size, "EG2 Loop"); return; }
-  if(id == Eg2Rate) { std::snprintf(out, size, "EG2 Rate"); return; }
-  if(id >= ExtraLfoFirst && id < NewMatrixFirst) {
-    const char *f[] = {"Rate", "Pitch", "Filter", "Wave", "Clock", "Phase", "Polarity", "Digital", "Division"};
-    std::snprintf(out, size, "LFO %d %s", (id - ExtraLfoFirst) / 9 + 2, f[(id - ExtraLfoFirst) % 9]); return;
-  }
-  if(matrixSlot(id) >= 0) { std::snprintf(out, size, "Matrix %d Amt", matrixSlot(id) + 1); return; }
-  if(id >= OscSourceFirst && id < PositionRouteFirst) { const char *f[] = {"Source", "Table", "Slot", "Position", "Sample", "Frame"}; std::snprintf(out, size, "VCO%d %s", (id - OscSourceFirst) / 6 + 1, f[(id - OscSourceFirst) % 6]); return; }
-  if(id >= RasterFirst && id < PreWidthCount) { std::snprintf(out, size, "VCO%d Raster", id - RasterFirst + 1); return; }
-  if(id >= 34 && id < MatrixFirst) { std::snprintf(out, size, "%s", extraSpecs[id - 34].name); return; }
-  std::snprintf(out, size, "Param %d", id);
-}
+// Shared with the mutation report, including the bounds-safe destination mapping.
+inline void name(int id, char *out, size_t size) { morph::paramName(id, out, size); }
 } // namespace xs::morphUi

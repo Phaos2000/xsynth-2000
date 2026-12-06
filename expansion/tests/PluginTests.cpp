@@ -260,8 +260,12 @@ int main(int argc, char **argv) {
       data.numSamples=latency+1;data.inputEvents=nullptr;data.inputParameterChanges=nullptr;
       check(processor->process(data)==kResultOk,"Continuous automation drain");
       for(int i=0;i<latency+1;++i){delayed.push_back(expected.next());check(std::abs(left[i]-delayed.front())<1.e-7,"Delayed ramp drain");delayed.pop_front();}
-      check(left[latency-1]==0&&left[latency]==0,"Continuous ramp final point after PDC delay");
+      // The approved 5 Hz output DC blocker has a decaying tail even at zero volume.
+      // The sample-by-sample delayed engine comparison above covers that tail;
+      // verify the automation endpoint independently via the public VST3 state.
       processor->setProcessing(false);component->setActive(false);
+      MemoryStream rampState;xs::State rampActual;
+      check(component->getState(&rampState)==kResultOk&&xs::decode(reinterpret_cast<const uint8_t*>(rampState.getData()),rampState.getSize(),rampActual)&&rampActual[23]==0,"Continuous ramp final volume must be exactly zero");
       // Controller values used by the GUI remain an independent host-owned view.
       MemoryStream ui(serialized.data(),serialized.size());controller->setComponentState(&ui);
     }

@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Test-process-only picker fixtures; production DLL unchanged on disk.
 // Real editor menus, hidden importer controls and file I/O still execute.
+#include "DestinationMenu.h"
 struct DialogRun {
   int operation = 0, expectedCount = 0, selected = 0;
   std::wstring path;

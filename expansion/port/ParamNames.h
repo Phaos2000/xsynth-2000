@@ -1,10 +1,10 @@
 // GPL-2.0-or-later. Short parameter names (MORPH list, mutation report). Portable: no Windows.
 #pragma once
-#include "Core.h"
+#include "ExpansionParameters.h"
 #include <cstdio>
 namespace xs::morph {
 inline void paramName(int id, char *out, size_t size) {
-  for(int k = 0; k < DestinationCount; ++k) if(DestinationParams[k] == id && k != 11) { std::snprintf(out, size, "%s", Destinations[k]); return; }
+  for(int k = 0; k < int(sizeof DestinationParams / sizeof *DestinationParams); ++k) if(DestinationParams[k] == id && k != 11) { std::snprintf(out, size, "%s", Destinations[k]); return; }
   if(id == 23) { std::snprintf(out, size, "Volume"); return; }
   if(id == 4) { std::snprintf(out, size, "LFO 1 Rate"); return; }
   if(id == 11) { std::snprintf(out, size, "EG1 Sustain"); return; }
