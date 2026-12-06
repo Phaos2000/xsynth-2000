@@ -134,7 +134,7 @@ class Engine : public LegacyEngine {
   static constexpr uint64_t LfoModifierMask=(DestinationCount>=64?~uint64_t(0):((uint64_t(1)<<(DestinationCount&63))-1))^((uint64_t(1)<<LfoModifierDestinationFirst)-1);
   std::array<float,16> lfoModifierFeedback{};
   bool lfoModifierFeedbackMayExist=false;
-  float preLimiterOutput=0;
+  float preLimiterOutput=0;float outputDcX[3]{},outputDcY[3]{};
   unsigned numericalFaults=0;
   float velocitySensitivity[2]{};
   float random() {
@@ -1355,7 +1355,7 @@ public:
   void setMatrixTargets(const std::array<uint8_t,MatrixSlots>&targets){if(matrixTargets==targets)return;matrixTargets=targets;changed=true;routesDirty=true;}
   unsigned assetOwners()const{unsigned mask=documentOwner<0?0:1u<<documentOwner;for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active)for(const auto&t:v.tables)mask|=t.owners();return mask|retireOwners()|topologyOwners();}
   void reset(double rate) {
-    LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;dcPole=float(std::exp(-2*3.14159265358979*5/rate));
+    LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;dcPole=float(std::exp(-2*3.14159265358979*5/rate));for(int c=0;c<3;++c)outputDcX[c]=outputDcY[c]=0;
     resetDistortion();
     filterRoute=0;dualEverUsed=false;dualControlFrames=0;eg2Tempo=120;
     resetWidth();topologyFromLeft=topologyFromRight=0;topologyTailRemaining=topologyTailTotal=0;topologyPending=false;topologyEpoch=0;topologyIncomingWeight=1;topologyExtraRenders=0;topologyRetained.fill(-1);topologyRetainedOld.fill(-1);
@@ -1611,6 +1611,10 @@ private:
     if(!std::isfinite(preLimiterOutput)||!std::isfinite(preOutputLeft)||!std::isfinite(preOutputRight)){
       ++numericalFaults;preLimiterOutput=preOutputLeft=preOutputRight=0;
     }
+    // 5 Hz DC blocker on the output (approved 12-06): a narrow pulse was up to 89% DC.
+    // Same pole as the mixer blocker; -0.26 dB at 20 Hz, nothing measurable from 80 Hz.
+    auto block=[&](float&x,int c){float y=x-outputDcX[c]+dcPole*outputDcY[c];outputDcX[c]=x;if(x==0&&std::abs(y)<1e-7f)y=0;outputDcY[c]=y;x=y;};
+    block(preLimiterOutput,0);block(preOutputLeft,1);block(preOutputRight,2);
     lastPreOutput=preLimiterOutput;
     const bool powered=state[29]>=.5;
     outputLeftValue=powered?preOutputLeft:0;outputRightValue=powered?preOutputRight:0;
