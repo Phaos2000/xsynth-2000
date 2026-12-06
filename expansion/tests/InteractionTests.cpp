@@ -361,8 +361,9 @@ int main(int argc, char **argv) {
     pointerScale=1;editor.resize(xs::NativeWidth,568);auto heldState=state;popupChoice=0;fixtureHeld=true;SendMessageW(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(70,moduleGrid::FirstSelectors+48+8));check(GetCapture()==w,"Dismissal did not own held release");SendMessageW(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(684,247));fixtureHeld=false;SendMessageW(w,WM_LBUTTONUP,0,MAKELPARAM(684,247));popupChoice=-999;check(state==heldState&&GetCapture()!=w,"Held dismissal clicked through or retained capture");
     editor.resize(xs::NativeWidth, 568);
     editor.setTheme(theme::Id::Steel);
-    // The complete preset field, including its new gutter, remains one target.
-    for(int x:{ui::PresetField.x+3,ui::PresetField.x+ui::PresetField.w-2}){popupChoice=0;int before=popupCalls;auto saved=state;click(w,x,ui::PresetField.y+ui::PresetField.h/2);check(popupCalls==before+1&&state==saved,"Preset gutter/text hit mismatch");popupChoice=-999;}
+    // The complete preset field, including its gutter, is one target: it opens the themed
+    // preset browser (no native popup) and leaves the sound alone; Escape closes it.
+    for(int x:{ui::PresetField.x+3,ui::PresetField.x+ui::PresetField.w-2}){popupChoice=0;int before=popupCalls;auto saved=state;click(w,x,ui::PresetField.y+ui::PresetField.h/2);check(popupCalls==before&&state==saved,"Preset gutter/text hit mismatch");SendMessageW(w,WM_KEYDOWN,VK_ESCAPE,0);popupChoice=-999;}
     // Matrix dropdown opening belongs to completed clicks, not button holds.
     state=defaults();popupChoice=0;int menuCount=popupCalls;
     SendMessageW(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(60,MatrixFirstRow+48+9));
