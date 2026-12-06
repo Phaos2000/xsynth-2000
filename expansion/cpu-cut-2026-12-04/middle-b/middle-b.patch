@@ -1,0 +1,64 @@
+--- a/expansion/port/ExpandedEngine.h	2026-12-06 19:52:13.509034193 +0000
++++ b/expansion/port/ExpandedEngine.h	2026-12-06 20:29:00.975048349 +0000
+@@ -364,6 +364,7 @@
+       if(routeDestinations&LfoModifierMask)lfoModifierFeedbackMayExist=true;
+     }
+     for(int l=1;l<4;++l)extraLfoRates[l-1]=float(physical(4,state[lfoParam(l,0)]));
++    controlRateSensitive=controlRateMiddle&&timingSensitiveRoutes();controlRateOn=controlRateMatrix&&!controlRateSensitive;
+     sampleControl=matrixActive||p[5]!=0||p[6]!=0;for(int l=1;l<4;++l)sampleControl|=state[lfoParam(l,1)]!=0||state[lfoParam(l,2)]!=0;
+     filterLfoActive=p[6]!=0;for(int l=1;l<4;++l)filterLfoActive|=state[lfoParam(l,2)]!=0;
+     velocitySensitivity[0]=float(state[Velocity1]);velocitySensitivity[1]=float(state[Velocity2]);
+@@ -541,10 +542,37 @@
+ #define XSYNTH_CONTROL_RATE_DEFAULT false
+ #endif
+   bool controlRateMatrix=XSYNTH_CONTROL_RATE_DEFAULT;
++  // Option B, middle version (candidate, 2026-12-06; needs the owner's listening
++  // decision). With controlRateMiddle set, every-8-samples modulation is used only
++  // when no route is timing-sensitive; otherwise the whole patch keeps the exact
++  // every-sample evaluation (bit-identical to the shipping path). Timing-sensitive:
++  // - cross modulation in use (XMOD depth above 0, or any route to XMOD Depth,
++  //   Mode or Direction): oscillator-to-oscillator feedback magnifies small
++  //   timing changes (the patch heard 6/6 with plain B is of this kind);
++  // - a route from an LFO running at 5 Hz or faster, from an LFO with a stepped
++  //   or edged shape (saw, square, pulse, stepped random), or into LFO Rate;
++  // - a route from EG1 or EG2 whose attack, decay or release is faster than
++  //   about 15 ms (parameter below .3).
++#ifndef XSYNTH_CONTROL_RATE_MIDDLE
++#define XSYNTH_CONTROL_RATE_MIDDLE false
++#endif
++  bool controlRateMiddle=XSYNTH_CONTROL_RATE_MIDDLE,controlRateSensitive=false,controlRateOn=false;
++  bool timingSensitiveRoutes()const{
++    if(state[XDepth]>0)return true;
++    auto lfoEdged=[&](int l){int shape=l?discrete(lfoParam(l,3),state[lfoParam(l,3)]):lfoKind;int random=l?discrete(lfoParam(l,7),state[lfoParam(l,7)]):randomKind;return shape>=2||random==1;};
++    auto lfoHz=[&](int l){return l?double(extraLfoRates[l-1]):physical(4,state[4]);};
++    auto fastEg=[&](int e){const int ids[2][3]={{9,10,12},{15,16,18}};for(int id:ids[e])if(state[id]<.3)return true;return false;};
++    for(int i=0;i<routeCount;++i){const auto&r=activeRoutes[i];
++      if(r.destination==6||r.destination==20||r.destination==21||r.destination==10)return true;
++      int lfo=r.source==1?0:r.source>=11&&r.source<=13?r.source-10:-1;
++      if(lfo>=0&&(lfoHz(lfo)>=5||lfoEdged(lfo)))return true;
++      if((r.source==2||r.source==3)&&fastEg(r.source-2))return true;}
++    return false;
++  }
+   void controlTick(Voice&v){
+     if(v.control==0||v.modSmoothing){control(v,lfoValue);return;}
+     if(!sampleControl)return;
+-    if(controlRateMatrix&&matrixActive&&!v.firstSample&&v.choicesGeneration==choicesGeneration&&v.controlDestinations==routeDestinations){
++    if(controlRateOn&&matrixActive&&!v.firstSample&&v.choicesGeneration==choicesGeneration&&v.controlDestinations==routeDestinations){
+       uint64_t bits=routeDestinations;
+       while(bits){
+ #if defined(_MSC_VER)
+@@ -626,11 +654,11 @@
+       if(v.stepRemaining[i]){v.stepValue[i]+=v.stepDelta[i];if(!--v.stepRemaining[i])v.stepValue[i]=v.stepTarget[i];}
+       v.modSmoothing|=v.stepRemaining[i]!=0;
+       destinations[i]=std::clamp(continuous[i]+v.stepValue[i],-4.f,4.f);
+-      if(!controlRateMatrix)v.mod[i]=destinations[i];
++      if(!controlRateOn)v.mod[i]=destinations[i];
+       if(v.stepRemaining[i]||v.stepValue[i]!=0||v.stepTarget[i]!=0)v.controlDestinations|=bit;
+     }
+-    const bool ramp=controlRateMatrix&&matrixActive&&v.control==0&&!v.firstSample&&!v.modSmoothing&&v.controlDestinations==routeDestinations;
+-    if(controlRateMatrix){uint64_t bits=choiceInputs;
++    const bool ramp=controlRateOn&&matrixActive&&v.control==0&&!v.firstSample&&!v.modSmoothing&&v.controlDestinations==routeDestinations;
++    if(controlRateOn){uint64_t bits=choiceInputs;
+       while(bits){
+ #if defined(_MSC_VER)
+         unsigned long i;_BitScanForward64(&i,bits);

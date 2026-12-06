@@ -1,0 +1,9 @@
+scene,peak_dbfs,rms_dbfs,difference_peak_dbfs,difference_rms_dbfs,difference_below_signal_db,max_abs_sample_difference
+1-high-cpu-patch-one-note,-6.58168,-19.2447,-600,-600,580.755,0
+2-song-patch-melody,-7.33719,-23.4831,-600,-600,576.517,0
+3-worst-case-64-member-chord,-7.1453,-22.85,-600,-600,577.15,0
+4-fast-lfo-max-rate,-9.42598,-13.8426,-600,-600,586.157,0
+5-zero-attack-percussion,-12.5849,-38.4567,-600,-600,561.543,0
+6-slow-lfo-unison-pad,4.95285,-9.00189,-60.7877,-106.36,97.3581,0.000913305
+7-vibrato-edge-case,-3.903,-22.0598,-18.3806,-39.0605,17.0007,0.120495
+8-plucked-sequence,-7.19631,-26.9878,-17.4237,-46.7942,19.8064,0.134529

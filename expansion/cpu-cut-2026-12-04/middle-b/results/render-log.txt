@@ -1,0 +1,34 @@
+1-high-cpu-patch-one-note: IDENTICAL (middle B off), render 0.0758744 s -> 0.0753733 s
+1-high-cpu-patch-one-note: signal rms -19.24 dBFS, difference rms -600.00 dBFS (580.76 dB below), difference peak -600.00 dBFS
+  every-8-samples: difference 580.76 dB below signal; spectrum: largest band difference 0.00 dB at 40.00 Hz; loudness over time: largest 0.00 dB, average 0.00 dB
+  control: every-sample, notes 1 sample later: difference -3.09 dB below signal; spectrum: largest band difference 2.19 dB at 40.00 Hz; loudness over time: largest 7.59 dB, average 1.72 dB
+2-song-patch-melody: IDENTICAL (middle B on), render 0.26 s -> 0.26 s
+2-song-patch-melody: signal rms -23.48 dBFS, difference rms -600.00 dBFS (576.52 dB below), difference peak -600.00 dBFS
+  every-8-samples: difference 576.52 dB below signal; spectrum: largest band difference 0.00 dB at 40.00 Hz; loudness over time: largest 0.00 dB, average 0.00 dB
+  control: every-sample, notes 1 sample later: difference 53.70 dB below signal; spectrum: largest band difference 0.00 dB at 640.00 Hz; loudness over time: largest 0.06 dB, average 0.00 dB
+3-worst-case-64-member-chord: IDENTICAL (middle B off), render 0.47 s -> 0.48 s
+3-worst-case-64-member-chord: signal rms -22.85 dBFS, difference rms -600.00 dBFS (577.15 dB below), difference peak -600.00 dBFS
+  every-8-samples: difference 577.15 dB below signal; spectrum: largest band difference 0.00 dB at 40.00 Hz; loudness over time: largest 0.00 dB, average 0.00 dB
+  control: every-sample, notes 1 sample later: difference -0.93 dB below signal; spectrum: largest band difference 4.17 dB at 507.97 Hz; loudness over time: largest 6.00 dB, average 1.06 dB
+4-fast-lfo-max-rate: IDENTICAL (middle B off), render 0.02 s -> 0.02 s
+4-fast-lfo-max-rate: signal rms -13.84 dBFS, difference rms -600.00 dBFS (586.16 dB below), difference peak -600.00 dBFS
+  every-8-samples: difference 586.16 dB below signal; spectrum: largest band difference 0.00 dB at 40.00 Hz; loudness over time: largest 0.00 dB, average 0.00 dB
+  control: every-sample, notes 1 sample later: difference 72.68 dB below signal; spectrum: largest band difference 0.00 dB at 160.00 Hz; loudness over time: largest 0.00 dB, average 0.00 dB
+5-zero-attack-percussion: IDENTICAL (middle B off), render 0.02 s -> 0.02 s
+5-zero-attack-percussion: signal rms -38.46 dBFS, difference rms -600.00 dBFS (561.54 dB below), difference peak -600.00 dBFS
+  every-8-samples: difference 561.54 dB below signal; spectrum: largest band difference 0.00 dB at 40.00 Hz; loudness over time: largest 0.00 dB, average 0.00 dB
+  control: every-sample, notes 1 sample later: difference 561.54 dB below signal; spectrum: largest band difference 0.00 dB at 40.00 Hz; loudness over time: largest 0.00 dB, average 0.00 dB
+6-slow-lfo-unison-pad: differs (middle B on), render 0.29 s -> 0.26 s
+6-slow-lfo-unison-pad: signal rms -9.00 dBFS, difference rms -106.36 dBFS (97.36 dB below), difference peak -60.79 dBFS
+  every-8-samples: difference 97.36 dB below signal; spectrum: largest band difference 0.00 dB at 5120.00 Hz; loudness over time: largest 0.00 dB, average 0.00 dB
+  control: every-sample, notes 1 sample later: difference 90.43 dB below signal; spectrum: largest band difference 0.00 dB at 5120.00 Hz; loudness over time: largest 0.00 dB, average 0.00 dB
+7-vibrato-edge-case: differs (middle B on), render 0.10 s -> 0.09 s
+7-vibrato-edge-case: signal rms -22.06 dBFS, difference rms -39.06 dBFS (17.00 dB below), difference peak -18.38 dBFS
+  every-8-samples: difference 17.00 dB below signal; spectrum: largest band difference 0.00 dB at 806.35 Hz; loudness over time: largest 0.09 dB, average 0.01 dB
+  control: every-sample, notes 1 sample later: difference 33.76 dB below signal; spectrum: largest band difference 0.01 dB at 8127.49 Hz; loudness over time: largest 0.01 dB, average 0.00 dB
+8-plucked-sequence: differs (middle B on), render 0.04 s -> 0.03 s
+8-plucked-sequence: signal rms -26.99 dBFS, difference rms -46.79 dBFS (19.81 dB below), difference peak -17.42 dBFS
+  every-8-samples: difference 19.81 dB below signal; spectrum: largest band difference 0.40 dB at 2031.87 Hz; loudness over time: largest 0.11 dB, average 0.01 dB
+  control: every-sample, notes 1 sample later: difference 573.01 dB below signal; spectrum: largest band difference 0.00 dB at 40.00 Hz; loudness over time: largest 0.00 dB, average 0.00 dB
+DONE
+done

@@ -1,0 +1,17 @@
+scene,compared,difference_below_signal_db,largest_third_octave_band_difference_db,at_band_hz,largest_10ms_loudness_difference_db,average_10ms_loudness_difference_db
+1-high-cpu-patch-one-note,every-8-samples,580.755,0,40,0,0
+1-high-cpu-patch-one-note,control: every-sample, notes 1 sample later,-3.08589,2.19043,40,7.58828,1.72029
+2-song-patch-melody,every-8-samples,576.517,0,40,0,0
+2-song-patch-melody,control: every-sample, notes 1 sample later,53.6959,0.000168235,640,0.0596172,0.00018698
+3-worst-case-64-member-chord,every-8-samples,577.15,0,40,0,0
+3-worst-case-64-member-chord,control: every-sample, notes 1 sample later,-0.931251,4.16585,507.968,6.00254,1.06416
+4-fast-lfo-max-rate,every-8-samples,586.157,0,40,0,0
+4-fast-lfo-max-rate,control: every-sample, notes 1 sample later,72.6791,0.000625516,160,0.00418622,0.000229136
+5-zero-attack-percussion,every-8-samples,561.543,0,40,0,0
+5-zero-attack-percussion,control: every-sample, notes 1 sample later,561.543,0,40,0,0
+6-slow-lfo-unison-pad,every-8-samples,97.3581,9.49462e-06,5120,2.45498e-05,2.98289e-07
+6-slow-lfo-unison-pad,control: every-sample, notes 1 sample later,90.4305,3.67854e-05,5120,0.000596554,1.00227e-05
+7-vibrato-edge-case,every-8-samples,17.0007,0.00470313,806.349,0.0929394,0.0139118
+7-vibrato-edge-case,control: every-sample, notes 1 sample later,33.7623,0.00711063,8127.49,0.0131231,0.00201519
+8-plucked-sequence,every-8-samples,19.8064,0.397623,2031.87,0.111345,0.0120632
+8-plucked-sequence,control: every-sample, notes 1 sample later,573.012,0,40,0,0
