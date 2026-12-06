@@ -1,0 +1,56 @@
+--- ExpandedEngine.orig.h	2026-12-06 19:45:26.031887635 +0000
++++ ExpandedEngine.h	2026-12-06 19:46:06.104899438 +0000
+@@ -663,6 +663,7 @@
+     if(std::abs(weighted)<1.6e-5f){if(v.quietSamples<UINT32_MAX)++v.quietSamples;}else v.quietSamples=0;
+     return note.eg[0].value<1.e-4f&&v.quietSamples>=uint32_t(quietWindow);
+   }
++  void tap(float osc,float filter,float amp){capture->osc+=osc;capture->filter+=filter;capture->amp+=amp;}
+   float finishVoice(Voice&v,float sample,const Voice&note){
+       if(!std::isfinite(sample)) { ++numericalFaults;if(v.group>=0)groups[v.group].fault=true;v={};return 0; }
+       if(v.retiring){v.audibility=std::max(0.f,v.audibility-1.f/transitionSamples);}
+@@ -740,7 +741,8 @@
+       if(!shared){v.damping=std::clamp(v.damping+v.dampingStep,-.04f,2.f);
+       v.resonanceStrength=std::clamp(v.resonanceStrength+v.resonanceStep,0.f,1.f);
+       v.highG=std::max(0.f,v.highG+v.highStep);}
+-      float sample=networkSample(v,input,shared)*env1;
++      float filteredSample=networkSample(v,input,shared),sample=filteredSample*env1;
++      if(capture)tap(input,filteredSample,sample);
+       if(!std::isfinite(sample)) { ++numericalFaults;if(v.group>=0)groups[v.group].fault=true;v={};return 0; }
+       if(v.retiring){v.audibility=std::max(0.f,v.audibility-1.f/transitionSamples);}
+       else if(v.audibility<1)v.audibility=std::min(1.f,v.audibility+1.f/transitionSamples);
+@@ -925,6 +927,7 @@
+     alignas(16)float mixed[4];_mm_store_ps(mixed,input);
+     for(int i=0;i<N;++i){v[i]->firstSample=false;prepared[i]={mixed[i],env1};}
+     float filtered[N];networkBatch<N>(v,prepared,note,filtered);
++    if(capture)for(int i=0;i<N;++i)tap(mixed[i],filtered[i],filtered[i]*env1);
+     for(int i=0;i<N;++i)output[i]=finishVoice(*v[i],filtered[i]*env1,note);
+     return true;
+   }
+@@ -990,6 +993,7 @@
+     alignas(16)float mixed[4];_mm_store_ps(mixed,input);
+     for(int i=0;i<N;++i){v[i]->firstSample=false;prepared[i]={mixed[i],env1};}
+     float filtered[N];networkBatch<N>(v,prepared,note,filtered);
++    if(capture)for(int i=0;i<N;++i)tap(mixed[i],filtered[i],filtered[i]*env1);
+     for(int i=0;i<N;++i)output[i]=finishVoice(*v[i],filtered[i]*env1,note);
+     return true;
+   }
+@@ -1048,6 +1052,7 @@
+     alignas(16)float mixed[4];_mm_store_ps(mixed,input);
+     for(int i=0;i<N;++i){auto&m=*v[i];for(int o=0;o<2;++o){if(sourceKind[o])m.phase[o]=float(head[o][i]->phase[path]);m.topologyPhase[path][o]=m.phase[o];}m.masterWrapped=m.topologyWrapped[path]=wa[i];m.firstSample=false;prepared[i]={mixed[i],env1};}
+     float filtered[N];networkBatch<N>(v,prepared,note,filtered);
++    if(capture)for(int i=0;i<N;++i)tap(mixed[i],filtered[i],filtered[i]*env1);
+     for(int i=0;i<N;++i)output[i]=finishVoice(*v[i],filtered[i]*env1,note);
+     return true;
+   }
+@@ -1066,6 +1071,11 @@
+ 
+ public:
+   Engine(){resetDistortion();}
++  // Offline bake capture points (wavetable design §5.2a): oscillator mix,
++  // filter output, after the amp envelope, summed over voices. Null in the
++  // plugin: one predictable branch per voice sample, no arithmetic changed.
++  struct CaptureTap{float osc=0,filter=0,amp=0;};
++  CaptureTap*capture=nullptr;
+   void setAssets(const table::Bank* bank,const table::Document* users=nullptr,int owner=-1){unshareNotes();noteSharingNeedsSettle=true;rom=bank;document=users;documentOwner=owner;changed=true;}
+   unsigned assetOwners()const{unsigned mask=documentOwner<0?0:1u<<documentOwner;for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active)for(const auto&t:v.tables)mask|=t.owners();return mask|retireOwners()|topologyOwners();}
+   void reset(double rate) {
