@@ -20,7 +20,10 @@ struct Table {
   std::array<char,44> name{};
   std::vector<float> pcm;
   std::vector<Level> levels;
+  // Set by markLevels when band harmonics never rise; enables chooseBandNear's exact local search.
+  bool descending=false;
 };
+inline void markLevels(Table&t){t.descending=!t.levels.empty();for(size_t i=0;i+1<t.levels.size();++i)if(t.levels[i].harmonic<t.levels[i+1].harmonic)t.descending=false;}
 // Bank owns all memory for the complete experiment. Reader references are const;
 // lifetime extends beyond all voices/transitions. Never unload on the audio path.
 struct Bank {
@@ -41,6 +44,7 @@ struct Bank {
       for(auto&l:t.levels){l.length=u32();l.harmonic=u32();if(l.length<1||l.length>std::max(256,t.length)||l.harmonic>l.length/2)throw std::runtime_error("invalid BAND descriptor");
         l.samples.resize(size_t(t.frames)*l.length);f.read(reinterpret_cast<char*>(l.samples.data()),l.samples.size()*sizeof(float));}
       if(!f||t.levels.empty()||t.levels.back().harmonic!=0)throw std::runtime_error("incomplete prepared bank");
+      markLevels(t);
     }
     if(f.peek()!=EOF)throw std::runtime_error("trailing prepared bytes");
   }
@@ -70,6 +74,24 @@ P8_INLINE BandChoice chooseBand(const Table&t,double frequency,double sr,ReadSta
   for(size_t i=0;i+1<t.levels.size();++i){const auto&a=t.levels[i];if(a.harmonic>available)continue;
     return {&a,&t.levels[i+1],float(std::clamp(available/a.harmonic-1.,0.,1.))};}
   return {nullptr,&t.levels.back(),0};
+}
+// Same result as chooseBand bit for bit. With non-rising harmonics the qualifying levels
+// form a suffix, so the search starts at the previous choice (hint) instead of level 0;
+// blend is exactly 1 without the division once available>=2*harmonic.
+P8_INLINE BandChoice chooseBandNear(const Table&t,double frequency,double sr,int hint){
+  double available=frequency==0?1e300:.45*sr/std::abs(frequency);
+  if(!t.descending||!(available==available)||t.levels.size()<2)return chooseBand(t,frequency,sr);
+  const Level*L=t.levels.data();const int last=int(t.levels.size())-1;int k=std::clamp(hint,0,last);
+  while(k>0&&L[k-1].harmonic<=available)--k;
+  while(k<last&&L[k].harmonic>available)++k;
+  if(k==last)return {nullptr,&L[last],0};
+  const auto&a=L[k];
+  return {&a,&L[k+1],available>=2.0*a.harmonic?1.f:float(std::clamp(available/a.harmonic-1.,0.,1.))};
+}
+inline int bandIndex(const Table&t,const BandChoice&b){
+  auto*d=t.levels.data();auto n=t.levels.size();
+  if(!b.low||n==0||uintptr_t(b.low)<uintptr_t(d)||uintptr_t(b.low)>=uintptr_t(d+n))return 0;
+  return int(b.low-d)-(b.high?1:0);
 }
 struct Address {int a,b;float fraction;};
 P8_INLINE Address address(double wrapped,int length,ReadStats*s=nullptr){

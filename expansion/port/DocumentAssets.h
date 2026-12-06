@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Prepared USER data are owned and prepared only off render.
 #pragma once
+#include "ExpansionParameters.h"
 #include "TableReader.h"
 #include <memory>
 #include <string>
@@ -15,7 +16,7 @@ struct UserTable {
   std::string name;
   uint32_t sourceRate=0,transforms=0;
 };
-struct Document {std::array<std::shared_ptr<const UserTable>,UserSlots> slots{};};
+struct Document {std::array<std::shared_ptr<const UserTable>,UserSlots> slots{};std::array<uint8_t,MatrixSlots> matrixTargets{};};
 const Bank& factoryBank(); // Constructed before audio starts; never lazy-called by render.
 std::shared_ptr<const UserTable> prepareUser(std::vector<float> samples,int length,int frames,std::string name,uint32_t sourceRate=0,uint32_t transforms=0);
 }} // namespace xs::table

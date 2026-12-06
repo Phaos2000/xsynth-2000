@@ -65,7 +65,7 @@ inline HINSTANCE WINAPI fixtureLink(HWND, LPCWSTR operation, LPCWSTR target, LPC
 }
 inline bool contextProbeActive=false;
 inline void contextProbe(HWND owner){if(!owner||contextProbeActive)return;contextProbeActive=true;for(auto p:{POINT{50,90},POINT{350,90},POINT{280,245},POINT{540,245}})SendMessageW(owner,WM_RBUTTONUP,0,MAKELPARAM(p.x,p.y));contextProbeActive=false;}
-inline int WINAPI fixtureMessage(HWND,LPCWSTR,LPCWSTR,UINT){check(expectFileError,"Unexpected product error dialog");++fileErrors;return IDOK;}
+inline int WINAPI fixtureMessage(HWND,LPCWSTR text,LPCWSTR title,UINT){std::string detail;for(const wchar_t*part:{title,L": ",text})for(;part&&*part;++part)detail.push_back(*part<128?char(*part):'?');std::string message="Unexpected product error dialog: "+detail;check(expectFileError,message.c_str());++fileErrors;return IDOK;}
 inline BOOL WINAPI fixtureFile(LPOPENFILENAMEW file) {
   contextProbe(file->hwndOwner);
   if(dialogRun&&dialogRun->operation==2&&dialogRun->cancel)return FALSE;

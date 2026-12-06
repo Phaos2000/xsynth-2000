@@ -4,7 +4,7 @@
 #include <atomic>
 #include <mutex>
 namespace xs {
-struct StateMessage { State value=defaults(); uint64_t generation=0; bool preservePerformance=false; };
+struct StateMessage { State value=defaults(); uint64_t generation=0; bool preservePerformance=false,applyParameters=true; };
 class StateMailbox {
   std::array<StateMessage,3> buffers{};
   std::atomic<unsigned> middle{1};

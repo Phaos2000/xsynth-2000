@@ -86,6 +86,6 @@
   }
   template<int N>void networkBatch(Voice**v,const PreparedVoice*p,const Voice&note,float*out){
     if(!distortionControl.live()){plainNetworkBatch<N>(v,p,note,out);return;}
-    if(!distortionControl.place){PreparedVoice q[N];for(int i=0;i<N;++i)q[i]={distortedSample(*v[i],p[i].input),p[i].env1};plainNetworkBatch<N>(v,q,note,out);}
-    else {plainNetworkBatch<N>(v,p,note,out);for(int i=0;i<N;++i)out[i]=distortedSample(*v[i],out[i]);}
+    if(!distortionControl.place){PreparedVoice q[N];float in[N],shaped[N];for(int i=0;i<N;++i)in[i]=p[i].input;distortedBatch<N>(v,in,shaped);for(int i=0;i<N;++i)q[i]={shaped[i],p[i].env1};plainNetworkBatch<N>(v,q,note,out);}
+    else {float filtered[N];plainNetworkBatch<N>(v,p,note,filtered);distortedBatch<N>(v,filtered,out);}
   }

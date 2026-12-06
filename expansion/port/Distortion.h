@@ -5,12 +5,22 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <emmintrin.h>
 namespace xs::distortion {
 inline constexpr double Pi=3.14159265358979323846;
 enum Mode {Off,SoftClip,SineFold,Harmonic,RectifyDC,Sub,FeedbackFold,Comb,Wrap,Rate,Sculpt,ModeCount};
 inline constexpr const char* Names[]={"OFF","SOFT CLIP","SINE FOLD","HARMONIC","RECTIFY DC","SUB","FEEDBACK FOLD","COMB","WRAP","RATE","SCULPT"};
 inline double zap(double x){return std::abs(x)<1e-20?0:x;}
 inline double blend(double a,double b,double m){return m==0?a:m==1?b:a+(b-a)*m;}
+// CPU cut 2026-12-04: bounded-argument sine for the fold modes. Two-part pi
+// reduction and a degree-15 odd polynomial; absolute error below 1e-11
+// (about -220 dB), far below the float output resolution.
+inline double foldSin(double x){
+ const int n=_mm_cvtsd_si32(_mm_set_sd(x*0.31830988618379067154));
+ const double r=(x-n*3.141592653589793116)-n*1.2246467991473532e-16,z=r*r,z2=z*z,z4=z2*z2;
+ const double poly=(-1./6+z*(1./120))+z2*(-1./5040+z*(1./362880))+z4*((-1./39916800+z*(1./6227020800.))+z2*(-1./1307674368000.));
+ const double s=r+r*z*poly;return n&1?-s:s;
+}
 struct History {
  double previous=0,phase=0,held=0,dcX=0,dcY=0;int position=0;bool armed=false,negative=false;
  std::array<float,768> delay{};
@@ -52,12 +62,12 @@ inline double process(double input,const Configuration&p,History&s){
 
  switch(p.mode){
  case SoftClip:{double z=x*p.pre;y=z/std::sqrt(1+z*z);break;}
- case SineFold:y=std::sin(p.k*x);break;
- case Harmonic:{double u=std::clamp(x*(1+3*d),-1.,1.);double t3=4*u*u*u-3*u,t5=16*std::pow(u,5)-20*u*u*u+5*u;y=.5*t3+.5*t5;break;}
+ case SineFold:y=foldSin(p.k*x);break;
+ case Harmonic:{double u=std::clamp(x*(1+3*d),-1.,1.);double t3=4*u*u*u-3*u,u2=u*u,t5=16*(u2*u2*u)-20*u*u*u+5*u;y=.5*t3+.5*t5;break;}
  case RectifyDC:{double a=std::min(1.,2*color);y=color<.5?(1-a)*x+a*std::max(0.,x):(2-2*color)*std::max(0.,x)+(2*color-1)*std::abs(x);double q=y-s.dcX+p.dcPole*s.dcY;s.dcX=y;s.dcY=zap(q);y=q;break;}
  case Sub:if(x<-.015)s.armed=true;if(s.armed&&x>.015){s.negative=!s.negative;s.armed=false;}y=(s.negative?-1:1)*std::abs(x);break;
- case FeedbackFold:y=std::sin(p.k*x+.5*s.previous);s.previous=zap(y);break;
- case Comb:{double core=std::sin((1+5*d)*x+(.15+.65*d)*delayed(s,p.delay));s.delay[s.position]=float(zap(core));if(++s.position==768)s.position=0;
+ case FeedbackFold:y=foldSin(p.k*x+.5*s.previous);s.previous=zap(y);break;
+ case Comb:{double core=foldSin((1+5*d)*x+(.15+.65*d)*delayed(s,p.delay));s.delay[s.position]=float(zap(core));if(++s.position==768)s.position=0;
   // Explicit COMB-only 1Hz core-output DC removal; raw feedback is unchanged.
   double q=(1+p.combPole)*.5*(core-s.dcX)+p.combPole*s.dcY;s.dcX=core;s.dcY=zap(q);y=q;break;}
  case Wrap:{double z=x*p.pre;y=z-2*std::floor((z+1)/2);break;}

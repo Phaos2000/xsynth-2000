@@ -597,7 +597,7 @@ int main(int argc, char **argv) {
   test("Matrix all sources/destinations/slots/signs/summing/OFF/random", [] {
     for (int slot = 0; slot < 6; ++slot)
       for (int src = 0; src < 11; ++src)
-        for (int dest = 0; dest < xs::DestinationCount; ++dest)
+        for (int dest = 0; dest < xs::HistoricalDestinationCount; ++dest)
           for (double amount : {0., .5, 1.}) {
             xs::Engine e;
             fixture(e);

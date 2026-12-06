@@ -137,7 +137,8 @@ inline std::vector<uint8_t> exportPatch(const State &s) {
 }
 // Normal saves retain the exact201-value legacy representation.
 constexpr size_t StateBytes = 48 + PreDriveCount * 8;
-constexpr size_t ExtendedStateBytes = 48 + Count * 8;
+constexpr size_t ExtendedStateBytes = 48 + PreLfoFeaturesCount * 8;
+constexpr size_t LfoExtendedStateBytes = 48 + Count * 8;
 // V2 changes VCO pitch normalization; V3 migrates the modulation destination enumeration.
 // V1 ratio=2^(2*n); V2 ratio=.25*2^(4*n). Old n becomes .5+.5*n.
 inline int stateValueCount(const uint8_t* header) {

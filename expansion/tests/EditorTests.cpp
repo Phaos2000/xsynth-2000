@@ -42,15 +42,16 @@ void geometryChecks(const char* csvPath) {
  for(int i=0;i<7;++i){const auto&a=control(first[i]);const auto&b=control(second[i]);
   check(a.x+240==b.x&&a.y==b.y&&a.valueWidth==b.valueWidth,"EG knob templates differ");
   check(same(fieldBounds(a),fieldBounds(b),240)&&same(labelBounds(a),labelBounds(b),240),"EG field/label templates differ");}
- for(int id:std::initializer_list<int>{14,20,Voices,Unison,LfoPhase,LfoPolarity}){
+ for(int id:std::initializer_list<int>{14,20,Voices,Unison}){
   check(fieldBounds(control(id)).y+faceGrid::HeaderHeight==342,"Middle shared outer top drift");
   check(labelBounds(control(id)).y+faceGrid::HeaderHeight==328,"Middle shared label row drift");}
+ for(int id:std::initializer_list<int>{LfoClock,LfoPolarity,26,LfoPhase})check(control(id).y==330&&control(id).label[0],"LFO full-surface mode buttons/captions drift");
  for(int column=0;column<4;++column){int ids[]={8,Detune,Width,MasterTune};auto expected=moduleGrid::knob(704,4,column,moduleGrid::TopKnobs,ids[column],"");const auto &c=control(ids[column]);check(c.x==expected.x&&c.y==expected.y&&c.valueWidth==expected.valueWidth,"VOICE four-knob shared grid");}
  for(int column=0;column<2;++column){int ids[]={GlideMode,BendRange};auto expected=moduleGrid::pair(704,column,moduleGrid::LastSelectors,ids[column],"");const auto &c=control(ids[column]);check(c.x==expected.x&&c.y==expected.y&&c.w==expected.w,"VOICE lower paired grid");}
  check(control(Curve1).x*2+control(Curve1).w==688,"EG1 Curve is not centered on x=344");
  check(labelBounds(control(Curve1)).x*2+labelBounds(control(Curve1)).w==688,"EG1 Curve label not centered");
- for(int left:std::initializer_list<int>{26,LfoPhase,Voices}){
-  int right=left==26?LfoClock:left==LfoPhase?LfoPolarity:left==Curve2?Loop2:Unison;
+ for(int left:std::initializer_list<int>{Voices}){
+  int right=Unison;
   const auto&a=control(left);const auto&b=control(right);int origin=left==Voices?704:0;int width=left==Voices?288:224;
   check(a.x-origin==12&&origin+width-b.x-b.w==12&&b.x-a.x-a.w==12,"Paired margins or central gap drift");
   check(a.w==(moduleGrid::content(origin)-12)/2&&b.w==a.w&&a.y==b.y,"Paired selector geometry drift");
@@ -154,7 +155,7 @@ int main(int argc,char** argv) {
     SendMessageW(first,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(400,amountY));
     SendMessageW(first,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(420,amountY));
     SendMessageW(first,WM_LBUTTONUP,0,MAKELPARAM(420,amountY));
-    check(std::abs(state[amount]-.6)<1.e-10,"Bipolar amount did not drag horizontally");
+    check(std::abs(state[amount]-58./96)<1.e-10,"Pitch Amount horizontal drag did not select10 semitones");
     SendMessageW(first,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(400,amountY));
     check(state[amount]==.5,"Bipolar amount did not reset to zero");
     SendMessageW(first,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(252,93));

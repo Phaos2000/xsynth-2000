@@ -2,6 +2,7 @@
 #include "Editor.h"
 #include "Layout.h"
 #include "UiGeometry.h"
+#include "SelectorGeometry.h"
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -58,8 +59,8 @@ int main(){
    // Exact rendered label/readout glyph masks must match STEEL in fixed boxes.
    for(const auto &c:xs::mainControls)if(c.kind==xs::ControlKind::Knob){
     for(int kind=0;kind<2;++kind){
-     int x0=kind?c.x+15-c.valueWidth/2:c.x-35;
-     int y0=c.y+48+(kind?49:35),w=kind?c.valueWidth:100,h=kind?12:13;
+     auto bounds=kind?xs::fieldBounds(c):xs::labelBounds(c);
+     int x0=bounds.x,y0=bounds.y+48,w=bounds.w,h=bounds.h;
      uint32_t base=kind?0x7fd7d8:0xe2e2d4,ink=kind?p.readoutText:p.primaryText;
      for(int y=y0;y<y0+h;++y)for(int x=x0;x<x0+w;++x)if(x>=0 && x<xs::NativeWidth)
       check(((steel[y*xs::NativeWidth+x]&0xffffff)==base)==((image[y*xs::NativeWidth+x]&0xffffff)==ink),"Theme changed label/readout glyph geometry");

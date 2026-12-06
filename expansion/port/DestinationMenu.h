@@ -5,7 +5,8 @@
 namespace xs::destinationMenu {
 inline constexpr const char* Groups[]={"VCO1","XMOD","VCO2","Mixer","A","B","LFO","EG1 (VCA)","EG2","Voice"};
 inline constexpr int Group[]={0,0,0,2,2,2,1,3,4,4,6,6,7,7,7,8,8,8,
-  0,2,1,1,3,4,4,4,6,6,6,6,7,7,7,7,8,8,8,8,8,9,9,9,0,2,5,5};
+ 0,2,1,1,3,4,4,4,6,6,6,6,7,7,7,7,8,8,8,8,8,9,9,9,0,2,5,5,
+ 6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6};
 constexpr bool complete(){if(sizeof(Group)/sizeof(Group[0])!=DestinationCount)return false;for(int g:Group)if(g<0||g>=10)return false;return true;}
 static_assert(complete(),"Every destination requires a module category");
 inline constexpr int OffCommand=DestinationCount+1; // UI action; existing destination commands1..46 stay stable.

@@ -9,6 +9,7 @@
 #include "TableBatch.h"
 #include "TableHoldBatch.h"
 #include "PhaseWrap.h"
+#include "LfoMotion.h"
 #include "DiscreteDiagnostics.h"
 #include <emmintrin.h>
 #if defined(_MSC_VER)
@@ -17,9 +18,10 @@
 
 namespace xs {
 #ifndef XSYNTH_MEMBER_CAPACITY
-#define XSYNTH_MEMBER_CAPACITY 64
+#define XSYNTH_MEMBER_CAPACITY 32
 #endif
 class Engine : public LegacyEngine {
+  friend struct LfoFeatureProbe; // Focused test access; no public processing API.
   static constexpr int MemberCapacity=XSYNTH_MEMBER_CAPACITY;
   static_assert(MemberCapacity>=32&&MemberCapacity<=64&&MemberCapacity%16==0,"bounded member pool");
   struct BatchMask {
@@ -56,7 +58,7 @@ class Engine : public LegacyEngine {
     float tracking=1,tune=1,glideRate=1,audibility=1;
     bool retiring=false,firstSample=true;
     Envelope eg[2]{};
-    std::array<float,DestinationCount> mod{},stepTarget{},stepValue{},stepDelta{};
+    std::array<float,DestinationCount> mod{},modStep{},stepTarget{},stepValue{},stepDelta{};
     std::array<unsigned char,DestinationCount> stepRemaining{};
     bool modSmoothing=false;
     uint64_t controlDestinations=0;
@@ -64,7 +66,7 @@ class Engine : public LegacyEngine {
     float envelopeRate[2][3]{}, envelopeStep[2][3]{};
     float hz=0, targetHz=0, velocity=1, random=0;
     float damping=2, dampingStep=0;
-    int note=0, noteId=-1, control=0;
+    int note=0, noteId=-1, control=0, quiet=0;
     int group=-1,member=0,members=1;
     float detunePosition=0,spread=0;
     float cachedSpread=-1,cachedDetunePosition=-2,cachedDetuneRatio=1;
@@ -116,8 +118,12 @@ class Engine : public LegacyEngine {
   std::array<Route,12> activeRoutes{};
   int routeCount=0;
   uint64_t routeDestinations=0;
+  std::array<uint8_t,MatrixSlots> matrixTargets{};
   bool routesDirty=true, lfoRateRouted=false,lfoFeedbackMayExist=true;
   static constexpr uint64_t LfoFeedbackMask=(uint64_t(1)<<10)|(uint64_t(1)<<26)|(uint64_t(1)<<27);
+  static constexpr uint64_t LfoModifierMask=((uint64_t(1)<<DestinationCount)-1)^((uint64_t(1)<<LfoModifierDestinationFirst)-1);
+  std::array<float,16> lfoModifierFeedback{};
+  bool lfoModifierFeedbackMayExist=false;
   float preLimiterOutput=0;
   unsigned numericalFaults=0;
   float velocitySensitivity[2]{};
@@ -142,6 +148,24 @@ class Engine : public LegacyEngine {
     default:return phase<oscillator::pulseDuty(shape)?1.f:-1.f;
     }
   }
+  void refreshLfoModifierFeedback(){
+    if(!(routeDestinations&LfoModifierMask)&&!lfoModifierFeedbackMayExist)return;
+    // Four lanes per field group: each field keeps its own float sum in voice order, so the
+    // sums and the division are bit-identical to the scalar loop this replaces.
+    __m128 sum[4]{_mm_setzero_ps(),_mm_setzero_ps(),_mm_setzero_ps(),_mm_setzero_ps()};int count=0;bool pending=false;
+    const __m128i magnitude=_mm_set1_epi32(0x7fffffff);__m128i nonzero=_mm_setzero_si128();
+    for(int i=0;i<renderEnd();++i)if(auto&v=pool[i];v.active&&!v.retiring){
+      const auto&note=v.group>=0&&groups[v.group].noteShared?pool[v.group*groupSize]:v;++count;
+      const float*m=note.mod.data()+LfoModifierDestinationFirst;
+      for(int q=0;q<4;++q){auto x=_mm_loadu_ps(m+4*q);sum[q]=_mm_add_ps(sum[q],x);nonzero=_mm_or_si128(nonzero,_mm_and_si128(_mm_castps_si128(x),magnitude));}
+      pending|=(note.controlDestinations&LfoModifierMask)!=0;
+    }
+    if(count){auto c=_mm_set1_ps(float(count));for(int q=0;q<4;++q)sum[q]=_mm_div_ps(sum[q],c);}
+    for(int q=0;q<4;++q)_mm_storeu_ps(lfoModifierFeedback.data()+4*q,sum[q]);
+    pending|=_mm_movemask_epi8(_mm_cmpeq_epi32(nonzero,_mm_setzero_si128()))!=0xffff;
+    lfoModifierFeedbackMayExist=pending;
+  }
+  double effectiveLfoFeature(int lfo,int field)const{return std::clamp(state[lfoFeature(lfo,field)]+double(lfoModifierFeedback[lfo*4+field]),0.,1.);}
   static float analyticRendered(float phase,float delta,int wave,float shape,int renderer){
     if(renderer==2){phase=std::floor(oscillator::wrap(phase)*32)/32;if(wave==5)return phase<std::clamp(oscillator::pulseDuty(shape),1.f/32,31.f/32)?1.f:-1.f;}
     float sample=raw(phase,wave,shape);return renderer==1?oscillator::clean(phase,delta,wave,shape,sample):sample;
@@ -184,11 +208,37 @@ class Engine : public LegacyEngine {
     return sample;
   }
 
+  std::array<lfoMotion::Settings,4> lfoSettings{};
+  // CPU cut 2026-12-05: memo of lfoTime/lfoTimeBeats per LFO (pure function, bit-identical).
+  struct LfoTimeCache{double delayIn=0,fadeIn=0,sr=0;decltype(lfoMotion::Settings{}.delay) delayOut{},fadeOut{};decltype(lfoMotion::Settings{}.sync) sync{};bool valid=false;};
+  std::array<LfoTimeCache,4> lfoTimeCache{};
+  std::array<lfoMotion::Runtime,4> lfoMotionState{};
+  bool lfoFeaturesActive=false,lfoFeaturesRequireExpanded=false;
+  void updateLfoFeatures(int parameter=-1){
+    lfoFeaturesActive=false;lfoFeaturesRequireExpanded=false;
+    for(int l=0;l<4;++l){auto &c=lfoSettings[l];
+      bool all=parameter<LfoFeaturesFirst;
+      if(all||(parameter-LfoFeaturesFirst)/5==l){int field=all?-1:(parameter-LfoFeaturesFirst)%5;
+        if(all||field<2){
+          c.sync=state[lfoParam(l,4)]>=.5;c.beatStep=(tempoValid?tempo:eg2Tempo)/(60*sr);
+          if(all||field==0)c.delay=c.sync?lfoTimeBeats(state[lfoFeature(l,0)]):std::round(lfoTime(state[lfoFeature(l,0)],0)*sr);
+          if(all||field==1)c.fade=c.sync?lfoTimeBeats(state[lfoFeature(l,1)]):std::round(lfoTime(state[lfoFeature(l,1)],1)*sr);
+        }
+        if(all||field==2)c.skew=state[lfoFeature(l,2)];
+        if(all||field==3)c.start=state[lfoFeature(l,3)]==1?0:state[lfoFeature(l,3)];
+        if(all||field==4){int finite=discrete(lfoFeature(l,4),state[lfoFeature(l,4)]),limit=finite?(1<<(finite-1)):0;if(c.cycles!=limit){lfoMotionState[l].travel=0;lfoMotionState[l].fired=false;}c.cycles=limit;}
+        c.enabled=c.delay!=0||c.fade!=0||c.skew!=.5||c.start!=0||c.cycles!=0;
+      }
+      lfoFeaturesActive|=c.enabled;
+      lfoFeaturesRequireExpanded|=c.delay!=0||c.fade!=0||c.skew!=.5||c.cycles!=0||(c.start!=0&&discrete(lfoParam(l,5),state[lfoParam(l,5)])==1);
+    }
+  }
   void classify() {
     expansionBits=0;
     for(int i=36;i<PreWavetableCount;++i) if(i!=Detune && state[i]!=extraDefault(i))expansionBits=1;
     for(int o=0;o<2;++o)if(state[oscParam(o,0)]!=0||state[RasterFirst+o]>=.5)expansionBits=1;
     if(state[VcfRoute]!=0||(state[Eg2Sync]!=0&&state[Loop2]!=0)||state[DistMode]!=0||state[VoicesExtension]!=0)expansionBits=1;
+    if(lfoFeaturesRequireExpanded)expansionBits=1;
     expanded=expansionBits!=0;
   }
   int highest() const { for(int n=96;n>=21;--n)if(held[n])return n; return 0; }
@@ -211,6 +261,7 @@ class Engine : public LegacyEngine {
     }
     for(int l=1;l<4;++l)if(discrete(lfoParam(l,5),state[lfoParam(l,5)])==1){extraLfos[l-1].lfoPos=0;extraLfos[l-1].lfoPhaseAccumulator=0;}
     if(effectivePhase==1 || (effectivePhase<0&&discrete(LfoPhase,state[LfoPhase])==1)){lfoPos=0;lfoPhaseAccumulator=0;}
+    if(lfoFeaturesActive||(routeDestinations&LfoModifierMask)||lfoModifierFeedbackMayExist)for(int l=0;l<4;++l){auto &c=lfoSettings[l];if(c.cycles||(l?discrete(lfoParam(l,5),state[lfoParam(l,5)])==1:effectivePhase==1||(effectivePhase<0&&discrete(LfoPhase,state[LfoPhase])==1))){auto &r=lfoMotionState[l];r.age=0;r.beatAge=0;r.onset=true;r.travel=0;r.fired=true;double start=effectiveLfoFeature(l,3);start=start==1?0:start;if(l){extraLfos[l-1].lfoPhaseAccumulator=start;extraLfos[l-1].lfoPos=float(start-std::floor(start));}else{lfoPhaseAccumulator=start;lfoPos=float(start-std::floor(start));}}}
   }
   static void release(Voice &v) {
     v.gate=false;
@@ -299,7 +350,7 @@ class Engine : public LegacyEngine {
         int id=matrixId(i),source=effectiveSource(state,i);
         float amount=float(state[id+2]*2-1);
         if(source && amount!=0) {
-          int destination=renderDestination(state,routeDestination(state,i));
+          int destination=renderDestination(state,effectiveRouteDestination(routeDestination(state,i),matrixTargets[i]));
           activeRoutes[routeCount++]={source,destination,amount};
           routeDestinations|=uint64_t(1)<<destination;
           if(destination==10)lfoRateRouted=true;
@@ -307,6 +358,7 @@ class Engine : public LegacyEngine {
       }
       matrixActive=routeCount!=0;routesDirty=false;
       if(routeDestinations&LfoFeedbackMask)lfoFeedbackMayExist=true;
+      if(routeDestinations&LfoModifierMask)lfoModifierFeedbackMayExist=true;
     }
     for(int l=1;l<4;++l)extraLfoRates[l-1]=float(physical(4,state[lfoParam(l,0)]));
     sampleControl=matrixActive||p[5]!=0||p[6]!=0;for(int l=1;l<4;++l)sampleControl|=state[lfoParam(l,1)]!=0||state[lfoParam(l,2)]!=0;
@@ -335,12 +387,15 @@ class Engine : public LegacyEngine {
         noteSharingSafe=false; // Keep outgoing retirement/topology eligibility unchanged.
         bool waveChoice=d==18||d==19;
         sharedWaveControls|=waveChoice;
-        bool commonDiscrete=waveChoice||d==20||d==22||d==27;
+        bool commonDiscrete=waveChoice||d==20||d==22||d==23||d==24||d==27;
 #ifdef XSYNTH_DISCRETE_DIAGNOSTICS
         commonDiscrete=commonDiscrete&&discreteModulationEnabled;
 #endif
         sharedDiscreteControls|=commonDiscrete;
-        if(d!=21&&!commonDiscrete)liveNoteSharingSafe=false;
+        // CPU cut 2026-12-05: keytrack, LFO phase and EG curve/loop are leader
+        // note state that followers already read from the leader or copy on unshare.
+        bool leaderNoteState=d==25||d==26||d==33||d==37||d==38;
+        if(d!=21&&!commonDiscrete&&!leaderNoteState)liveNoteSharingSafe=false;
       }
     }
     changed=false;
@@ -371,7 +426,7 @@ class Engine : public LegacyEngine {
  int lfoKind=index?discrete(lfoParam(index,3),state[lfoParam(index,3)]):this->lfoKind;
  int randomKind=index?discrete(lfoParam(index,7),state[lfoParam(index,7)]):this->randomKind;
  float rateValue=index?extraLfoRates[index-1]:p[4];
- auto valueFor=[&](int field){return state[lfoParam(index,field)];};
+    auto valueFor=[&](int field){return field<4?effectiveLfoFeature(index,field):state[lfoParam(index,field)];};
     float previous=lfoPos;
     double duration=divisionBeats(valueFor(8));
     float rateMod=0,phaseMod=0,polarityMod=0;int count=0;
@@ -394,7 +449,7 @@ class Engine : public LegacyEngine {
     if(index){rateMod=phaseMod=polarityMod=0;count=0;}
     if(count){rateMod/=count;phaseMod/=count;polarityMod/=count;}
     lfoFactor=rateMod!=0?std::exp2(std::clamp(rateMod,-4.f,4.f)*4):1.f;
-    int phase=stableChoice(float(valueFor(5))+phaseMod,2,effectivePhase);
+    int phase=lfoSettings[index].cycles?1:stableChoice(float(valueFor(5))+phaseMod,2,effectivePhase);
     int polarity=stableChoice(float(valueFor(6))+polarityMod,1,effectivePolarity);
     bool phaseEdit=effectivePhase>=0&&phase!=effectivePhase;
     if(phase!=effectivePhase){effectivePhase=phase;hostAnchor=true;}
@@ -405,7 +460,7 @@ class Engine : public LegacyEngine {
       if(phaseEdit){previousLfoPhase=lfoPhaseAccumulator;phaseMix.reset(0);phaseMix.select(1,transitionSamples);}
       double cycles=valueFor(4)>=.5?beat/duration:beat*60/tempo*rateValue;
       lfoPhaseAccumulator=cycles;hostAnchor=false;
-    } else if(!host||playing)lfoPhaseAccumulator+=rate*lfoFactor/sr;
+    } else if((!host||playing)&&(!lfoSettings[index].cycles||(lfoMotionState[index].fired&&lfoMotionState[index].travel<lfoSettings[index].cycles-1.e-10)))lfoPhaseAccumulator+=rate*lfoFactor/sr;
     // Accumulate frequency, never multiply absolute song position by changing
     // modulation. Double precision prevents slow-rate phase quantization.
     double cycles=lfoPhaseAccumulator;
@@ -415,15 +470,28 @@ class Engine : public LegacyEngine {
       uint32_t cycle=uint32_t(int64_t(std::floor(std::clamp(cycles,-1.e12,1.e12))));
       randomA=hash(cycle+uint32_t(index)*0x9e3779b9u);randomB=hash(cycle+1+uint32_t(index)*0x9e3779b9u);
     } else if(lfoPos<previous){randomA=randomB;randomSeed^=randomSeed<<13;randomSeed^=randomSeed>>17;randomSeed^=randomSeed<<5;randomB=float(randomSeed>>8)*(2.f/16777216.f)-1.f;}
-    float value=randomKind==1?randomA:randomKind==2?randomA+(randomB-randomA)*lfoPos*lfoPos*(3-2*lfoPos):raw(lfoPos,lfoKind,.25f);
+    auto motion=lfoSettings[index];auto &motionState=lfoMotionState[index];
+    if((routeDestinations&(uint64_t(0xf)<<(LfoModifierDestinationFirst+index*4)))||lfoModifierFeedbackMayExist){
+      double delay=valueFor(0),fade=valueFor(1);auto&tc=lfoTimeCache[index];if(!tc.valid||tc.delayIn!=delay||tc.fadeIn!=fade||tc.sync!=motion.sync||tc.sr!=sr){tc.delayOut=motion.sync?lfoTimeBeats(delay):std::round(lfoTime(delay,0)*sr);tc.fadeOut=motion.sync?lfoTimeBeats(fade):std::round(lfoTime(fade,1)*sr);tc.delayIn=delay;tc.fadeIn=fade;tc.sync=motion.sync;tc.sr=sr;tc.valid=true;}motion.delay=tc.delayOut;motion.fade=tc.fadeOut;motion.skew=valueFor(2);double start=valueFor(3);motion.start=start==1?0:start;
+      motion.enabled=motion.delay!=0||motion.fade!=0||motion.skew!=.5||motion.start!=0||motion.cycles!=0;
+    }
+    bool motionActive=lfoFeaturesActive||(routeDestinations&LfoModifierMask)||lfoModifierFeedbackMayExist;float shapePos=motionActive&&motion.skew!=.5?lfoMotion::warp(lfoPos,motion.skew):lfoPos;
+    float value=randomKind==1?randomA:randomKind==2?randomA+(randomB-randomA)*shapePos*shapePos*(3-2*shapePos):raw(shapePos,lfoKind,.25f);
     if(phaseMix.remaining){
       previousLfoPhase+=rate*lfoFactor/sr;
       // Only phase-mode edits crossfade signals; ordinary continuous modulation
       // remains sample-clocked without added smoothing/timing lag.
-      float previousValue=randomKind?value:raw(float(previousLfoPhase-std::floor(previousLfoPhase)),lfoKind,.25f);
+      float previousValue=randomKind?value:raw(motionActive&&motion.skew!=.5?lfoMotion::warp(float(previousLfoPhase-std::floor(previousLfoPhase)),motion.skew):float(previousLfoPhase-std::floor(previousLfoPhase)),lfoKind,.25f);
       value=phaseMix.weights[0]*previousValue+phaseMix.weights[1]*value;phaseMix.advance();
     }
-    return value*polarityMix.weights[0]+(value+1)*.5f*polarityMix.weights[1];
+    float output=value*polarityMix.weights[0]+(value+1)*.5f*polarityMix.weights[1];
+    if(motionActive&&motion.enabled){
+      float gain=lfoMotion::gain(motion,motionState);
+      if(motion.cycles){if(!motionState.fired||motionState.travel>=motion.cycles-1.e-10)gain=0;else motionState.travel+=rate*lfoFactor/sr;}
+      if(motion.delay||motion.fade){if(motion.sync){if(!host||playing)motionState.beatAge+=motion.beatStep;}else ++motionState.age;}
+      output*=gain;
+    }
+    return output;
   }
   float envelopeLegacy(Voice &v,int index,int forcedLoop=-1) {
     auto &e=v.eg[index]; int offset=index?15:9;
@@ -460,6 +528,32 @@ class Engine : public LegacyEngine {
     return envelopeLegacy(v,index);
   }
   void control(Voice&v,float lfoSample){controlBase(v,lfoSample);secondaryControl(v);}
+  // CPU cut 2026-12-04: with matrix routes active the full control evaluation
+  // runs on the existing eight-sample ticks only; between ticks every routed
+  // destination moves linearly toward the value computed at the tick. Pitch,
+  // envelope-rate and filter coefficients use their existing eight-sample
+  // linear steps. Step tails, first samples, route removal and prepare
+  // generation changes keep the per-sample evaluation.
+#ifndef XSYNTH_CONTROL_RATE_DEFAULT
+#define XSYNTH_CONTROL_RATE_DEFAULT false
+#endif
+  bool controlRateMatrix=XSYNTH_CONTROL_RATE_DEFAULT;
+  void controlTick(Voice&v){
+    if(v.control==0||v.modSmoothing){control(v,lfoValue);return;}
+    if(!sampleControl)return;
+    if(controlRateMatrix&&matrixActive&&!v.firstSample&&v.choicesGeneration==choicesGeneration&&v.controlDestinations==routeDestinations){
+      uint64_t bits=routeDestinations;
+      while(bits){
+#if defined(_MSC_VER)
+        unsigned long i;_BitScanForward64(&i,bits);
+#else
+        int i=__builtin_ctzll(bits);
+#endif
+        bits&=bits-1;v.mod[i]+=v.modStep[i];}
+      return;
+    }
+    control(v,lfoValue);
+  }
   void controlBase(Voice &v,float lfoSample) {
     XS_DISCRETE_COUNT(0,1);
     // Global table-position routes require sample-rate position evaluation, but do not
@@ -486,6 +580,18 @@ class Engine : public LegacyEngine {
       float s0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],s1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
       if(!filterLfoActive&&v.egFilter[0]==0&&v.egFilter[1]==0&&v.hz==v.targetHz&&v.cachedCutoff>=0)updateFilterSteps(v,v.cachedCutoff,0);
       else updateFilterControl(v,lfoSample,v.mod,float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
+      return;
+    }
+    // CPU cut 2026-12-05: no matrix routes and no step tails. Between full
+    // evaluations of the same prepare generation every value below except the
+    // filter control is constant (choices, curves, depths, rates; pitch and
+    // envelope-rate steps are zero), so only the filter recursion runs.
+    // Bit-identical; any prepare() changes the generation and forces the full path.
+    if(routeCount==0&&v.controlDestinations==0&&v.control&&!v.firstSample&&v.choicesGeneration==choicesGeneration){
+      static const std::array<float,DestinationCount> none{};
+      v.modSmoothing=false;
+      float s0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],s1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
+      updateFilterControl(v,lfoSample,none,float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
       return;
     }
     std::array<float,DestinationCount> destinations{},continuous{};
@@ -517,8 +623,19 @@ class Engine : public LegacyEngine {
       if(v.stepRemaining[i]){v.stepValue[i]+=v.stepDelta[i];if(!--v.stepRemaining[i])v.stepValue[i]=v.stepTarget[i];}
       v.modSmoothing|=v.stepRemaining[i]!=0;
       destinations[i]=std::clamp(continuous[i]+v.stepValue[i],-4.f,4.f);
-      v.mod[i]=destinations[i];
+      if(!controlRateMatrix)v.mod[i]=destinations[i];
       if(v.stepRemaining[i]||v.stepValue[i]!=0||v.stepTarget[i]!=0)v.controlDestinations|=bit;
+    }
+    const bool ramp=controlRateMatrix&&matrixActive&&v.control==0&&!v.firstSample&&!v.modSmoothing&&v.controlDestinations==routeDestinations;
+    if(controlRateMatrix){uint64_t bits=choiceInputs;
+      while(bits){
+#if defined(_MSC_VER)
+        unsigned long i;_BitScanForward64(&i,bits);
+#else
+        int i=__builtin_ctzll(bits);
+#endif
+        bits&=bits-1;
+        if(ramp){v.modStep[i]=(destinations[i]-v.mod[i])*.125f;v.mod[i]+=v.modStep[i];}else{v.mod[i]=destinations[i];v.modStep[i]=0;}}
     }
     auto n=[&](int id,int destination){return std::clamp(float(state[id])+destinations[destination],0.f,1.f);};
     // Retain the original ordered routing/step tails
@@ -596,10 +713,10 @@ class Engine : public LegacyEngine {
     for(int e=0;e<2;++e){
       float modulation=destinations[e?3:0];
       float ratio=tuneBend*p[e?2:0]*(modulation!=0?std::exp2(modulation*4):1.f)*v.tune;
-      if(sampleControl){v.pitchRatio[e]=ratio;v.pitchStep[e]=0;}else v.pitchStep[e]=(ratio-v.pitchRatio[e])*.125f;
+      if(sampleControl&&!ramp){v.pitchRatio[e]=ratio;v.pitchStep[e]=0;}else v.pitchStep[e]=(ratio-v.pitchRatio[e])*.125f;
       for(int j=0;j<3;++j){float amount=destinations[(e?15:12)+j];
         float rate=std::clamp(baseRates[e][j]*(amount!=0?std::exp2(-4*amount):1.f),0.f,1.f);
-        if(sampleControl){v.envelopeRate[e][j]=rate;v.envelopeStep[e][j]=0;}else v.envelopeStep[e][j]=(rate-v.envelopeRate[e][j])*.125f;
+        if(sampleControl&&!ramp){v.envelopeRate[e][j]=rate;v.envelopeStep[e][j]=0;}else v.envelopeStep[e][j]=(rate-v.envelopeRate[e][j])*.125f;
       }
     }
     updateFilterControl(v,lfoSample,destinations,source[2],source[3]);
@@ -633,20 +750,39 @@ class Engine : public LegacyEngine {
     const Voice&coefficient=shared?*shared:v;
     if(v.types.target<0)v.types.reset(filterKind);
     if(v.slope.target<0)v.slope.reset(filterStages-1);
-    int stages=v.slope.remaining?2:v.slope.target+1;
+    // CPU cut 2026-12-05: a shared follower uses the leader's type/slope blend,
+    // which equals its own unshared blend (same note-level inputs each sample).
+    const auto&types=coefficient.types.target<0?v.types:coefficient.types;
+    const auto&slope=coefficient.slope.target<0?v.slope:coefficient.slope;
+    int stages=slope.remaining?2:slope.target+1;
     float highInput=input;
     float highFirst=0;
     double alpha=coefficient.resonanceStrength>0?highcut::radialAlpha(coefficient.highG,coefficient.resonanceStrength):0;
     for(int i=0;i<stages;++i){float outputs[4]{};
       float damping=coefficient.damping;
-      if(coefficient.resonanceStrength>0&&i==0&&stages==2){float firstWeight=v.slope.remaining?v.slope.weights[0]:0;damping=std::max(.005f,damping)*(1-firstWeight)+damping*firstWeight;}
+      if(coefficient.resonanceStrength>0&&i==0&&stages==2){float firstWeight=slope.remaining?slope.weights[0]:0;damping=std::max(.005f,damping)*(1-firstWeight)+damping*firstWeight;}
       highcut::stage(highInput,coefficient.highG,damping,v.highFilter+2*i,outputs);
       if(alpha>0)highcut::radialState(v.highFilter+2*i,alpha);highInput=0;
-      if(!v.types.remaining)highInput=outputs[v.types.target];else for(int j=0;j<4;++j)highInput+=outputs[j]*v.types.weights[j];if(i==0)highFirst=highInput;}
-    float highPath=v.slope.remaining?highFirst*v.slope.weights[0]+highInput*v.slope.weights[1]:highInput;
+      if(!types.remaining)highInput=outputs[types.target];else for(int j=0;j<4;++j)highInput+=outputs[j]*types.weights[j];if(i==0)highFirst=highInput;}
+    float highPath=slope.remaining?highFirst*slope.weights[0]+highInput*slope.weights[1]:highInput;
     return highPath;
   }
 
+  // Tail stopping: a released member ends early once its amplitude envelope
+  // (EG1, release only falls toward 0 and has no loop) is below -80 dB and
+  // its own output has stayed below -100 dBFS for 2048 samples (43 ms at
+  // 48 kHz, longer than half a period of anything at or above 12 Hz).
+  // Only main-pool, non-retiring members outside a topology hand-off.
+  static constexpr float tailEnvelope=1.e-4f,tailLevel=1.e-5f;
+  static constexpr int tailHold=2048;
+  bool tailStopping=true;
+  void tailCheck(Voice&v,float weighted,const Voice&note){
+    if(!tailStopping||v.gate||v.retiring||topologyTailRemaining||&v<pool.data()||&v>=pool.data()+MemberCapacity){v.quiet=0;return;}
+    if(note.eg[0].stage==2&&note.eg[0].value<tailEnvelope&&std::abs(weighted)<tailLevel){if(v.quiet<tailHold)++v.quiet;}else v.quiet=0;
+    if(v.quiet>=tailHold&&!(v.group>=0&&groups[v.group].noteShared))v={};
+  }
+  bool groupQuiet(int g)const{if(!tailStopping)return false;bool any=false;
+    for(int m=0;m<groupSize;++m){const auto&v=pool[g*groupSize+m];if(!v.active)continue;if(v.quiet<tailHold)return false;any=true;}return any;}
   struct PreparedVoice {float input=0,env1=0;};
   float finishVoice(Voice&v,float sample,const Voice&note){
       if(!std::isfinite(sample)) { ++numericalFaults;if(v.group>=0)groups[v.group].fault=true;v={};return 0; }
@@ -654,6 +790,7 @@ class Engine : public LegacyEngine {
       else if(v.audibility<1)v.audibility=std::min(1.f,v.audibility+1.f/transitionSamples);
     float weighted=sample*v.audibility;
     if(v.handoffRemaining){float t=float(v.handoffTotal-v.handoffRemaining)/std::max(1,v.handoffTotal-1);weighted*=handoffIn(t);--v.handoffRemaining;}
+    tailCheck(v,weighted,note);if(!v.active)return weighted;
     if((v.retiring&&v.audibility==0)||(!v.gate&&note.eg[0].value<1.e-6f)){if(v.group>=0&&groups[v.group].noteShared)groups[v.group].noteFinished=true;else v={};}
     return weighted;
   }
@@ -666,7 +803,7 @@ class Engine : public LegacyEngine {
       if(!shared&&v.group>=0&&groups[v.group].noteShared&&sharedDirectionControl)groups[v.group].topologyDominant=topologyDominant(v);
       if(shared&&sharedDirectionControl){adoptSharedTopology(v,*shared);v.resonanceStrength=shared->resonanceStrength;v.resonanceStep=shared->resonanceStep;}
       if(!shared){v.hz=v.glide?v.hz+v.glideRate*(v.targetHz-v.hz):v.targetHz;
-      if(sampleControl||v.modSmoothing||v.control==0)control(v,lfoValue);
+      controlTick(v);
       for(int o=0;o<2;++o){v.waves[o].advance();v.engines[o].advance();}
       v.cross.advance();v.topology.advance();v.mix.advance();v.types.advance();v.slope.advance();advanceSecondary(v);
       for(int e=0;e<2;++e) {
@@ -732,6 +869,7 @@ class Engine : public LegacyEngine {
       else if(v.audibility<1)v.audibility=std::min(1.f,v.audibility+1.f/transitionSamples);
     float weighted=sample*v.audibility;
     if(v.handoffRemaining){float t=float(v.handoffTotal-v.handoffRemaining)/std::max(1,v.handoffTotal-1);weighted*=handoffIn(t);--v.handoffRemaining;}
+    tailCheck(v,weighted,note);if(!v.active)return weighted;
     if((v.retiring&&v.audibility==0)||(!v.gate&&note.eg[0].value<1.e-6f)){if(v.group>=0&&groups[v.group].noteShared)groups[v.group].noteFinished=true;else v={};}
     return weighted;
   }
@@ -843,11 +981,11 @@ class Engine : public LegacyEngine {
   }
 
   bool fullBatchReady(int first,const Voice&note)const{
-    if(!note.active||note.topology.target<0||note.types.target<0||note.slope.target<0||note.mix.target<0)return false;
+    if(!note.active||note.topology.target<0||note.types.target<0||note.slope.target<0||note.mix.target<0||note.types.remaining||note.slope.remaining)return false;
     // A removed Wave route can start its final signal crossfade on the next
     // control evaluation. Keep the scalar leader for that sample and until
     // its wave/engine blends settle, including after the route flag clears.
-    if(note.controlDestinations&((uint64_t(1)<<18)|(uint64_t(1)<<19)))return false;
+    if(note.controlDestinations&((uint64_t(1)<<18)|(uint64_t(1)<<19)|(uint64_t(1)<<23)|(uint64_t(1)<<24)))return false;
     for(int o=0;o<2;++o)if(note.waves[o].remaining||note.engines[o].remaining)return false;
     // Preserve the scalar leader's fault recovery if its histories are outside
     // a conservative, finite operating region. This never truncates a tail or
@@ -866,7 +1004,7 @@ class Engine : public LegacyEngine {
   void advanceSharedNote(Voice&v){
     if(sharedDirectionControl&&v.group>=0)groups[v.group].topologyDominant=topologyDominant(v);
     v.hz=v.glide?v.hz+v.glideRate*(v.targetHz-v.hz):v.targetHz;
-    if(sampleControl||v.modSmoothing||v.control==0)control(v,lfoValue);
+    controlTick(v);
     for(int o=0;o<2;++o){v.waves[o].advance();v.engines[o].advance();}
     v.cross.advance();v.topology.advance();v.mix.advance();v.types.advance();v.slope.advance();advanceSecondary(v);
     for(int e=0;e<2;++e){v.pitchRatio[e]+=v.pitchStep[e];for(int j=0;j<3;++j)v.envelopeRate[e][j]+=v.envelopeStep[e][j];}
@@ -882,7 +1020,7 @@ class Engine : public LegacyEngine {
     // accepted that generation's immutable selection. No field-by-field
     // selection comparison or follower mode comparison is needed per sample.
     if constexpr(!Ready){if(!note.active)return false;for(int o=0;o<2;++o)if(sourceKind[o]&&!sourceSelection[o].data)return false;}
-    int path=note.topology.target;if constexpr(!Ready){if(path<0||note.types.target<0||note.slope.target<0||note.mix.target<0)return false;}
+    int path=note.topology.target;if constexpr(!Ready){if(path<0||note.types.target<0||note.slope.target<0||note.mix.target<0||note.types.remaining||note.slope.remaining)return false;}
     Voice*v[N];table::Oscillator::Head*head[2][N];PreparedVoice prepared[N];
     for(int i=0;i<N;++i){v[i]=&pool[first+i];auto&m=*v[i];if constexpr(!Ready){if(!m.active||m.group!=note.group)return false;}
       for(int o=0;o<2;++o){auto&r=m.tables[o];auto&leader=note.tables[o];
@@ -954,7 +1092,7 @@ class Engine : public LegacyEngine {
     // accepted that generation's immutable selection. No field-by-field
     // selection comparison or follower mode comparison is needed per sample.
     if constexpr(!Ready){if(!note.active)return false;for(int o=0;o<2;++o)if(sourceKind[o]&&!sourceSelection[o].data)return false;}
-    int path=note.topology.target;if constexpr(!Ready){if(path<0||note.types.target<0||note.slope.target<0||note.mix.target<0)return false;}
+    int path=note.topology.target;if constexpr(!Ready){if(path<0||note.types.target<0||note.slope.target<0||note.mix.target<0||note.types.remaining||note.slope.remaining)return false;}
     Voice*v[N];table::Oscillator::Head*head[2][N];PreparedVoice prepared[N];
     for(int i=0;i<N;++i){v[i]=&pool[first+i];auto&m=*v[i];if constexpr(!Ready){if(!m.active||m.group!=note.group)return false;}
       for(int o=0;o<2;++o){auto&r=m.tables[o];if constexpr(!Ready){if(!r.ready||r.active||m.tableGeneration[o]!=sourceSelectionGeneration)return false;}head[o][i]=&r.current;}
@@ -1023,7 +1161,7 @@ class Engine : public LegacyEngine {
     // accepted that generation's immutable selection. No field-by-field
     // selection comparison or follower mode comparison is needed per sample.
     if constexpr(!Ready){if(!note.active)return false;for(int o=0;o<2;++o)if(sourceKind[o]&&!sourceSelection[o].data)return false;}
-    int path=note.topology.target;if constexpr(!Ready){if(path<0||note.types.target<0||note.slope.target<0||note.mix.target<0)return false;}
+    int path=note.topology.target;if constexpr(!Ready){if(path<0||note.types.target<0||note.slope.target<0||note.mix.target<0||note.types.remaining||note.slope.remaining)return false;}
     Voice*v[N];table::Oscillator::Head*head[2][N];PreparedVoice prepared[N];
     for(int i=0;i<N;++i){v[i]=&pool[first+i];auto&m=*v[i];if constexpr(!Ready){if(!m.active||m.group!=note.group)return false;}
       for(int o=0;o<2;++o){auto&r=m.tables[o];auto&leader=note.tables[o];
@@ -1098,7 +1236,8 @@ class Engine : public LegacyEngine {
 
 public:
   Engine(){resetDistortion();}
-  void setAssets(const table::Bank* bank,const table::Document* users=nullptr,int owner=-1){unshareNotes();noteSharingNeedsSettle=true;rom=bank;document=users;documentOwner=owner;changed=true;}
+  void setAssets(const table::Bank* bank,const table::Document* users=nullptr,int owner=-1){unshareNotes();noteSharingNeedsSettle=true;rom=bank;document=users;documentOwner=owner;matrixTargets=users?users->matrixTargets:std::array<uint8_t,MatrixSlots>{};changed=true;routesDirty=true;}
+  void setMatrixTargets(const std::array<uint8_t,MatrixSlots>&targets){if(matrixTargets==targets)return;matrixTargets=targets;changed=true;routesDirty=true;}
   unsigned assetOwners()const{unsigned mask=documentOwner<0?0:1u<<documentOwner;for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active)for(const auto&t:v.tables)mask|=t.owners();return mask|retireOwners()|topologyOwners();}
   void reset(double rate) {
     LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;
@@ -1107,13 +1246,15 @@ public:
     resetWidth();topologyFromLeft=topologyFromRight=0;topologyTailRemaining=topologyTailTotal=0;topologyPending=false;topologyEpoch=0;topologyIncomingWeight=1;topologyExtraRenders=0;topologyRetained.fill(-1);topologyRetainedOld.fill(-1);
     for(auto&r:retirePool)r.count=0;batchSaturated=false;steals=retireOverflows=0;
     sustainDown=sostenutoDown=false;state[Sustain]=state[Sostenuto]=0;
-    extraLfos={};firstLfoSeed=0x4c464f31;lfoValues={};for(int l=0;l<3;++l)extraLfos[l].seed+=l*0x9e3779b9u;
+    lfoMotionState={};updateLfoFeatures();extraLfos={};firstLfoSeed=0x4c464f31;lfoValues={};for(int l=0;l<3;++l)extraLfos[l].seed+=l*0x9e3779b9u;
     pool={};poolEnd=0;retirementLaneFrames=0;groups={};intents={};groupLive=state[Unison]>0;groupSize=groupLive?0:1;groupLimit=8;topologyRemaining=0;topologyFrom=lastPreOutput=0;held={}; velocities={}; key=0; serial=0; seed=0x7853796e;numericalFaults=0;
     lfoPos=0;lfoPhaseAccumulator=previousLfoPhase=0;expandedLive=false;forceExpanded=false;previousSync=state[27]>=.5;previousSlope=state[28]>=.5;hostAnchor=true;effectivePhase=effectivePolarity=-1;polarityMix={};phaseMix={};transitionSamples=std::max(1,int(sr*.002)); lastHz=0; randomA=0; randomB=0;lfoTick=0;lfoIncrement=lfoIncrementStep=0; changed=true;coefficients=(1u<<24)-1;tuningDirty=true;routesDirty=true;noteSharingNeedsSettle=true;classify();
   }
   void set(int id,double value) {
     if(id<0 || id>=Count || id==AllNotesOff || id==AllSoundsOff || !valid(value))return;
     value=stepped(id,value);
+    if(id>=LfoFeaturesFirst){if(state[id]!=value){bool active=lfoFeaturesRequireExpanded;state[id]=value;updateLfoFeatures(id);if(active!=lfoFeaturesRequireExpanded)classify();}return;}
+    if(lfoBase(id)==LfoPhase&&state[lfoFeature(lfoOwner(id),4)]!=0){state[lfoFeature(lfoOwner(id),4)]=0;updateLfoFeatures();classify();}
     if(id==DriveExtension){if(state[id]!=value){state[id]=value;requestDistortion();classify();}return;}
     if(id==VoicesExtension){if(state[id]!=value){state[id]=value;changed=true;classify();}return;}
     if(id==Voices&&state[VoicesExtension]!=0){state[VoicesExtension]=0;changed=true;classify();}
@@ -1140,7 +1281,7 @@ public:
       previousSync=state[27]>=.5;previousSlope=state[28]>=.5;forceExpanded=true;
     }
     if(stepsFor(id)>0&&id!=Unison)noteSharingNeedsSettle=true;
-    LegacyEngine::set(id,value); changed=true;
+    LegacyEngine::set(id,value); changed=true;if(lfoBase(id)==LfoClock||lfoBase(id)==LfoPhase)updateLfoFeatures();
     if(id<24)coefficients|=1u<<id;
     if(id==30 || id==MasterTune || id==BendRange)tuningDirty=true;
     if((id>=MatrixFirst&&id<PreUnisonCount)||id>=DetuneRouteFirst)routesDirty=true;
@@ -1155,11 +1296,12 @@ public:
     if(anchor){hostAnchor=true;for(auto &l:extraLfos)l.hostAnchor=true;}
     beat=songBeat; beatValid=songValid && std::isfinite(songBeat);
     playing=running;
-    if(changedTempo)lfoTick=0;
+    if(changedTempo){lfoTick=0;updateLfoFeatures();}
     if(state[LfoClock]>=.5 && !tempoValid)lfoIncrement=lfoIncrementStep=0;
   }
   void note(int n,bool down,float velocity=1,int id=-1) {
     if(n<21 || n>96)return;
+    if(down&&lfoFeaturesActive)for(auto &r:lfoMotionState){r.age=0;r.beatAge=0;r.onset=true;}
     unshareNotes();LegacyEngine::note(n,down);
     if(changed)prepare();
     if(!down&&topologyTailRemaining)for(auto&v:topologyVoices)if(v.active&&v.note==n&&(id<0||v.noteId==id)){v.keyDown=false;if(!sustainDown&&!v.pedalLatched)release(v);}
@@ -1199,7 +1341,7 @@ public:
 #endif
   float nextScalar() {
     batchSaturated=false;
-    if(!expandedLive&&!expanded&&!forceExpanded){if(changed)prepare();lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);if(beatValid&&tempoValid&&playing)beat+=tempo/(60*sr);LegacyEngine::next();preLimiterOutput=preOutputLeft=preOutputRight=lastOutputBeforeClamp;return finishOutput();}
+    if(!expandedLive&&!expanded&&!forceExpanded){if(changed)prepare();refreshLfoModifierFeedback();lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);if(beatValid&&tempoValid&&playing)beat+=tempo/(60*sr);LegacyEngine::next();preLimiterOutput=preOutputLeft=preOutputRight=lastOutputBeforeClamp;return finishOutput();}
     if(!expandedLive){
       auto c=continuity();expandedLive=true;
       if(c.active&&pool[0].active){if(pool[0].group>=0)groups[pool[0].group].noteCoherent=false;auto &v=pool[0];v.firstSample=false;std::copy_n(c.oscillator,2,v.phase);std::copy_n(c.highFilter,4,v.highFilter);v.highG=c.coefficient;v.damping=c.damping;v.resonanceStrength=c.strength;
@@ -1214,6 +1356,7 @@ public:
     }
     if(changed)prepare();
     if(distortionControl.live())distortionControl.advance();
+    refreshLfoModifierFeedback();
     lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l); if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
     selectSharedNotes();
     advanceWidth();
@@ -1245,7 +1388,7 @@ public:
       if(group.fault){clearGroup(g);continue;}
       if(group.fade){float t=1-float(group.fade)/transitionSamples;value=group.previous*(1-t)+value*t;left=group.previousLeft*(1-t)+left*t;right=group.previousRight*(1-t)+right*t;--group.fade;}
       group.last=value;group.lastLeft=left;group.lastRight=right;out+=value;outLeft+=left;outRight+=right;
-      if(group.noteFinished){clearGroup(g);continue;}
+      if(group.noteFinished||(group.noteShared&&groupQuiet(g))){clearGroup(g);continue;}
       bool live=false;for(int m=0;m<groupSize;++m)live|=pool[g*groupSize+m].active;
       if(!live)group={};
     }
@@ -1261,7 +1404,7 @@ public:
   float next() {
     if(!groupLive||groupSize<4)return nextScalar();
     batchSaturated=false;
-    if(!expandedLive&&!expanded&&!forceExpanded){if(changed)prepare();lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);if(beatValid&&tempoValid&&playing)beat+=tempo/(60*sr);LegacyEngine::next();preLimiterOutput=preOutputLeft=preOutputRight=lastOutputBeforeClamp;return finishOutput();}
+    if(!expandedLive&&!expanded&&!forceExpanded){if(changed)prepare();refreshLfoModifierFeedback();lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);if(beatValid&&tempoValid&&playing)beat+=tempo/(60*sr);LegacyEngine::next();preLimiterOutput=preOutputLeft=preOutputRight=lastOutputBeforeClamp;return finishOutput();}
     if(!expandedLive){
       auto c=continuity();expandedLive=true;
       if(c.active&&pool[0].active){if(pool[0].group>=0)groups[pool[0].group].noteCoherent=false;auto &v=pool[0];v.firstSample=false;std::copy_n(c.oscillator,2,v.phase);std::copy_n(c.highFilter,4,v.highFilter);v.highG=c.coefficient;v.damping=c.damping;v.resonanceStrength=c.strength;
@@ -1276,6 +1419,7 @@ public:
     }
     if(changed)prepare();
     if(distortionControl.live())distortionControl.advance();
+    refreshLfoModifierFeedback();
     lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l); if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
     selectSharedNotes();
     advanceWidth();
@@ -1329,7 +1473,7 @@ public:
       if(group.fault){clearGroup(g);continue;}
       if(group.fade){float t=1-float(group.fade)/transitionSamples;value=group.previous*(1-t)+value*t;left=group.previousLeft*(1-t)+left*t;right=group.previousRight*(1-t)+right*t;--group.fade;}
       group.last=value;group.lastLeft=left;group.lastRight=right;out+=value;outLeft+=left;outRight+=right;
-      if(group.noteFinished){clearGroup(g);continue;}
+      if(group.noteFinished||(group.noteShared&&groupQuiet(g))){clearGroup(g);continue;}
       bool live=false;for(int m=0;m<groupSize;++m)live|=pool[g*groupSize+m].active;
       if(!live)group={};
     }

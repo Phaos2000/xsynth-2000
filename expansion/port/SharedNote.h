@@ -15,7 +15,7 @@
     std::copy_n(from.waves,2,to.waves);std::copy_n(from.engines,2,to.engines);
     std::copy_n(from.egVelocity,2,to.egVelocity);std::copy_n(from.egPitch,2,to.egPitch);std::copy_n(from.egFilter,2,to.egFilter);
     to.lfoPitch=from.lfoPitch;to.lfoFilter=from.lfoFilter;to.tracking=from.tracking;to.tune=from.tune;to.glideRate=from.glideRate;
-    to.mod=from.mod;to.stepTarget=from.stepTarget;to.stepValue=from.stepValue;to.stepDelta=from.stepDelta;to.stepRemaining=from.stepRemaining;
+    to.mod=from.mod;to.modStep=from.modStep;to.stepTarget=from.stepTarget;to.stepValue=from.stepValue;to.stepDelta=from.stepDelta;to.stepRemaining=from.stepRemaining;
     to.modSmoothing=from.modSmoothing;to.controlDestinations=from.controlDestinations;
     std::copy_n(from.pitchRatio,2,to.pitchRatio);std::copy_n(from.pitchStep,2,to.pitchStep);
     for(int i=0;i<2;++i){std::copy_n(from.envelopeRate[i],3,to.envelopeRate[i]);std::copy_n(from.envelopeStep[i],3,to.envelopeStep[i]);}
@@ -41,7 +41,7 @@
     if(groupSize<2)return;
     for(int g=0;g<std::min(groupLimit,renderGroups());++g)if(groups[g].noteShared){
       auto&leader=pool[g*groupSize];
-      for(int m=1;m<groupSize;++m)if(pool[g*groupSize+m].active){auto&v=pool[g*groupSize+m];copyNoteState(v,leader);if(groups[g].discreteShared){v.cross=leader.cross;v.mix=leader.mix;v.choicesGeneration=leader.choicesGeneration;v.resonanceStrength=leader.resonanceStrength;v.resonanceStep=leader.resonanceStep;}}
+      for(int m=1;m<groupSize;++m)if(pool[g*groupSize+m].active){auto&v=pool[g*groupSize+m];copyNoteState(v,leader);if(groups[g].discreteShared){v.cross=leader.cross;v.mix=leader.mix;v.types=leader.types;v.slope=leader.slope;v.choicesGeneration=leader.choicesGeneration;v.resonanceStrength=leader.resonanceStrength;v.resonanceStep=leader.resonanceStep;}}
       groups[g].noteShared=false;groups[g].discreteShared=false;
     }
   }
@@ -61,7 +61,7 @@
         for(int o=0;o<2;++o){ready=ready&&!v.engines[o].remaining;
           if(sharedWaveControls)ready=ready&&!std::memcmp(&v.waves[o],&leader.waves[o],sizeof(v.waves[o]));
           else ready=ready&&!v.waves[o].remaining;}
-        if(ready&&sharedDiscreteControls&&m){ready=v.resonanceStrength==leader.resonanceStrength&&v.resonanceStep==leader.resonanceStep&&v.selection==leader.selection&&!std::memcmp(&v.cross,&leader.cross,sizeof(v.cross))&&!std::memcmp(&v.mix,&leader.mix,sizeof(v.mix));if(!ready)XS_DISCRETE_COUNT(5,1);}}
+        if(ready&&sharedDiscreteControls&&m){ready=v.resonanceStrength==leader.resonanceStrength&&v.resonanceStep==leader.resonanceStep&&v.selection==leader.selection&&!std::memcmp(&v.cross,&leader.cross,sizeof(v.cross))&&!std::memcmp(&v.mix,&leader.mix,sizeof(v.mix))&&!std::memcmp(&v.types,&leader.types,sizeof(v.types))&&!std::memcmp(&v.slope,&leader.slope,sizeof(v.slope));if(!ready)XS_DISCRETE_COUNT(5,1);}}
       group.noteShared=ready;group.discreteShared=ready&&sharedDiscreteControls;
     }
   }

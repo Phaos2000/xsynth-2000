@@ -17,7 +17,7 @@
 
 namespace xs {
 #ifndef XSYNTH_MEMBER_CAPACITY
-#define XSYNTH_MEMBER_CAPACITY 64
+#define XSYNTH_MEMBER_CAPACITY 32
 #endif
 class Engine : public LegacyEngine {
   static constexpr int MemberCapacity=XSYNTH_MEMBER_CAPACITY;

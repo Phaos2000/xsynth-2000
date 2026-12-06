@@ -59,7 +59,7 @@ int main() {
   for(int curve=0;curve<3;++curve)for(int loop=0;loop<3;++loop) {
     xs::Engine e;e.reset(44100);option(e,xs::Curve1,curve);option(e,xs::Curve2,curve);option(e,xs::Loop2,loop);e.set(xs::Velocity1,1);e.set(xs::Velocity2,1);e.note(60,true,.2);check(render(e,10000)>0,"Curve/loop silence");e.allOff();render(e,20000);check(e.next()==0,"Loop did not release");
   }
-  for(int destination=0;destination<xs::DestinationCount;++destination) {
+  for(int destination=0;destination<xs::HistoricalDestinationCount;++destination) {
     xs::Engine e;e.reset(48000);option(e,xs::Engine1,1);
     option(e,xs::MatrixFirst,10);option(e,xs::MatrixFirst+1,destination);e.set(xs::MatrixFirst+2,.8);
     e.note(60,true,.6);check(render(e,4096)>0,"Matrix destination silence");

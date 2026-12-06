@@ -39,6 +39,9 @@ int main(int argc,char **argv) {
   check(std::memcmp(referenceUI.getData(),"XSUI",4)==0 && std::memcmp(expandedUI.getData(),"XSEU",4)==0,"Controller state namespace collision");
   auto preset=xs::encode(xs::defaults());MemoryStream incompatible(preset.data(),preset.size());
   check(processor[0]->setState(&incompatible)!=kResultOk,"Reference accepted expansion state");
+  xs::table::Document taggedDocument;taggedDocument.matrixTargets[0]=xs::LfoModifierDestinationFirst;
+  auto tagged=xs::encodeDocument(xs::defaults(),taggedDocument);MemoryStream taggedIncompatible(tagged.data(),tagged.size());
+  check(processor[0]->setState(&taggedIncompatible)!=kResultOk,"Older reader silently accepted tagged modifier routes");
   auto referencePreset=xs::defaults();referencePreset[0]=referencePreset[2]=0;
   auto old=historicalState(referencePreset);old.resize(264);old[2]='V';old[3]='3';old[4]=1;MemoryStream import(old.data(),old.size());
   check(processor[1]->setState(&import)==kResultOk,"Expansion cannot import reference state");
