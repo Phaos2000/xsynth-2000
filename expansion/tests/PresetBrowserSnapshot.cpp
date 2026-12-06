@@ -70,6 +70,7 @@ int main(int argc, char **argv) {
           SaveSheetState sheet; sheet.meta = derive(lib.entries[1].meta, lib.entries[2].meta.id, "someone", "2026-12-21", false);
           sheet.meta.name = "Dyson Swarm II"; sheet.meta.notes = "Darker take on Dyson Swarm: XMOD up, MORPH lane slowed to about 60 s.";
           sheet.meta.tags = {"Evolving", "Glassy", "Alien", "Morph", "Unison", "Slow attack"}; sheet.folders = {""};
+          if (scale == 2) { sheet.meta.tags.push_back("Tape Warble"); sheet.focus = SheetField::Tag; sheet.tagDraft = "Squelch"; } // custom tag entry
           drawSaveSheet(p, pal, sheet);
         }
       }

@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Win32 side of the preset manager hook-up: theme palette, keys,
 // UTF-16 input, library folder, registry settings, atomic writes, ids and dates.
 #include "PresetEditorWin.h"
+#include "PresetFactoryWin.h"
 #include <iostream>
 using namespace xs::presets;
 static int failures = 0;
@@ -30,6 +31,8 @@ int main() {
   std::filesystem::remove_all(dir, ec);
   auto id = win::newUuid(); check(validUuid(id) && id != win::newUuid(), "random v4 ids");
   auto t = win::today(); check(t.size() == 10 && t[4] == '-' && t[7] == '-', "ISO date");
+  auto bank = win::embeddedBank(); auto entries = bankEntries(bank);
+  check(!bank.empty() && entries.size() == bank.size() && entries[0].meta.pack == FactoryPack, "factory bank is read from the RCDATA resource");
   if (failures) { std::cerr << failures << " preset win check(s) failed\n"; return 1; }
   std::cout << "preset editor win tests passed\n"; return 0;
 }

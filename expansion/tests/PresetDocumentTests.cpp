@@ -5,6 +5,12 @@
 #include "Core.h"
 #include "PresetDocument.h"
 #include "PresetLibrary.h"
+#include "PresetFactory.h"
+#include "FactoryData.h"
+#include <iterator>
+#ifndef XS_SOURCE_DIR
+#define XS_SOURCE_DIR "."
+#endif
 #include <iostream>
 #include <stdexcept>
 using namespace xs;
@@ -93,6 +99,17 @@ int main() {
       ScanCache cache; auto found = scanUser(root, cache);
       check(found.size() == 1 && found[0].meta.name == "On Disk" && found[0].meta.author == "Phaos", "scanUser reads META from a real document");
       fs::remove_all(root);
+    }
+    // 6. Every embedded factory preset loads through the real decoder with its metadata.
+    {
+      std::ifstream in(std::string(XS_SOURCE_DIR) + "/assets/FactoryPresets.xsfb", std::ios::binary);
+      std::vector<uint8_t> bank((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      auto slices = parseBank(bank.data(), bank.size()); int ok = 0;
+      for (auto &sl : slices) { State back; table::Document assets; Meta m; if (decodeDocument(sl.data, sl.size, back, assets) && getMeta(assets, m) && !m.name.empty()) ++ok; }
+      check(!slices.empty() && ok == int(slices.size()), "every factory bank preset decodes with metadata");
+      auto legacy = legacyEntries(factory::Presets); bool all = !legacy.empty();
+      for (auto &e : legacy) all = all && isLegacy(e) && e.factoryIndex >= 0 && e.factoryIndex < factory::Count && std::string(factory::Presets[e.factoryIndex].name).rfind("----", 0) != 0;
+      check(all, "historical records become the Legacy pack (separators skipped)");
     }
   } catch (const std::exception &e) { std::cerr << "exception: " << e.what() << '\n'; ++failures; }
   if (failures) { std::cerr << failures << " preset document check(s) failed\n"; return 1; }

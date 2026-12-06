@@ -13,6 +13,8 @@ enum class Source { Factory, User };
 enum class Scope { All, Factory, User };
 enum class Sort { Name, Category, Author, DateAdded, Recent };
 inline constexpr const char *UserPack = "User";
+inline constexpr const char *FactoryPack = "Xsynth 2000 Factory";
+inline constexpr const char *LegacyPack = "Legacy";  // hidden until picked in the PACK facet
 inline constexpr size_t MaxRecent = 32;
 
 struct Entry {
@@ -81,6 +83,7 @@ public:
     if (skip != CategoryFacet && q.category >= 0 && int(e.meta.category) != q.category) return false;
     if (skip != AuthorFacet && !q.authors.empty() && !q.authors.count(e.meta.author)) return false;
     if (skip != PackFacet && !q.packs.empty() && !q.packs.count(e.pack())) return false;
+    if (skip != PackFacet && e.source == Source::Factory && e.meta.pack == LegacyPack && !q.packs.count(LegacyPack)) return false;
     for (auto &t : q.tags)
       if (std::none_of(e.meta.tags.begin(), e.meta.tags.end(), [&](const std::string &x) { return lower(x) == lower(t); })) return false;
     auto has = [](const std::string &hay, const std::string &w) { return lower(hay).find(w) != std::string::npos; };

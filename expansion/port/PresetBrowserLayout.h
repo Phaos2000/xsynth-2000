@@ -81,6 +81,8 @@ inline constexpr Rect SheetFolder{SheetFieldX, SheetFolderY, SheetHalf - Button 
 inline constexpr Rect SheetNewFolder{SheetFieldX + SheetHalf - Button, SheetFolderY, Button, Button};
 inline constexpr Rect SheetModWheel{SheetRightFieldX, SheetFolderY, SheetHalf, Button};
 inline constexpr Rect sheetChip(int i) { return {SheetFieldX + (i % SheetChips) * ChipPitchX, SheetTagsY + (i / SheetChips) * ChipPitchY, ChipW, ChipH}; }
+// Custom tag entry spans the last two chip slots (one chip pitch + one chip): 132 x 16.
+inline constexpr Rect SheetTagField{sheetChip(SheetChips * SheetChipRows - 2).x, sheetChip(SheetChips * SheetChipRows - 2).y, ChipPitchX + ChipW, ChipH};
 inline constexpr Rect SheetNotes{SheetFieldX, SheetNotesY, SheetFieldW, SheetNotesH};
 inline constexpr Rect sheetButton(int fromRight) { return {Sheet.r() - Pad - HeaderButtonW - fromRight * (HeaderButtonW + Pad), SheetButtonsY, HeaderButtonW, Button}; }
 inline constexpr Rect SheetSave = sheetButton(0), SheetExport = sheetButton(1), SheetCancel = sheetButton(2);

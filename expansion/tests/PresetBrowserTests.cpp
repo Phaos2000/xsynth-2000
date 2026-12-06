@@ -99,7 +99,29 @@ int main() {
   check(sc(SheetCategory).kind == SheetOutcome::CategoryMenu && sc(SheetFolder).kind == SheetOutcome::FolderMenu && sc(SheetNewFolder).kind == SheetOutcome::NewFolder, "menus");
   auto st = sheetTags(sheet.meta); check(st[0] == "Evolving" && st[1] == "Alien", "selected tags shown first");
   sc(sheetChip(0)); check(std::find(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Evolving") == sheet.meta.tags.end(), "chip toggles a tag off");
-  check(sc(sheetChip(20)).kind == SheetOutcome::CustomTag, "last chip adds a custom tag");
+  check(rectOnGrid(SheetTagField, 0, 0) && SheetTagField.x == sheetChip(19).x && SheetTagField.r() == sheetChip(20).r() && SheetTagField.h == ChipH, "custom tag field covers exactly the last two chip slots");
+  check(sc(sheetChip(20)).kind == SheetOutcome::Redraw && sheet.focus == SheetField::Tag, "last chip starts custom tag entry");
+  { Recorder r3; drawSaveSheet(r3, pal, sheet); check(!r3.outside, "tag entry draws inside the window"); }
+  check(sheetTags(sheet.meta, true).size() == sheetTags(sheet.meta).size() - 1, "entry field hides one curated chip");
+  for (char ch : std::string("acid,#squelch")) sheetKey(sheet, r2, Key::Char, char32_t(ch));
+  check(sheet.tagDraft == "acidsquelch", "commas and # are not tag characters");
+  for (int i = 0; i < 10; ++i) sheetKey(sheet, r2, Key::Char, U'x');
+  check(utf8Length(sheet.tagDraft) == MaxTagChars, "tag length is capped");
+  while (!sheet.tagDraft.empty()) sheetKey(sheet, r2, Key::Backspace);
+  check(sheetKey(sheet, r2, Key::Enter).kind == SheetOutcome::Redraw && !sheet.error.empty() && sheet.focus == SheetField::Tag, "empty tag refused");
+  for (char ch : std::string("Squelch")) sheetKey(sheet, r2, Key::Char, char32_t(ch));
+  sheetKey(sheet, r2, Key::Enter);
+  check(std::count(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Squelch") == 1 && sheet.focus == SheetField::None && sheet.error.empty(), "Enter adds the custom tag and does not save");
+  check(sheetTags(sheet.meta)[0] == "Alien" || std::find(sheetTags(sheet.meta).begin(), sheetTags(sheet.meta).end(), "Squelch") != sheetTags(sheet.meta).end(), "custom tag shows as a chip");
+  sc(sheetChip(20));
+  for (char ch : std::string("squelch")) sheetKey(sheet, r2, Key::Char, char32_t(ch));
+  sheetKey(sheet, r2, Key::Enter);
+  check(!sheet.error.empty() && std::count(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Squelch") == 1, "duplicate custom tag refused (case-insensitive)");
+  check(sheetKey(sheet, r2, Key::Escape).kind == SheetOutcome::Redraw && sheet.focus == SheetField::None, "Escape leaves tag entry, not the sheet");
+  { SaveSheetState full; for (int i = 0; i < int(MaxCustomTags); ++i) full.meta.tags.push_back("custom" + std::to_string(i)); full.focus = SheetField::Tag;
+    for (char ch : std::string("onemore")) sheetKey(full, r2, Key::Char, char32_t(ch));
+    sheetKey(full, r2, Key::Enter);
+    check(full.meta.tags.size() == MaxCustomTags && !full.error.empty(), "custom tag limit"); }
   sc(SheetNotes); sheetKey(sheet, r2, Key::Char, U'x'); sheetKey(sheet, r2, Key::Enter); check(sheet.meta.notes == "x\n", "Enter is a newline in notes");
   sc(SheetAuthor); check(sheetKey(sheet, r2, Key::Enter).kind == SheetOutcome::Save, "Enter saves from a one-line field");
   check(sheet.meta.basedOn.name == "Dyson Swarm" && sheetReady(sheet), "based-on kept; ready to save");

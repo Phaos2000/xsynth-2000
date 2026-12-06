@@ -264,7 +264,7 @@ inline BrowserOutcome browserKey(BrowserState &s, Library &lib, Key k, char32_t 
 }
 
 // ======================= Save sheet =======================
-enum class SheetField { None, Name, Author, ModWheel, Notes };
+enum class SheetField { None, Name, Author, ModWheel, Notes, Tag };
 struct SaveSheetState {
   Meta meta;                        // being edited (from derive())
   std::vector<std::string> folders; // "" = library root, else relative subfolder
@@ -272,14 +272,16 @@ struct SaveSheetState {
   SheetField focus = SheetField::Name;
   bool canOverwrite = false;        // the loaded preset is the user's own file
   std::string error;                // shown above the buttons, e.g. "Name is required"
+  std::string tagDraft;             // custom tag being typed (focus == Tag)
 };
 // Name rule: <= 24 characters and the name plus " *" fits the header name field at 100%.
 inline bool nameFits(Painter &p, const std::string &name) {
   return utf8Length(name) <= MaxNameChars && p.textWidth(name + " *", layout::Text11, false) <= layout::HeaderTextWidth;
 }
-inline std::vector<std::string> sheetTags(const Meta &m) {
+inline std::vector<std::string> sheetTags(const Meta &m, bool editingTag = false) {
   auto all = flatTags(); std::vector<std::string> out;
   int curatedSlots = layout::SheetChips * layout::SheetChipRows - 1; // last slot: "+ custom"
+  if (editingTag) --curatedSlots;                                      // the entry field covers one more slot
   // Selected tags first so they are always visible, then the rest in vocabulary order.
   for (auto &t : m.tags) if (int(out.size()) < curatedSlots) out.push_back(t);
   for (auto &t : all) if (int(out.size()) < curatedSlots && std::none_of(out.begin(), out.end(), [&](const std::string &x) { return lower(x) == lower(t); })) out.push_back(t);
@@ -299,10 +301,15 @@ inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s)
   button(p, c, SheetNewFolder, "+");
   label(SheetRightLabelX, SheetModWheel, "MOD WHEEL"); textField(p, c, SheetModWheel, s.meta.hints.modWheel, "", s.focus == SheetField::ModWheel);
   p.text(SheetLabelX, SheetTagsY + ChipH / 2, "TAGS", Text11, false, c.dim, Align::Left);
-  auto tags = sheetTags(s.meta);
+  bool editing = s.focus == SheetField::Tag;
+  auto tags = sheetTags(s.meta, editing);
   for (int i = 0; i < int(tags.size()); ++i)
     chip(p, c, sheetChip(i), tags[size_t(i)], std::any_of(s.meta.tags.begin(), s.meta.tags.end(), [&](const std::string &t) { return lower(t) == lower(tags[size_t(i)]); }));
-  chip(p, c, sheetChip(SheetChips * SheetChipRows - 1), "+ custom", false);
+  if (editing) { // chip-height entry field, 9 px type like the chips, accent edge while focused
+    well(p, c, SheetTagField); p.fill({SheetTagField.x, SheetTagField.b() - 1, SheetTagField.w, 1}, c.accent);
+    bool empty = s.tagDraft.empty();
+    p.text(SheetTagField.x + Gap, SheetTagField.y + ChipH / 2, empty ? std::string("new tag, Enter") : s.tagDraft + "|", Text9, false, empty ? c.dim : c.text, Align::Left, SheetTagField.w - 2 * Gap);
+  } else chip(p, c, sheetChip(SheetChips * SheetChipRows - 1), "+ custom", false);
   p.text(SheetLabelX, SheetNotes.y + Button / 2, "NOTES", Text11, false, c.dim, Align::Left);
   well(p, c, SheetNotes);
   { // two visible lines, wrapped by width
@@ -340,8 +347,9 @@ inline SheetOutcome sheetClick(SaveSheetState &s, int x, int y) {
   if (SheetCancel.contains(x, y)) return {SheetOutcome::Cancel};
   if (SheetExport.contains(x, y)) return {SheetOutcome::Export};
   if (SheetSave.contains(x, y)) return {SheetOutcome::Save};
-  if (sheetChip(SheetChips * SheetChipRows - 1).contains(x, y)) return {SheetOutcome::CustomTag};
-  auto tags = sheetTags(s.meta);
+  if (s.focus == SheetField::Tag && SheetTagField.contains(x, y)) return {};
+  if (sheetChip(SheetChips * SheetChipRows - 1).contains(x, y)) { s.focus = SheetField::Tag; s.tagDraft.clear(); return redraw; }
+  auto tags = sheetTags(s.meta, s.focus == SheetField::Tag);
   for (int i = 0; i < int(tags.size()); ++i) if (sheetChip(i).contains(x, y)) {
     auto &mt = s.meta.tags; auto hit = std::find_if(mt.begin(), mt.end(), [&](const std::string &t) { return lower(t) == lower(tags[size_t(i)]); });
     if (hit != mt.end()) mt.erase(hit); else mt.push_back(tags[size_t(i)]);
@@ -351,8 +359,27 @@ inline SheetOutcome sheetClick(SaveSheetState &s, int x, int y) {
 }
 // Typing into the focused field. The name refuses characters that break the 24-character
 // or header-fit rule, so whatever is typed here always fits the header.
+// Adds the typed custom tag. False (with s.error) when empty, a duplicate or over the limit.
+inline bool commitTag(SaveSheetState &s) {
+  auto t = canonicalTag(clean(s.tagDraft, MaxTagChars));
+  if (t.empty()) { s.error = "Type a tag first."; return false; }
+  if (std::any_of(s.meta.tags.begin(), s.meta.tags.end(), [&](const std::string &x) { return lower(x) == lower(t); })) { s.error = "That tag is already on."; return false; }
+  if (!isCurated(t) && size_t(std::count_if(s.meta.tags.begin(), s.meta.tags.end(), [](const std::string &x) { return !isCurated(x); })) >= MaxCustomTags) {
+    s.error = "Up to " + std::to_string(MaxCustomTags) + " custom tags."; return false;
+  }
+  s.meta.tags.push_back(t); s.tagDraft.clear(); s.error.clear(); return true;
+}
 inline SheetOutcome sheetKey(SaveSheetState &s, Painter &measure, Key k, char32_t ch = 0) {
   SheetOutcome redraw{SheetOutcome::Redraw};
+  if (s.focus == SheetField::Tag) { // Enter adds the tag, Escape leaves tag entry (not the sheet)
+    if (k == Key::Escape) { s.focus = SheetField::None; s.tagDraft.clear(); s.error.clear(); return redraw; }
+    if (k == Key::Enter) { if (commitTag(s)) s.focus = SheetField::None; return redraw; }
+    if (k == Key::Backspace) { if (s.tagDraft.empty()) return {}; popCodePoint(s.tagDraft); return redraw; }
+    if (k != Key::Char || ch < 0x20 || ch == ',' || ch == '#') return {};
+    std::string next = s.tagDraft; appendCodePoint(next, ch);
+    if (utf8Length(next) > MaxTagChars || measure.textWidth(next + "|", layout::Text9, false) > layout::SheetTagField.w - 2 * layout::Gap) return {};
+    s.tagDraft = next; s.error.clear(); return redraw;
+  }
   if (k == Key::Escape) return {SheetOutcome::Cancel};
   if (k == Key::Enter && s.focus != SheetField::Notes) return {SheetOutcome::Save};
   std::string *f = s.focus == SheetField::Name ? &s.meta.name : s.focus == SheetField::Author ? &s.meta.author
