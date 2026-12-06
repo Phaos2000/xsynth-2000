@@ -13,7 +13,7 @@ void*operator new[](size_t n){return ::operator new(n);}void operator delete(voi
 static void check(bool b,const char*m){if(!b)throw std::runtime_error(m);}
 namespace xs {struct DspValidationProbe {
  static void compatibility(){
-  static_assert(Voices==52&&hostId(Voices)==0x1034&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&PreAuditCount==201&&Count==222,"stable IDs");
+  static_assert(Voices==52&&hostId(Voices)==0x1034&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&PreAuditCount==201&&Count==223,"stable IDs");
   check(stepsFor(Voices)==5&&extraDefault(Voices)==.6,"VOICES encoding changed");
   constexpr int expected[]={1,2,4,8,16,128};
   for(int k=0;k<6;++k){check(VoiceCounts[discrete(Voices,k/5.)]==expected[k],"VOICES historical position");

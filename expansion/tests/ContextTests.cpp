@@ -39,8 +39,8 @@ BOOL WINAPI popup(HMENU menu, UINT flags, int, int, int, HWND, const RECT *) {
     for (int i = 0; i < count; ++i) check(GetSubMenu(menu, i) != nullptr, "Settings entry is not a submenu");
     return command;
   }
-  // Oscillators: 8 entries. Envelopes: 7 + separator + Attack shape + Time range.
-  check(count == (expectedSection < 2 ? 8 : 10), "Wrong section menu model");
+  // Oscillators: 8 entries + separator + Clean pitch limit. Envelopes: 7 + separator + Attack shape + Time range.
+  check(count == 10, "Wrong section menu model");
   wchar_t label[128]{};
   GetMenuStringW(menu, 2, label, 128, MF_BYPOSITION);
   check(std::wstring(label) ==

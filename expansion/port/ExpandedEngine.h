@@ -113,7 +113,7 @@ class Engine : public LegacyEngine {
   uint32_t coefficients=(1u<<24)-1;
   bool tuningDirty=true;
   int waveKind[2]{}, engineKind[2]{}, crossMode=0, mixerKind=0, filterKind=0, filterStages=1;
-  int attackShapeKind[2]{};float envelopeScale[2]{1,1};bool hzLaw=false;int bFollow=0;float cutoffBaseA=0;int quietWindow=960;
+  int attackShapeKind[2]{};float envelopeScale[2]{1,1};bool hzLaw=false;int bFollow=0;float cutoffBaseA=0;int quietWindow=960;bool pitchLimit=false;
   int curveKind[2]{1,1}, loopKind=0, lfoKind=0, randomKind=0, phaseKind=0;
   bool reverse=false,matrixActive=false,sampleControl=false,globalXmodOnly=false,globalPositionOnly=false,sparseRenderControl=false,filterLfoActive=false;
   int lfoTick=0;
@@ -293,7 +293,7 @@ class Engine : public LegacyEngine {
     if(!sourceSelectionGeneration||sourceSelection[0]!=previousSelections[0]||sourceSelection[1]!=previousSelections[1])
       if(++sourceSelectionGeneration==0)++sourceSelectionGeneration;
     crossMode=discrete(XMode,state[XMode]);reverse=state[XDirection]>=.5;
-    mixerKind=discrete(MixerMode,state[MixerMode]);filterKind=discrete(FilterType,state[FilterType]);filterStages=state[28]<.5?1:2;
+    mixerKind=discrete(MixerMode,state[MixerMode]);pitchLimit=state[PitchLimit]>=.5;filterKind=discrete(FilterType,state[FilterType]);filterStages=state[28]<.5?1:2;
     eg2Policy=discrete(Eg2Sync,state[Eg2Sync]);eg2Division=discrete(Eg2Rate,state[Eg2Rate]);
     loopKind=discrete(Loop2,state[Loop2]);lfoKind=discrete(26,state[26]);randomKind=discrete(LfoRandom,state[LfoRandom]);phaseKind=discrete(LfoPhase,state[LfoPhase]);
     if(routesDirty) {
@@ -595,8 +595,9 @@ class Engine : public LegacyEngine {
     for(int e=0;e<2;++e){
       float modulation=destinations[e?3:0];
       float ratio=tuneBend*p[e?2:0]*(modulation!=0?std::exp2(modulation*4):1.f)*v.tune;
-      // Matrix pitch can stack to +/-16 octaves: keep the oscillator below 0.45 x sample rate.
-      ratio=std::min(ratio,.45f*sr/std::max(v.targetHz,1.f));
+      // Matrix pitch can stack to +/-16 octaves. Optional (default off, phaos likes the
+      // aliasing): keep the oscillator below 0.45 x sample rate.
+      if(pitchLimit)ratio=std::min(ratio,.45f*sr/std::max(v.targetHz,1.f));
       if(sampleControl){v.pitchRatio[e]=ratio;v.pitchStep[e]=0;}else v.pitchStep[e]=(ratio-v.pitchRatio[e])*.125f;
       for(int j=0;j<3;++j){float amount=destinations[(e?15:12)+j];
         float rate=std::clamp(baseRates[e][j]*(amount!=0?std::exp2(-4*amount):1.f),0.f,1.f);

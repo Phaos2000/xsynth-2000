@@ -392,7 +392,8 @@ public:
     for(int i=34;i<xs::Count;++i) {
       char label[96]{};
       if(i==xs::VoicesExtension)std::snprintf(label,sizeof label,"Voice count extension");
-      else if(i>=xs::SustainRouteFirst)std::snprintf(label,sizeof label,"Matrix %d sustain destination",i-xs::SustainRouteFirst+1);
+      else if(i>=xs::SustainRouteFirst&&i<xs::PitchLimit)std::snprintf(label,sizeof label,"Matrix %d sustain destination",i-xs::SustainRouteFirst+1);
+      else if(i==xs::PitchLimit)std::snprintf(label,sizeof label,"%s","Clean pitch limit");
       else if(i>=xs::PreAuditCount){const char*names[]={"VCF cutoff law","VCF B follow","Distortion law","Distortion quality","Distortion output","EG1 attack shape","EG2 attack shape","EG1 time range","EG2 time range"};std::snprintf(label,sizeof label,"%s",names[i-xs::PreAuditCount]);}
       else if(i>=xs::PreDistortionCount){const char*names[]={"Distortion mode","Distortion drive","Distortion mix","Distortion placement"};std::snprintf(label,sizeof label,"%s",names[i-xs::PreDistortionCount]);}
       else if(i>=xs::PreDualCount){const char*names[]={"EG2 sync policy","EG2 sync rate","VCF B cutoff","VCF B resonance","VCF B keytrack","VCF B type","VCF B slope","VCF route"};if(i<xs::BFilterRouteFirst)std::snprintf(label,sizeof label,"%s",names[i-xs::PreDualCount]);else std::snprintf(label,sizeof label,"Matrix %d VCF B destination",i-xs::BFilterRouteFirst+1);}

@@ -882,6 +882,7 @@ struct Editor::Impl {
       change(21,hz?cutoffToHzLaw(s[21]):cutoffFromHzLaw(s[21]));
       change(VcfBCutoff,hz?cutoffToHzLaw(s[VcfBCutoff]):cutoffFromHzLaw(s[VcfBCutoff]));
     }else if(command>=110&&command<113)change(VcfBFollow,(command-110)/2.);
+    else if(command==170)change(PitchLimit,s[PitchLimit]>=.5?0:1);
     else if(command>=120&&command<122){
       bool upgrade=command==121;if(upgrade==(s[DistLaw]>=.5))return;
       change(DistLaw,upgrade?1:0);
@@ -913,6 +914,7 @@ struct Editor::Impl {
     AppendMenuW(mutate,MF_STRING,12,L"20%");AppendMenuW(mutate,MF_STRING,13,L"40%");
     AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(mutate),L"Mutate...");
     if(kind==2)envelopeSettings(menu,section-2,owner->read());
+    else{AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING|(owner->read()[PitchLimit]>=.5?MF_CHECKED:0),170,L"Clean pitch limit (no aliasing above 0.45 x sample rate)");}
     POINT point{};GetCursorPos(&point);
     UINT command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);
     DestroyMenu(menu); if(!command)return;

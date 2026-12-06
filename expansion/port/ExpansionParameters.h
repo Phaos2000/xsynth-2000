@@ -11,11 +11,11 @@ enum Param : int {
   Loop2, VoiceMode, Voices, GlideMode, BendRange, MasterTune, Pressure, Division,
   MatrixFirst, PreviousCount=MatrixFirst+18, ExpandedDestinationFirst=PreviousCount, PreUnisonCount=ExpandedDestinationFirst+6, Unison=PreUnisonCount, Detune, DetuneRouteFirst, PreFourLfoCount=DetuneRouteFirst+6, ExtraLfoFirst=PreFourLfoCount, NewMatrixFirst=ExtraLfoFirst+27, NewDestinationFirst=NewMatrixFirst+18, SourceExtensionFirst=NewDestinationFirst, PreWavetableCount=SourceExtensionFirst+12, OscSourceFirst=PreWavetableCount, PositionRouteFirst=OscSourceFirst+12, RasterFirst=PositionRouteFirst+12, PreWidthCount=RasterFirst+2, Width=PreWidthCount, PrePedalCount=Width+1, Sustain=PrePedalCount, Sostenuto, PreDualCount=Sostenuto+1, Eg2Sync=PreDualCount, Eg2Rate, VcfBCutoff, VcfBResonance, VcfBKeytrack, VcfBType, VcfBSlope, VcfRoute, BFilterRouteFirst, PreDistortionCount=BFilterRouteFirst+12, DistMode=PreDistortionCount, DistDrive, DistMix, DistPlace, PreVoicesCount, VoicesExtension=PreVoicesCount, PreAuditCount,
   // 2026-12 audit appendix. Every decoder default below reproduces the previous sound.
-  CutoffLaw=PreAuditCount, VcfBFollow, DistLaw, DistQuality, DistOutput, Eg1Shape, Eg2Shape, Eg1Range, Eg2Range, SustainRouteFirst, Count=SustainRouteFirst+12
+  CutoffLaw=PreAuditCount, VcfBFollow, DistLaw, DistQuality, DistOutput, Eg1Shape, Eg2Shape, Eg1Range, Eg2Range, SustainRouteFirst, PitchLimit=SustainRouteFirst+12, Count
 };
 constexpr int oscParam(int oscillator,int field){return OscSourceFirst+oscillator*6+field;}
 static_assert(PreDistortionCount==196&&DistMode==196&&DistPlace==199&&PreVoicesCount==200&&VoicesExtension==200&&PreAuditCount==201,"appended IDs preserve all existing encodings");
-static_assert(CutoffLaw==201&&SustainRouteFirst==210&&Count==222,"audit appendix IDs are permanent");
+static_assert(CutoffLaw==201&&SustainRouteFirst==210&&PitchLimit==222&&Count==223,"audit appendix IDs are permanent");
 constexpr int LegacyCount=32, AllNotesOff=32, AllSoundsOff=33;
 constexpr int NativeWidth=992, NativeHeight=568;
 constexpr int LegacySourceCount=11, SourceCount=14, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, DestinationCount=48;
@@ -70,7 +70,8 @@ template<class S> inline int effectiveSource(const S&s,int slot){int ext=int(std
 template<class S> inline int routeDestination(const S&s,int slot){int sustain=int(std::round(s[SustainRouteFirst+slot]*2));if(sustain)return 45+sustain;int secondary=int(std::round(s[BFilterRouteFirst+slot]*2));if(secondary)return 43+secondary;int position=int(std::round(s[PositionRouteFirst+slot]*2));return position?41+position:slot<6?effectiveDestination(s,slot):int(std::round(s[matrixId(slot,1)]*41));}
 constexpr bool sourceExtension(int id){return id>=SourceExtensionFirst&&id<PreWavetableCount;}
 inline constexpr int stepsFor(int id) {
- if(id>=SustainRouteFirst&&id<Count)return 2;
+ if(id>=SustainRouteFirst&&id<PitchLimit)return 2;
+ if(id==PitchLimit)return 1;
  if(id==CutoffLaw||id==DistLaw||id==Eg1Range||id==Eg2Range)return 1;
  if(id==VcfBFollow||id==DistQuality||id==Eg1Shape||id==Eg2Shape)return 2;
  if(id==DistOutput)return 0;
@@ -151,6 +152,7 @@ inline void extraText(int id,double n,char *out,size_t size) {
   else if(id==DistOutput)std::snprintf(out,size,"%+.1f dB",n*24-12);
   else if(id==Eg1Shape||id==Eg2Shape)choiceText("FOLLOW CURVE|SWELL|SMOOTH",k,out,size);
   else if(id==Eg1Range||id==Eg2Range)choiceText("x1|x3",k,out,size);
+  else if(id==PitchLimit)choiceText("OFF|ON",k,out,size);
   else choiceText("Follow destination|EG1 Sustain|EG2 Sustain",k,out,size);
   return;}
  if(id==VoicesExtension){choiceText("Follow voice count|32|64",discrete(id,n),out,size);return;}

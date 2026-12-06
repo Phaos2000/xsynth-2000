@@ -39,6 +39,6 @@ int main(){try{using namespace xs;
   for(int n=0;n<12000;++n){if(n%7==0)e->set(Unison,((n/7)%4)/3.);if(n%29==0)e->note(60+(n/29)%12,true,.7,1000+n/29);if(n%31==0)e->note(60+(n/31)%12,false,0,1000+n/31);e->next();require(e->activeVoices()<=32&&DspValidationProbe::tails(*e)<=32&&StealProbe::tails(*e)<=16,"rapid edit voice bound");require(std::isfinite(e->outputLeft())&&std::isfinite(e->outputRight()),"rapid edit nonfinite");}
   e->set(Unison,1);for(int n=0;n<256;++n)e->next();allocationWatch=false;require(!allocations&&!deallocations,"live topology allocated/freed on audio thread");require(DspValidationProbe::count(*e)==8&&!DspValidationProbe::remaining(*e),"latest topology request not applied");e->allOff();for(auto&v:DspValidationProbe::voices(*e))require(!v.active||!v.gate,"panic left gate");
  }
- static_assert(Width==173&&Sustain==174&&Sostenuto==175&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&PreAuditCount==201&&Count==222,"parameter identity changed");
+ static_assert(Width==173&&Sustain==174&&Sostenuto==175&&PreDualCount==176&&PreDistortionCount==196&&PreVoicesCount==200&&PreAuditCount==201&&Count==223,"parameter identity changed");
  std::cout<<"PASS108 count-transition cases:3rates/12ordered changes/1-4-6notes; real outgoing waveform; retained ADSR/note IDs; pedals/release; bounded allocation-free rapid edits. Engine="<<sizeof(Engine)<<" bytes\n";return 0;
  }catch(const std::exception&e){allocationWatch=false;std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}
