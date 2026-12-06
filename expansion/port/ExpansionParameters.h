@@ -11,17 +11,20 @@ enum Param : int {
   Loop2, VoiceMode, Voices, GlideMode, BendRange, MasterTune, Pressure, Division,
   MatrixFirst, PreviousCount=MatrixFirst+18, ExpandedDestinationFirst=PreviousCount, PreUnisonCount=ExpandedDestinationFirst+6, Unison=PreUnisonCount, Detune, DetuneRouteFirst, PreFourLfoCount=DetuneRouteFirst+6, ExtraLfoFirst=PreFourLfoCount, NewMatrixFirst=ExtraLfoFirst+27, NewDestinationFirst=NewMatrixFirst+18, SourceExtensionFirst=NewDestinationFirst, PreWavetableCount=SourceExtensionFirst+12, OscSourceFirst=PreWavetableCount, PositionRouteFirst=OscSourceFirst+12, RasterFirst=PositionRouteFirst+12, PreWidthCount=RasterFirst+2, Width=PreWidthCount, PrePedalCount=Width+1, Sustain=PrePedalCount, Sostenuto, PreDualCount=Sostenuto+1, Eg2Sync=PreDualCount, Eg2Rate, VcfBCutoff, VcfBResonance, VcfBKeytrack, VcfBType, VcfBSlope, VcfRoute, BFilterRouteFirst, PreDistortionCount=BFilterRouteFirst+12, DistMode=PreDistortionCount, DistDrive, DistMix, DistPlace, PreVoicesCount, VoicesExtension=PreVoicesCount, PreAuditCount,
   // 2026-12 audit appendix. Every decoder default below reproduces the previous sound.
-  CutoffLaw=PreAuditCount, VcfBFollow, DistLaw, DistQuality, DistOutput, Eg1Shape, Eg2Shape, Eg1Range, Eg2Range, SustainRouteFirst, PitchLimit=SustainRouteFirst+12, Count
+  CutoffLaw=PreAuditCount, VcfBFollow, DistLaw, DistQuality, DistOutput, Eg1Shape, Eg2Shape, Eg1Range, Eg2Range, SustainRouteFirst, PitchLimit=SustainRouteFirst+12, LfoTargetFirst, Count=LfoTargetFirst+12
 };
 constexpr int oscParam(int oscillator,int field){return OscSourceFirst+oscillator*6+field;}
 static_assert(PreDistortionCount==196&&DistMode==196&&DistPlace==199&&PreVoicesCount==200&&VoicesExtension==200&&PreAuditCount==201,"appended IDs preserve all existing encodings");
-static_assert(CutoffLaw==201&&SustainRouteFirst==210&&PitchLimit==222&&Count==223,"audit appendix IDs are permanent");
+static_assert(CutoffLaw==201&&SustainRouteFirst==210&&PitchLimit==222&&LfoTargetFirst==223&&Count==235,"audit appendix IDs are permanent");
 constexpr int LegacyCount=32, AllNotesOff=32, AllSoundsOff=33;
 constexpr int NativeWidth=992, NativeHeight=568;
 constexpr int LegacySourceCount=11, SourceCount=14, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, DestinationCount=48;
+// Matrix-only targets after the per-voice destinations: LFO2..4 Rate/Phase/Polarity.
+// They are global (not per voice), so the per-voice arrays stay DestinationCount wide.
+constexpr int RouteDestinationCount=DestinationCount+9;
 inline constexpr const char *Sources[]={"OFF","LFO 1","EG1","EG2","Velocity","Key","Mod Wheel","Pressure","Pitch Bend","Note Random","Constant","LFO 2","LFO 3","LFO 4"};
 inline constexpr const char *Destinations[]={"VCO1 Pitch","VCO1 Shape","VCO1 Level","VCO2 Pitch","VCO2 Shape","VCO2 Level","XMOD Depth","Mixer Balance","VCF Cutoff","VCF Resonance","LFO1 Rate (global)","LFO Depth (Legacy Both)","EG1 Attack","EG1 Decay","EG1 Release","EG2 Attack","EG2 Decay","EG2 Release",
- "VCO1 Wave","VCO2 Wave","XMOD Mode","XMOD Direction","Mixer Mode","VCF Type","VCF Slope","VCF Keytrack","LFO1 Phase (global)","LFO1 Polarity (global)","LFO Pitch Depth","LFO Filter Depth","EG1 Pitch Depth","EG1 Filter Depth","EG1 Velocity","EG1 Curve","EG2 Pitch Depth","EG2 Filter Depth","EG2 Velocity","EG2 Curve","EG2 Loop","Glide Time","Master Tune","Unison Detune","VCO1 Position","VCO2 Position","VCF B Cutoff","VCF B Resonance","EG1 Sustain","EG2 Sustain"};
+ "VCO1 Wave","VCO2 Wave","XMOD Mode","XMOD Direction","Mixer Mode","VCF Type","VCF Slope","VCF Keytrack","LFO1 Phase (global)","LFO1 Polarity (global)","LFO Pitch Depth","LFO Filter Depth","EG1 Pitch Depth","EG1 Filter Depth","EG1 Velocity","EG1 Curve","EG2 Pitch Depth","EG2 Filter Depth","EG2 Velocity","EG2 Curve","EG2 Loop","Glide Time","Master Tune","Unison Detune","VCO1 Position","VCO2 Position","VCF B Cutoff","VCF B Resonance","EG1 Sustain","EG2 Sustain","LFO2 Rate","LFO2 Phase","LFO2 Polarity","LFO3 Rate","LFO3 Phase","LFO3 Polarity","LFO4 Rate","LFO4 Phase","LFO4 Polarity"};
 inline constexpr int DestinationParams[]={0,1,-1,2,3,-1,XDepth,7,21,22,4,5,9,10,12,15,16,18,
  24,25,XMode,XDirection,MixerMode,FilterType,28,Keytrack,LfoPhase,LfoPolarity,5,6,13,14,Velocity1,Curve1,19,20,Velocity2,Curve2,Loop2,8,MasterTune,Detune,OscSourceFirst+3,OscSourceFirst+9,VcfBCutoff,VcfBResonance,11,17};
 inline constexpr int UnisonCounts[]={1,2,4,8};
@@ -67,9 +70,15 @@ constexpr int matrixSlot(int id){return id>=MatrixFirst&&id<PreviousCount?(id-Ma
 constexpr bool matrixSource(int id){int slot=matrixSlot(id);return slot>=0&&id==matrixId(slot);}
 constexpr bool matrixDestination(int id){int slot=matrixSlot(id);return slot>=0&&id==matrixId(slot,1);}
 template<class S> inline int effectiveSource(const S&s,int slot){int ext=int(std::round(s[SourceExtensionFirst+slot]*3));return ext?10+ext:int(std::round(s[matrixId(slot)]*10));}
-template<class S> inline int routeDestination(const S&s,int slot){int sustain=int(std::round(s[SustainRouteFirst+slot]*2));if(sustain)return 45+sustain;int secondary=int(std::round(s[BFilterRouteFirst+slot]*2));if(secondary)return 43+secondary;int position=int(std::round(s[PositionRouteFirst+slot]*2));return position?41+position:slot<6?effectiveDestination(s,slot):int(std::round(s[matrixId(slot,1)]*41));}
+template<class S> inline int baseRouteDestination(const S&s,int slot){int sustain=int(std::round(s[SustainRouteFirst+slot]*2));if(sustain)return 45+sustain;int secondary=int(std::round(s[BFilterRouteFirst+slot]*2));if(secondary)return 43+secondary;int position=int(std::round(s[PositionRouteFirst+slot]*2));return position?41+position:slot<6?effectiveDestination(s,slot):int(std::round(s[matrixId(slot,1)]*41));}
+// LFO targets: a Rate/Phase/Polarity route may point at LFO2..4 instead of the global LFO1.
+template<class S> inline int routeDestination(const S&s,int slot){int d=baseRouteDestination(s,slot);if(d!=10&&d!=26&&d!=27)return d;int lfo=int(std::round(std::clamp(double(s[LfoTargetFirst+slot]),0.,1.)*3));return lfo?DestinationCount+(lfo-1)*3+(d==10?0:d==26?1:2):d;}
+constexpr int lfoTargetBase(int destination){constexpr int base[]={10,26,27};return destination>=DestinationCount?base[(destination-DestinationCount)%3]:destination;}
+constexpr int lfoTargetIndex(int destination){return destination>=DestinationCount?(destination-DestinationCount)/3+1:0;}
+constexpr int routeTargetParam(int destination){constexpr int field[]={0,5,6};return lfoParam(lfoTargetIndex(destination),field[(destination-DestinationCount)%3]);}
 constexpr bool sourceExtension(int id){return id>=SourceExtensionFirst&&id<PreWavetableCount;}
 inline constexpr int stepsFor(int id) {
+ if(id>=LfoTargetFirst&&id<Count)return 3;
  if(id>=SustainRouteFirst&&id<PitchLimit)return 2;
  if(id==PitchLimit)return 1;
  if(id==CutoffLaw||id==DistLaw||id==Eg1Range||id==Eg2Range)return 1;
@@ -153,6 +162,7 @@ inline void extraText(int id,double n,char *out,size_t size) {
   else if(id==Eg1Shape||id==Eg2Shape)choiceText("FOLLOW CURVE|SWELL|SMOOTH",k,out,size);
   else if(id==Eg1Range||id==Eg2Range)choiceText("x1|x3",k,out,size);
   else if(id==PitchLimit)choiceText("OFF|ON",k,out,size);
+  else if(id>=LfoTargetFirst)choiceText("LFO1|LFO2|LFO3|LFO4",k,out,size);
   else choiceText("Follow destination|EG1 Sustain|EG2 Sustain",k,out,size);
   return;}
  if(id==VoicesExtension){choiceText("Follow voice count|32|64",discrete(id,n),out,size);return;}
@@ -164,7 +174,7 @@ inline void extraText(int id,double n,char *out,size_t size) {
  if(id>=RasterFirst){std::snprintf(out,size,"%s",k?"RASTER":"Follow engine");return;}
  if(id>=PositionRouteFirst){std::snprintf(out,size,"%s",k?Destinations[41+k]:"Follow destination");return;}
  if(id>=OscSourceFirst){int f=(id-OscSourceFirst)%6; if(f==0)choiceText("WAVE|ROM|USER",k,out,size);else if(f==4)choiceText("HOLD|LINEAR|BAND",k,out,size);else if(f==5)choiceText("STEP|MORPH",k,out,size);else if(f==3)std::snprintf(out,size,"%.1f%%",n*100);else std::snprintf(out,size,"%d",k);return;}
- if(id>=ExtraLfoFirst&&id<NewMatrixFirst){int base=lfoBase(id);if(base==4)std::snprintf(out,size,"%.2f Hz",.1*std::pow(10.,2*n));else if(base==5||base==6)std::snprintf(out,size,"%.0f%%",n*100);else if(base==26)choiceText("SINE|TRI|SAW UP|SAW DN|SQUARE|PULSE",k,out,size);else extraText(base,n,out,size);}
+ if(id>=ExtraLfoFirst&&id<NewMatrixFirst){int base=lfoBase(id);if(base==4)std::snprintf(out,size,"%.2f Hz",.01*std::pow(10.,4*n));else if(base==5||base==6)std::snprintf(out,size,"%.0f%%",n*100);else if(base==26)choiceText("SINE|TRI|SAW UP|SAW DN|SQUARE|PULSE",k,out,size);else extraText(base,n,out,size);}
  else if(sourceExtension(id))std::snprintf(out,size,"%s",k?Sources[10+k]:"Follow source");
  else if(id>=NewMatrixFirst&&id<NewDestinationFirst){if((id-NewMatrixFirst)%3==0)std::snprintf(out,size,"%s",Sources[k]);else if((id-NewMatrixFirst)%3==1)std::snprintf(out,size,"%s",Destinations[k]);else std::snprintf(out,size,"%+.1f",(n*2-1)*100);}
  else if(id==Unison)choiceText("OFF|2|4|8",k,out,size);

@@ -548,7 +548,7 @@ struct Editor::Impl {
     fill(c.x,c.y,c.w,faceGrid::AmountHeight,RGB(245,245,235));bevel(c.x,c.y,c.w,faceGrid::AmountHeight,true);
     int destination=routeDestination(s,matrixSlot(c.id));
     char value[32]{};
-    bool pitch=destination==0 || destination==3,octaves=destination==8 || destination==10 || destination==44;
+    bool pitch=destination==0 || destination==3,octaves=destination==8 || lfoTargetBase(destination)==10 || destination==44;
     std::snprintf(value,sizeof value,pitch?"%+.1f st":octaves?"%+.2f oct":"%+.1f%%",(s[c.id]*2-1)*(pitch?48:octaves?4:100));
     text(c.x+2,c.y+1,c.w-4,14,value,RGB(0,0,0));
     int center=c.x+c.w/2,endpoint=c.x+5+int(std::round(s[c.id]*(c.w-10)));
@@ -604,6 +604,7 @@ struct Editor::Impl {
     else if(wave)chooseLfoShape(id,chosen);
     else if(source){int sourceId=sourceMenu::identity(chosen);if(sourceId<LegacySourceCount){change(SourceExtensionFirst+slot,0);change(id,sourceId/10.);}else change(SourceExtensionFirst+slot,(sourceId-10)/3.);}
     else if(destination){
+      change(LfoTargetFirst+slot,lfoTargetIndex(chosen)/3.);chosen=lfoTargetBase(chosen);
       change(SustainRouteFirst+slot,chosen>=46?(chosen-45)/2.:0.);if(chosen>=46)return;
       change(BFilterRouteFirst+slot,chosen>=44?(chosen-43)/2.:0.);if(chosen>=44)return;
       change(PositionRouteFirst+slot,chosen>=42?(chosen-41)/2.:0.);if(chosen>=42)return;
@@ -1298,8 +1299,9 @@ struct Editor::Impl {
           if(next<LegacySourceCount){change(SourceExtensionFirst+slot,0);change(id,next/10.);}else change(SourceExtensionFirst+slot,(next-10)/3.);return 0;
         }
         if(matrixDestination(id)){
-          auto state=self->owner->read();int slot=matrixSlot(id),next=std::clamp(routeDestination(state,slot)+selectorStep,0,DestinationCount-1);
+          auto state=self->owner->read();int slot=matrixSlot(id),next=std::clamp(routeDestination(state,slot)+selectorStep,0,RouteDestinationCount-1);
           auto change=[&](int p,double v){self->owner->begin(p);self->edit(p,v);self->owner->end(p);};
+          change(LfoTargetFirst+slot,lfoTargetIndex(next)/3.);next=lfoTargetBase(next);
           change(SustainRouteFirst+slot,next>=46?(next-45)/2.:0.);if(next>=46)return 0;
           change(BFilterRouteFirst+slot,next>=44?(next-43)/2.:0.);if(next>=44)return 0;
           change(PositionRouteFirst+slot,next>=42?(next-41)/2.:0.);if(next>=42)return 0;

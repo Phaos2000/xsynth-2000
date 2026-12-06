@@ -304,10 +304,10 @@ int main(int argc, char **argv) {
           check(state==expected,"Shared selector direction/clamp/border/zero-delta mismatch");++directionChecks;
         }
       }
-      for(auto c:matrixControls())if(matrixDestination(c.id))for(int start=0;start<DestinationCount;++start)for(int delta:{-120,120,0}){
+      for(auto c:matrixControls())if(matrixDestination(c.id))for(int start=0;start<RouteDestinationCount;++start)for(int delta:{-120,120,0}){
         state=defaults();expectedDestination=routeDestination(state,matrixSlot(c.id));popupChoice=start+1;click(w,int((c.x+c.w/2)*scale),int((c.y+48+8)*scale));pump();popupChoice=-999;expectedDestination=-1;
         check(routeDestination(state,matrixSlot(c.id))==start,"Destination menu setup mismatch");
-        int next=std::clamp(start+(delta<0?1:delta>0?-1:0),0,DestinationCount-1);
+        int next=std::clamp(start+(delta<0?1:delta>0?-1:0),0,RouteDestinationCount-1);
         sendWheel({c.x,c.y,c.w,18},delta,true);check(routeDestination(state,matrixSlot(c.id))==next,"Destination wheel/menu order mismatch");
         auto wheeled=state;expectedDestination=next;popupChoice=next+1;click(w,int((c.x+c.w/2)*scale),int((c.y+48+8)*scale));pump();popupChoice=-999;expectedDestination=-1;
         check(state==wheeled,"Destination wheel/menu encoding mismatch");++directionChecks;
@@ -315,7 +315,7 @@ int main(int argc, char **argv) {
     }
     std::cout<<"PASS "<<directionChecks<<" ordinary-selector/destination direction, clamp, border, zero-delta and menu coherence checks\n";
     check(destinationMenuChecks>0,"Grouped native destination menus were not inspected");
-    std::cout<<"PASS "<<destinationMenuChecks<<" exhaustive grouped native destination menus; all46 leaves retain labels/commands/checkmarks\n";
+    std::cout<<"PASS "<<destinationMenuChecks<<" exhaustive grouped native destination menus; all 57 leaves retain labels/commands/checkmarks\n";
     const auto romOrder=romMenu::order(table::factoryBank());
     // The ROM grew past the original 36 tables; only PAD ETHEREAL #2 (id 35) moves, right after id 20.
     check(romOrder.size()==table::factoryBank().tables.size()&&romOrder.size()>=36,"Review changed factory menu inventory");

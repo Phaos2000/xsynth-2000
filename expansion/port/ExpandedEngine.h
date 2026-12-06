@@ -120,6 +120,8 @@ class Engine : public LegacyEngine {
   float lfoIncrement=0,lfoIncrementStep=0,lfoFactor=1;
   struct Route {int source=0,destination=0;float amount=0;};
   std::array<Route,12> activeRoutes{};
+  // Routes to LFO2..4 Rate/Phase/Polarity: global targets, averaged over sounding notes.
+  std::array<Route,12> lfoRoutes{};int lfoRouteCount=0;
   int routeCount=0;
   uint64_t routeDestinations=0;
   bool routesDirty=true, lfoRateRouted=false,lfoFeedbackMayExist=true;
@@ -297,12 +299,13 @@ class Engine : public LegacyEngine {
     eg2Policy=discrete(Eg2Sync,state[Eg2Sync]);eg2Division=discrete(Eg2Rate,state[Eg2Rate]);
     loopKind=discrete(Loop2,state[Loop2]);lfoKind=discrete(26,state[26]);randomKind=discrete(LfoRandom,state[LfoRandom]);phaseKind=discrete(LfoPhase,state[LfoPhase]);
     if(routesDirty) {
-      routeCount=0;routeDestinations=0;lfoRateRouted=false;
+      routeCount=0;routeDestinations=0;lfoRateRouted=false;lfoRouteCount=0;
       for(int i=0;i<MatrixSlots;++i) {
         int id=matrixId(i),source=effectiveSource(state,i);
         float amount=float(state[id+2]*2-1);
         if(source && amount!=0) {
           int destination=routeDestination(state,i);
+          if(destination>=DestinationCount){lfoRoutes[lfoRouteCount++]={source,destination,amount};continue;}
           activeRoutes[routeCount++]={source,destination,amount};
           routeDestinations|=uint64_t(1)<<destination;
           if(destination==10)lfoRateRouted=true;
@@ -348,6 +351,14 @@ class Engine : public LegacyEngine {
  std::array<LfoRuntime,3> extraLfos{};
  std::array<float,4> lfoValues{};
  std::array<float,3> extraLfoRates{.1f,.1f,.1f};
+  // One matrix source for one note, as the per-voice control pass computes it.
+  float routeSource(const Voice&v,int source)const{
+    float sensitivity0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],sensitivity1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
+    switch(source){case 1:return lfoValues[0];case 2:return float(v.eg[0].value*(1-sensitivity0+sensitivity0*v.velocity));
+      case 3:return float(v.eg[1].value*(1-sensitivity1+sensitivity1*v.velocity));case 4:return v.velocity;case 5:return (v.note-60)/36.f;
+      case 6:return float(state[31]);case 7:return float(state[Pressure]);case 8:return float(state[30]*2-1);case 9:return v.random;case 10:return 1;
+      default:return source>=11&&source<=13?lfoValues[source-10]:0;}
+  }
  float lfo(int index=0) {
  auto &runtime=extraLfos[index?index-1:0];
  auto &randomSeed=index?runtime.seed:firstLfoSeed;
@@ -384,7 +395,14 @@ class Engine : public LegacyEngine {
         lfoFeedbackMayExist=pendingFeedback;
       }
     }
-    if(index){rateMod=phaseMod=polarityMod=0;count=0;}
+    if(index){rateMod=phaseMod=polarityMod=0;count=0;
+      bool targeted=false;for(int r=0;r<lfoRouteCount;++r)targeted|=lfoTargetIndex(lfoRoutes[r].destination)==index;
+      if(targeted)for(int i=0;i<renderEnd();++i)if(auto&v=pool[i];v.active&&!v.retiring){const auto&note=v.group>=0&&groups[v.group].noteShared?pool[v.group*groupSize]:v;
+        for(int r=0;r<lfoRouteCount;++r){const auto&route=lfoRoutes[r];if(lfoTargetIndex(route.destination)!=index)continue;
+          float value=routeSource(note,route.source)*route.amount;int base=lfoTargetBase(route.destination);(base==10?rateMod:base==26?phaseMod:polarityMod)+=value;}
+        ++count;}
+      if(count){rateMod=std::clamp(rateMod/count,-4.f,4.f)*count;phaseMod=std::clamp(phaseMod/count,-4.f,4.f)*count;polarityMod=std::clamp(polarityMod/count,-4.f,4.f)*count;}
+    }
     if(count){rateMod/=count;phaseMod/=count;polarityMod/=count;}
     lfoFactor=rateMod!=0?std::exp2(std::clamp(rateMod,-4.f,4.f)*4):1.f;
     int phase=stableChoice(float(valueFor(5))+phaseMod,2,effectivePhase);
