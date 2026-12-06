@@ -3,6 +3,13 @@
 // the scan index, atomic file writes, Explorer, UUIDs, dates, key mapping and the
 // theme palette. Everything else lives in PresetEditorHost.h (Windows-free).
 #pragma once
+#ifdef _MSC_VER // every target that compiles Editor.cpp links these without CMake changes
+#pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "uuid.lib")
+#endif
 #include "PresetEditorHost.h"
 #include "Theme.h"
 #include <fstream>

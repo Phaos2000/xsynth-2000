@@ -17,6 +17,7 @@
 #include "WaveProgrammer.h"
 #include "ParamText.h"
 #include "NewInstanceDefaults.h"
+#include "PresetEditorBridge.h"
 #include "MorphUi.h"
 #include <commdlg.h>
 #include <cstdio>
@@ -43,7 +44,7 @@ struct Button {
   int x, y, id;
   const char *label;
 };
-constexpr Button buttons[] = {{ui::LoadPatch.x,ui::LoadPatch.y-48,-1,"LOAD PATCH"},{ui::SavePatch.x,ui::SavePatch.y-48,-2,"SAVE PATCH"}};
+constexpr Button buttons[] = {{ui::LoadPatch.x,ui::LoadPatch.y-48,-1,"BROWSE"},{ui::SavePatch.x,ui::SavePatch.y-48,-2,"SAVE"}};
 using Color=theme::Color;
 // Classic-law cutoffs are linear in Hz; edit them in octave space so each
 // drag pixel/wheel step is the same musical distance across the whole range.
@@ -86,6 +87,8 @@ struct Editor::Impl {
   double startValue = 0;
   State last{};
   factory::Browser presets;
+  PresetBridge<Impl> bridge{*this}; // preset manager overlay (PresetEditorBridge.h)
+  uint64_t lastBridgeRevision=0;
   std::string lastPresetLabel;
   std::wstring importedName;
   std::array<Control,36> routes=matrixControls();
@@ -1119,7 +1122,7 @@ struct Editor::Impl {
     const bool protecting=owner->readProtect&&owner->readProtect();
     const auto morphNow=morphKey();
     if(!background.empty() && s==last && protecting==lastProtect && presetLabel==lastPresetLabel && aboutOpen==lastAboutOpen &&
-       pressedAction==lastPressedAction && pressedParam==lastPressedParam && highlightedRoutes==lastHighlightedRoutes && morphNow==lastMorphKey)return;
+       pressedAction==lastPressedAction && pressedParam==lastPressedParam && highlightedRoutes==lastHighlightedRoutes && bridge.revision==lastBridgeRevision && morphNow==lastMorphKey)return;
     GdiFlush();
     for(int o=0;o<2;++o)if(s[oscParam(o,0)]!=last[oscParam(o,0)]){if(drag>=0)finishPointer();background.clear();}
     if (background.empty()) {
@@ -1180,6 +1183,7 @@ struct Editor::Impl {
     if(owner->morphEdit>0)morphFrame();
     if (aboutOpen)
       aboutPanel();
+    bridge.draw();lastBridgeRevision=bridge.revision;
     lastMorphKey=morphNow;lastProtect=protecting;last = s;lastAboutOpen=aboutOpen;lastPressedAction=pressedAction;lastPressedParam=pressedParam;lastHighlightedRoutes=highlightedRoutes;lastPresetLabel=presetLabel;
   }
   void edit(int id, double value) {
@@ -1433,6 +1437,7 @@ struct Editor::Impl {
     if(self->swallowLeftRelease&&(msg==WM_LBUTTONDOWN||msg==WM_LBUTTONDBLCLK||msg==WM_LBUTTONUP)){
       if(msg==WM_LBUTTONUP){self->swallowLeftRelease=false;self->finishPointer();}return 0;
     }
+    {LRESULT handled=0;if(!self->modalActive&&self->bridge.message(msg,wp,lp,handled))return handled;} // preset overlay is modal
     switch (msg) {
     case WM_DPICHANGED:
     case WM_DPICHANGED_AFTERPARENT:
@@ -1501,9 +1506,9 @@ struct Editor::Impl {
       }
       int x = self->unscaled(GET_X_LPARAM(lp)), y = self->unscaled(GET_Y_LPARAM(lp)) - 48;
       auto inside=[&](Bounds b){return x>=b.x&&x<b.x+b.w&&y+48>=b.y&&y+48<b.y+b.h;};
-      if(inside(ui::PresetPrevious)){self->factoryPreset(self->presets.adjacent(-1));return 0;}
-      if(inside(ui::PresetNext)){self->factoryPreset(self->presets.adjacent(1));return 0;}
-      if(inside(ui::PresetField)){self->presetMenu();return 0;}
+      if(inside(ui::PresetPrevious)){self->bridge.step(-1);return 0;}
+      if(inside(ui::PresetNext)){self->bridge.step(1);return 0;}
+      if(inside(ui::PresetField)){self->bridge.openBrowser();return 0;}
       if(x>=ProtectX&&x<ProtectX+ProtectW&&y>=ProtectY&&y<ProtectY+ProtectH){
         if(self->owner->changeProtect)self->owner->changeProtect(!(self->owner->readProtect&&self->owner->readProtect()));
         self->pressedAction=-4;SetCapture(w);InvalidateRect(w,nullptr,FALSE);return 0;
@@ -1545,7 +1550,7 @@ struct Editor::Impl {
             self->pressedAction = b.id;
             InvalidateRect(w, nullptr, FALSE);
             UpdateWindow(w);
-            if(b.id==-2)self->patch(true);else self->loadMenu();
+            if(b.id==-2)self->bridge.save();else self->bridge.openBrowser();
             self->pressedAction = 0;
             InvalidateRect(w, nullptr, FALSE);
           } else {
@@ -1560,6 +1565,7 @@ struct Editor::Impl {
     case WM_RBUTTONUP:
       if(!self->aboutOpen && !self->modalActive && self->drag<0 && self->pendingMatrixMenu<0 && IsWindowEnabled(w)) {
         int x=self->unscaled(GET_X_LPARAM(lp)),y=self->unscaled(GET_Y_LPARAM(lp))-48;
+        {const auto f=ui::PresetField;if(x>=f.x&&x<f.x+f.w&&y+48>=f.y&&y+48<f.y+f.h){self->bridge.nameMenu(x,y+48);return 0;}}
         if(self->vcoAction(x,y,0,true)){
           self->pressedParam=-1;if(GetCapture()==w)ReleaseCapture();InvalidateRect(w,nullptr,FALSE);return 0;
         }
