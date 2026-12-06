@@ -595,6 +595,8 @@ class Engine : public LegacyEngine {
     for(int e=0;e<2;++e){
       float modulation=destinations[e?3:0];
       float ratio=tuneBend*p[e?2:0]*(modulation!=0?std::exp2(modulation*4):1.f)*v.tune;
+      // Matrix pitch can stack to +/-16 octaves: keep the oscillator below 0.45 x sample rate.
+      ratio=std::min(ratio,.45f*sr/std::max(v.targetHz,1.f));
       if(sampleControl){v.pitchRatio[e]=ratio;v.pitchStep[e]=0;}else v.pitchStep[e]=(ratio-v.pitchRatio[e])*.125f;
       for(int j=0;j<3;++j){float amount=destinations[(e?15:12)+j];
         float rate=std::clamp(baseRates[e][j]*(amount!=0?std::exp2(-4*amount):1.f),0.f,1.f);
