@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
           if (scale == 2) { static xs::menu::MenuState rm; auto r = xs::presets::layout::listRow(6); browserRightClick(s, r.x + 120, r.y + 10); rm.open(p, menus::rowMenu(lib, s.selected), r.x + 120, r.y + 10); drawMenu(p, pal, rm); }
         } else if (which >= 3) { // 3: MUTATE mode after a run; 4: BREED (partner row), before a run
           for (int y = 48; y < 568; y += 40) p.gradient({0, y, 992, 40}, 0x2A2E32, 0x1F2226);   // stand-in face
-          namespace ms = xs::presets::mutatesheet; ms::State s; s.from = "DYSON SWARM"; s.setSeed(41377);
+          namespace ms = xs::presets::mutatesheet; ms::State s; s.from = "Dyson Swarm"; s.setSeed(41377);
           s.locks = (1u << 4) | (1u << 6) | (1u << 8);
           if (which == 3) {
             s.ran = true; s.kept = 8; s.tried = 17; s.rejected[0] = 2; s.rejected[4] = 3; s.rejected[5] = 4;

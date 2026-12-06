@@ -8,7 +8,8 @@
 // Roles: an outlined button = the selected choice of a set (scope, mode); a filled chip or
 // row = an active toggle/filter; a 2 px accent bottom edge = the primary action.
 // 9 px text beside 11 px text in one row sits 1 px lower so the baselines meet.
-// Declared exceptions: (1) outer margin 10 px (the browser's 4 px module is measured from x 10), from the frozen header's right edge
+// Declared exceptions: (0) the list's NAME column starts after a 24 px star gutter (x 226),
+// not on a chip column; (1) outer margin 10 px (the browser's 4 px module is measured from x 10), from the frozen header's right edge
 // (982) mirrored on the left; (2) save-sheet NAME field 195 px = header name field;
 // (3) the header itself is unchanged.
 #pragma once
@@ -43,8 +44,9 @@ inline constexpr Rect Folder{ColumnSave, TopY, HeaderButtonW, Button};
 // Left column facets: bar, then rows; groups separated by Pad.
 inline constexpr int CategoryRows = 11, AuthorRows = 3, PackRows = 3;
 inline constexpr int CategoryBarY = LeftCol.y + Pad, CategoryRowY = CategoryBarY + Bar + Gap;
-inline constexpr int AuthorBarY = CategoryRowY + CategoryRows * Row + Pad, AuthorRowY = AuthorBarY + Bar + Gap;
-inline constexpr int PackBarY = AuthorRowY + AuthorRows * Row + Pad, PackRowY = PackBarY + Bar + Gap;
+inline constexpr int FacetGroupGap = Pad + Gap; // 12: between facet groups, so PACK ends one pad above the column's bottom
+inline constexpr int AuthorBarY = CategoryRowY + CategoryRows * Row + FacetGroupGap, AuthorRowY = AuthorBarY + Bar + Gap;
+inline constexpr int PackBarY = AuthorRowY + AuthorRows * Row + FacetGroupGap, PackRowY = PackBarY + Bar + Gap;
 inline constexpr Rect facetBar(int y) { return {LeftCol.x + Pad, y, LeftCol.w - 2 * Pad, Bar}; }
 inline constexpr Rect facetRow(int firstY, int i) { return {LeftCol.x + Pad, firstY + i * Row, LeftCol.w - 2 * Pad, Row}; } // = the bar edges
 // Tag strip: 8 chips fill the strip's inner width exactly.
@@ -60,7 +62,7 @@ inline constexpr Rect listRow(int i) { return {List.x + Gap, List.y + Row + i * 
 inline constexpr Rect starHit(int i) { return {List.x + Gap, listRow(i).y, 20, Row}; }
 inline constexpr int ColStar = starHit(0).x + starHit(0).w / 2, ColName = List.x + 24, ColCategory = midCol(3), ColAuthor = midCol(5), ColTags = midCol(6);
 // Info pane
-inline constexpr int InfoX = InfoCol.x + Pad, InfoValueX = InfoX + 80, InfoW = InfoCol.w - 2 * Pad;
+inline constexpr int InfoX = InfoCol.x + Pad, InfoValueX = InfoX + ChipPitchX, InfoW = InfoCol.w - 2 * Pad;
 inline constexpr int InfoChips = 3; // 3 x 64 + 2 x 4 = 200 = InfoW
 // Info pane: PRESET bar, name row, author line, 3 note lines, TAGS bar, 2 chip rows.
 inline constexpr int InfoTagChipsY = RegionTop + Pad + Bar + Gap + Row + Line + Gap + 3 * Line + Pad + Bar + Gap;
@@ -88,7 +90,7 @@ inline constexpr int sheetCol(int c) { return SheetX + Pad + c * ChipPitchX; }
 inline constexpr int sheetSpan(int n) { return n * ChipPitchX - Gap; }
 inline constexpr int SheetLabelX = sheetCol(0), SheetFieldX = sheetCol(1), SheetFieldW = sheetSpan(SheetCols - 1);
 inline constexpr int SheetRowPitch = Button + Pad, SheetTopY = Pad + Bar + Pad; // first row under the title bar
-inline constexpr int SheetChips = SheetCols - 1, SheetChipRows = 3, SheetNotesH = 40;
+inline constexpr int SheetChips = SheetCols - 1, SheetChipRows = 7, SheetNotesH = 40;
 inline constexpr Rect sheetTitle(int y) { return {sheetCol(0), y + Pad, sheetSpan(SheetCols), Bar}; } // title bar, full inner width
 inline constexpr int sheetTopFor(int h) { return (48 + 568 - h) / 2 / Module * Module; } // centred in the face
 // Save sheet rows: NAME, AUTHOR, CATEGORY, FOLDER, MOD WHEEL, TAGS (3 chip rows), NOTES, BASED ON, buttons.
@@ -108,7 +110,8 @@ inline constexpr Rect SheetFolder{SheetFieldX, SheetFolderY, sheetSpan(7), Butto
 inline constexpr Rect SheetNewFolder{sheetCol(8), SheetFolderY, ChipW, Button};
 inline constexpr Rect SheetModWheel{SheetFieldX, SheetModWheelY, SheetFieldW, Button};
 inline constexpr Rect sheetChip(int i) { return {sheetCol(1 + i % SheetChips), SheetTagsY + (i / SheetChips) * ChipPitchY, ChipW, ChipH}; }
-// Custom tag entry spans the last two chip slots: 132 x 16.
+// Tags: the whole vocabulary (43) plus up to 8 custom tags fit in 7 rows of 8, in a fixed
+// order, so chips never move under the cursor. Custom tag entry spans the last two slots: 132 x 16.
 inline constexpr Rect SheetTagField{sheetChip(SheetChips * SheetChipRows - 2).x, sheetChip(SheetChips * SheetChipRows - 2).y, sheetSpan(2), ChipH};
 inline constexpr Rect SheetNotes{SheetFieldX, SheetNotesY, SheetFieldW, SheetNotesH};
 inline constexpr Rect SheetBased{SheetFieldX, SheetBasedY, SheetFieldW, Button};

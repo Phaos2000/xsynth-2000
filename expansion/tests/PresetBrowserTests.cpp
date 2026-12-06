@@ -32,7 +32,7 @@ int main() {
                  facetBar(CategoryBarY), facetRow(CategoryRowY, 0), facetBar(AuthorBarY), facetBar(PackBarY), facetRow(PackRowY, PackRows - 1), listRow(0), listRow(ListRows - 1),
                  stripChip(0), stripChip(StripChips * StripRows - 1)})
     check(onGrid(r.x, ContentLeft) && onGrid(r.y, 48) && r.h % Module == 0, "browser rect on the 4 px grid");
-  for (Rect r : {Sheet, SheetAuthor, SheetCategory, SheetFolder, SheetNewFolder, SheetModWheel, SheetNotes, SheetSave, SheetExport, SheetCancel, SheetError, sheetChip(0), sheetChip(23)})
+  for (Rect r : {Sheet, SheetAuthor, SheetCategory, SheetFolder, SheetNewFolder, SheetModWheel, SheetNotes, SheetSave, SheetExport, SheetCancel, SheetError, sheetChip(0), sheetChip(SheetChips * SheetChipRows - 1)})
     check(rectOnGrid(r, 0, 0), "save sheet rect on the 4 px grid");
   check(SheetName.w == HeaderField && rectOnGrid({SheetName.x, SheetName.y, 196, SheetName.h}, 0, 0), "NAME field: declared 195 px exception, origin on grid");
   // ---- Alignment across groups
@@ -49,7 +49,7 @@ int main() {
   // Sheet grid: 9 columns of 64 on the 68 pitch; column 0 = labels; every control spans whole columns.
   check(SheetW == 624 && sheetCol(0) == Sheet.x + Pad && sheetCol(8) + ChipW == Sheet.r() - Pad && SheetLabelW == ChipW, "sheet = 2 pads + 9 columns");
   auto onColumns = [](Rect r) { int c = (r.x - sheetCol(0)) / ChipPitchX, n = (r.w + Gap) / ChipPitchX; return r.x == sheetCol(c) && r.w == sheetSpan(n) && n >= 1; };
-  for (Rect r : {SheetAuthor, SheetCategory, SheetFolder, SheetNewFolder, SheetModWheel, SheetNotes, SheetBased, SheetSave, SheetExport, SheetCancel, SheetError, SheetTagField, sheetChip(0), sheetChip(23), sheetTitle(Sheet.y)})
+  for (Rect r : {SheetAuthor, SheetCategory, SheetFolder, SheetNewFolder, SheetModWheel, SheetNotes, SheetBased, SheetSave, SheetExport, SheetCancel, SheetError, SheetTagField, sheetChip(0), sheetChip(SheetChips * SheetChipRows - 1), sheetTitle(Sheet.y)})
     check(onColumns(r), "save sheet control spans whole columns");
   check(sheetChip(SheetChips - 1).r() == Sheet.r() - Pad && SheetNotes.r() == Sheet.r() - Pad && SheetSave.r() == Sheet.r() - Pad, "save sheet right edges align");
   check(SheetAuthor.r() == SheetNewFolder.r() && SheetCategory.r() == SheetModWheel.r() && SheetAuthor.r() == SheetCategory.r() && SheetAuthor.r() == Sheet.r() - Pad && SheetBased.r() == SheetNotes.r() && SheetFolder.r() + Gap == SheetNewFolder.x && SheetCounterX == sheetCol(4) && SheetName.r() <= SheetCounterX - Gap, "fields span the 8 control columns; the name counter starts column 4");
@@ -91,7 +91,8 @@ int main() {
   o = browserRightClick(s, listRow(2).x + 50, listRow(2).y + 5); check(o.kind == BrowserOutcome::RowMenu && s.selected == s.list[size_t(s.scroll + 2)], "right-click selects and asks for the row menu");
   { auto m = menus::rowMenu(lib, o.entry); check(m[1].command == menus::MoreLikeThis && m[2].command == menus::BreedWithCurrent, "row menu starts with the mutation entries");
     bool factory = lib.entries[size_t(o.entry)].source == Source::Factory; check(factory ? m.size() == 5 : (m.size() == 8 && m[6].command == menus::Delete && m[6].enabled), "file actions only for user presets (left out for factory rows)");
-    auto n = menus::nameMenu(false, false, true); check(!n[3].enabled && n[4].enabled, "header menu: Save needs a user preset, Save as new always works"); }
+    auto n = menus::nameMenu(false, false, true); auto u = menus::nameMenu(false, true, true);
+    check(n[3].command == menus::SaveAsNew && u[3].command == menus::Save && u.size() == n.size() + 4, "header menu: Save/Rename/Delete/Show only for user presets, Save as new always"); }
   check(click(Cancel).kind == BrowserOutcome::Cancel && click(Keep).kind == BrowserOutcome::Keep && click(Import).kind == BrowserOutcome::Import, "footer and import buttons");
 
   // ---- Save sheet
@@ -109,12 +110,13 @@ int main() {
   sheetKey(narrow, r2, Key::Backspace); check(utf8Length(narrow.meta.name) == MaxNameChars - 1, "backspace");
   auto sc = [&](Rect r) { return sheetClick(sheet, r.x + r.w / 2, r.y + r.h / 2); };
   check(sc(SheetCategory).kind == SheetOutcome::CategoryMenu && sc(SheetFolder).kind == SheetOutcome::FolderMenu && sc(SheetNewFolder).kind == SheetOutcome::NewFolder, "menus");
-  auto st = sheetTags(sheet.meta); check(st[0] == "Evolving" && st[1] == "Alien", "selected tags shown first");
-  sc(sheetChip(0)); check(std::find(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Evolving") == sheet.meta.tags.end(), "chip toggles a tag off");
-  check(rectOnGrid(SheetTagField, 0, 0) && SheetTagField.x == sheetChip(22).x && SheetTagField.r() == sheetChip(23).r() && SheetTagField.h == ChipH, "custom tag field covers exactly the last two chip slots");
-  check(sc(sheetChip(23)).kind == SheetOutcome::Redraw && sheet.focus == SheetField::Tag, "last chip starts custom tag entry");
+  auto st = sheetTags(sheet.meta); auto all = flatTags(); check(std::equal(all.begin(), all.end(), st.begin()) && int(st.size()) == int(all.size()), "tags in a fixed order: the whole vocabulary fits");
+  { int ev = int(std::find(st.begin(), st.end(), "Evolving") - st.begin()); sc(sheetChip(ev)); check(std::find(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Evolving") == sheet.meta.tags.end() && sheetTags(sheet.meta)[size_t(ev)] == "Evolving", "chip toggles a tag off and stays put"); }
+  check(int(flatTags().size()) + int(MaxCustomTags) <= SheetChips * SheetChipRows - 3, "vocabulary + 8 custom tags fit beside the entry field");
+  check(rectOnGrid(SheetTagField, 0, 0) && SheetTagField.x == sheetChip(SheetChips * SheetChipRows - 2).x && SheetTagField.r() == sheetChip(SheetChips * SheetChipRows - 1).r() && SheetTagField.h == ChipH, "custom tag field covers exactly the last two chip slots");
+  check(sc(sheetChip(SheetChips * SheetChipRows - 1)).kind == SheetOutcome::Redraw && sheet.focus == SheetField::Tag, "last chip starts custom tag entry");
   { Recorder r3; drawSaveSheet(r3, pal, sheet); check(!r3.outside, "tag entry draws inside the window"); }
-  check(sheetTags(sheet.meta, true).size() == sheetTags(sheet.meta).size() - 1, "entry field hides one curated chip");
+  check(sheetTags(sheet.meta, true).size() == sheetTags(sheet.meta).size(), "entry field never hides a tag");
   for (char ch : std::string("acid,#squelch")) sheetKey(sheet, r2, Key::Char, char32_t(ch));
   check(sheet.tagDraft == "acidsquelch", "commas and # are not tag characters");
   for (int i = 0; i < 10; ++i) sheetKey(sheet, r2, Key::Char, U'x');
@@ -125,7 +127,7 @@ int main() {
   sheetKey(sheet, r2, Key::Enter);
   check(std::count(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Squelch") == 1 && sheet.focus == SheetField::None && sheet.error.empty(), "Enter adds the custom tag and does not save");
   check(sheetTags(sheet.meta)[0] == "Alien" || std::find(sheetTags(sheet.meta).begin(), sheetTags(sheet.meta).end(), "Squelch") != sheetTags(sheet.meta).end(), "custom tag shows as a chip");
-  sc(sheetChip(23));
+  sc(sheetChip(SheetChips * SheetChipRows - 1));
   for (char ch : std::string("squelch")) sheetKey(sheet, r2, Key::Char, char32_t(ch));
   sheetKey(sheet, r2, Key::Enter);
   check(!sheet.error.empty() && std::count(sheet.meta.tags.begin(), sheet.meta.tags.end(), "Squelch") == 1, "duplicate custom tag refused (case-insensitive)");

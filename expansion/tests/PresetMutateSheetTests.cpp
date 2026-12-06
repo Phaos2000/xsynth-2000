@@ -27,13 +27,15 @@ int main() {
   check(MutOption.x == mutMode(2).x && MutOption.r() == mutMode(3).r() && MutOption.y == mutTarget(0).y, "PARTNER/CATEGORY fills the INTO row's right half");
   for (int i = 0; i < ms::CandidateCount; ++i) check(onColumns(mutTile(i)) && mutTile(i).x == mutButton(i % 4).x && mutTile(i).w == mutButton(i % 4).w && on4(mutTile(i)), "tiles on the button columns");
   for (Rect r : {MutStrength, MutSeed, MutOption, MutStrict, MutNote, MutHold, MutResult, mutKeep(0), mutKeep(15), mutGuard(0), mutGuard(6)}) check(onColumns(r) && on4(r), "control spans whole columns, on the 4 px module");
-  for (Rect r : {mutButton(3), MutSeed, MutResult, MutOption, mutKeep(7), mutKeep(15), mutTile(3), mutTile(7)}) check(r.r() == MutSheet.r() - Pad, "full rows end at the sheet's inner edge");
+  for (Rect r : {mutButton(3), MutSeed, MutResult, MutOption, mutKeep(14), mutKeep(15), mutTile(3), mutTile(7)}) check(r.r() == MutSheet.r() - Pad, "full rows end at the sheet's inner edge");
   check(MutStrict.x == mutMode(0).x && MutNote.x == mutMode(1).x && MutHold.x == mutMode(2).x && MutResult.x == mutMode(3).x, "TEST row on the 2-column grid");
   check(MutStrength.r() + Gap == MutSeed.x && MutStrength.w == sheetSpan(6) && MutSeed.w == sheetSpan(2), "STRENGTH 6 + SEED 2");
-  // Rhythm: 24 px rows on a 32 pitch, chip rows on the 20 pitch, 8 px between every group.
+  // Rhythm: 24 px rows on a 32 pitch, chip rows on the 20 pitch, 8 inside a group, 16 between groups.
   check(mutTarget(0).y - mutMode(0).y == SheetRowPitch && MutStrength.y - mutTarget(0).y == SheetRowPitch, "24 px rows on the 32 pitch");
-  check(mutKeep(0).y - MutStrength.b() == Pad && mutKeep(8).y - mutKeep(0).y == ChipPitchY && mutGuard(0).y - mutKeep(8).b() == Pad && MutStrict.y - mutGuard(0).b() == Pad, "chip rows on the 20 pitch, 8 between groups");
-  check(mutTile(0).y - MutStrict.b() == Pad && mutTile(4).y - mutTile(0).b() == Gap && mutButton(0).y - mutTile(4).b() == Pad && MutSheet.b() - mutButton(0).b() == Pad, "tiles and buttons");
+  check(mutKeep(0).y - MutStrength.b() == 2 * Pad && mutKeep(7).y - mutKeep(0).y == ChipPitchY && mutKeep(7).x == mutKeep(0).x && mutGuard(0).y - mutKeep(7).b() == Pad && MutStrict.y - mutGuard(0).b() == 2 * Pad, "LOCK 7 x 2 on the 20 pitch; groups 16 apart");
+  check(mutKeep(14).x == sheetCol(8) && mutKeep(15).y == mutKeep(7).y && mutKeep(14).y == mutKeep(0).y && mutGuard(6).x == mutKeep(6).x, "VOICING/CONTROLS stacked in column 8; GUARD under the sections");
+  check(mutTile(0).y - MutStrict.b() == 2 * Pad && mutTile(4).y - mutTile(0).b() == Gap && mutButton(0).y - mutTile(4).b() == 2 * Pad && MutSheet.b() - mutButton(0).b() == Pad, "tiles and buttons");
+  check(MutThumbPoints * 2 == mutTile(0).w - 2 * Pad && MutTileH == Pad + MutThumbH + Gap + Pad + Pad, "thumbnail: whole pixels per point, equal insets");
   check(SheetLabelX + SheetLabelW + Gap == SheetFieldX && sheetTitle(MutSheet.y).y == MutSheet.y + Pad, "label column = column 0; title one pad in");
   // Behaviour
   ms::State s; s.from = "Dyson Swarm"; Recorder p; ms::draw(p, Palette{}, s); check(!p.outside && p.texts > 30, "draws inside the window");

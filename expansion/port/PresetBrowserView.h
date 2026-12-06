@@ -57,7 +57,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
   textField(p, c, Search, s.query.text, "Search  (a:author  #tag)", s.searchFocused);
   const char *scopes[] = {"ALL", "FACTORY", "USER"};
   for (int i = 0; i < 3; ++i) button(p, c, scope(i), scopes[i], int(s.query.scope) == i);
-  button(p, c, FavouritesOnly, "", s.query.favouritesOnly); p.star(FavouritesOnly.x + Button / 2, FavouritesOnly.y + Button / 2, 6, s.query.favouritesOnly, c.star);
+  button(p, c, FavouritesOnly, "", s.query.favouritesOnly); p.star(FavouritesOnly.x + FavouritesOnly.w / 2, FavouritesOnly.y + Button / 2, 6, s.query.favouritesOnly, c.star);
   button(p, c, SortButton, SortNames[int(s.query.sort)]);
   p.text(CountX, TopY + Button / 2, std::to_string(s.list.size()) + " of " + std::to_string(lib.entries.size()) + " presets", Text11, false, c.dim, Align::Left);
   button(p, c, Import, "IMPORT..."); button(p, c, Folder, "FOLDER...");
@@ -221,9 +221,9 @@ inline std::vector<std::string> sheetTags(const Meta &m, bool editingTag = false
   auto all = flatTags(); std::vector<std::string> out;
   int curatedSlots = layout::SheetChips * layout::SheetChipRows - 1; // last slot: "+ custom"
   if (editingTag) --curatedSlots;                                      // the entry field covers one more slot
-  // Selected tags first so they are always visible, then the rest in vocabulary order.
-  for (auto &t : m.tags) if (int(out.size()) < curatedSlots) out.push_back(t);
-  for (auto &t : all) if (int(out.size()) < curatedSlots && std::none_of(out.begin(), out.end(), [&](const std::string &x) { return lower(x) == lower(t); })) out.push_back(t);
+  // Fixed order (chips never move under the cursor): the vocabulary, then the custom tags.
+  for (auto &t : all) if (int(out.size()) < curatedSlots) out.push_back(t);
+  for (auto &t : m.tags) if (int(out.size()) < curatedSlots && std::none_of(out.begin(), out.end(), [&](const std::string &x) { return lower(x) == lower(t); })) out.push_back(t);
   return out;
 }
 inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s) {
@@ -238,8 +238,8 @@ inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s)
   label(SheetLabelX, SheetFolder, "FOLDER");
   dropdown(p, c, SheetFolder, s.folder > 0 && s.folder < int(s.folders.size()) ? s.folders[size_t(s.folder)] : std::string(UserPack));
   button(p, c, SheetNewFolder, "NEW...");
-  label(SheetLabelX, SheetModWheel, "WHEEL"); textField(p, c, SheetModWheel, s.meta.hints.modWheel, "", s.focus == SheetField::ModWheel);
-  p.text(SheetLabelX, SheetTagsY + ChipH / 2, "TAGS", Text11, false, c.dim, Align::Left);
+  label(SheetLabelX, SheetModWheel, "MOD WHEEL"); textField(p, c, SheetModWheel, s.meta.hints.modWheel, "", s.focus == SheetField::ModWheel);
+  p.text(SheetLabelX, SheetTagsY + ChipH / 2 - 1, "TAGS", Text11, false, c.dim, Align::Left);
   bool editing = s.focus == SheetField::Tag;
   auto tags = sheetTags(s.meta, editing);
   for (int i = 0; i < int(tags.size()); ++i)
@@ -247,7 +247,9 @@ inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s)
   if (editing) { // chip-height entry field, 9 px type like the chips; focus = the same 1 px outline as every field
     well(p, c, SheetTagField); outline(p, SheetTagField, c.accent);
     bool empty = s.tagDraft.empty();
-    p.text(SheetTagField.x + Pad, SheetTagField.y + ChipH / 2, empty ? std::string("new tag, Enter") : s.tagDraft + "|", Text9, false, empty ? c.dim : c.text, Align::Left, SheetTagField.w - 2 * Pad);
+    p.text(SheetTagField.x + Pad, SheetTagField.y + ChipH / 2, empty ? std::string("new tag, Enter") : s.tagDraft, Text9, false, empty ? c.dim : c.text, Align::Left, SheetTagField.w - 2 * Pad);
+    int caretX = SheetTagField.x + Pad + (empty ? 0 : p.textWidth(s.tagDraft, Text9, false) + 1); // the same 1 px caret bar as every field
+    p.fill({caretX, SheetTagField.y + 3, 1, ChipH - 6}, c.readout);
   } else chip(p, c, sheetChip(SheetChips * SheetChipRows - 1), "+ custom", false);
   p.text(SheetLabelX, SheetNotes.y + Button / 2, "NOTES", Text11, false, c.dim, Align::Left);
   well(p, c, SheetNotes);
@@ -316,7 +318,7 @@ inline SheetOutcome sheetKey(SaveSheetState &s, Painter &measure, Key k, char32_
     if (k == Key::Backspace) { if (s.tagDraft.empty()) return {}; popCodePoint(s.tagDraft); return redraw; }
     if (k != Key::Char || ch < 0x20 || ch == ',' || ch == '#') return {};
     std::string next = s.tagDraft; appendCodePoint(next, ch);
-    if (utf8Length(next) > MaxTagChars || measure.textWidth(next + "|", layout::Text9, false) > layout::SheetTagField.w - 2 * layout::Gap) return {};
+    if (utf8Length(next) > MaxTagChars || measure.textWidth(next, layout::Text9, false) + 2 > layout::SheetTagField.w - 2 * layout::Pad) return {};
     s.tagDraft = next; s.error.clear(); return redraw;
   }
   if (k == Key::Escape) return {SheetOutcome::Cancel};

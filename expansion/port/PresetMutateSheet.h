@@ -1,15 +1,19 @@
 // GPL-2.0-or-later. MUTATE sheet (MUTATION-DESIGN.md section 6), on the shared sheet grid
 // of PresetBrowserLayout.h: 9 columns of 64 on a 68 pitch, column 0 = labels (one per row),
 // every control spans whole columns, every row is a label + controls, one height in every mode.
-// Rows: MODE (4 x 2 columns) | INTO (PATCH, MORPH B) + PARTNER or CATEGORY (4, BREED/RANDOM
-// only) | STRENGTH (bar 6) + SEED (2) | KEEP (2 chip rows: 14 sections + VOICING, CONTROLS) |
-// GUARD (7 chips; after a run each shows how many tries it rejected) | TEST: STRICT, NOTE,
-// HOLD (setting dropdowns, 2 each) + RESULT readout (2) | candidates
-// 2 x 4 tiles of 2 columns | buttons UNDO, CANCEL, KEEP..., GENERATE (primary on the right,
-// as on the save sheet and in the browser).
-// Vertical rhythm: 24 px rows, 16 px chip rows on the 20 pitch, 8 px between all groups.
+// Groups, top to bottom (8 px inside a group, 16 px between groups):
+//   setup:   MODE (4 x 2 columns) | INTO (PATCH, MORPH B) + PARTNER or CATEGORY (4)
+//            | STRENGTH (6) + SEED (2)
+//   rules:   LOCK (14 sections on columns 1..7 in 2 rows; VOICING and CONTROLS stacked in
+//            column 8) | GUARD (7 chips; after a run each shows how many tries it rejected)
+//   test:    STRICT, NOTE, HOLD (setting dropdowns, 2 each) + kept count (readout, 2)
+//   results: 2 x 4 tiles of 2 columns (48 px level envelopes, 2 px per point)
+//   actions: UNDO, CANCEL, KEEP..., GENERATE (primary on the right, as on the save sheet and in
+//            the browser). UNDO and KEEP... are drawn disabled until they can act.
 // Declared exceptions: SEED, PARTNER/CATEGORY, STRICT, NOTE and HOLD carry their caption
-// inside the control (setting dropdowns); the GUARD row leaves column 8 free (7 guards).
+// inside the control (setting dropdowns); GUARD leaves column 8 free (7 guards); outside
+// BREED/RANDOM the INTO row's right half is empty (the coordinator's "only the controls the mode
+// uses" rule); chip-row labels sit 1 px higher so their baseline meets the 9 px chip text.
 // Windows-free view + input; MutateController.h connects it to MutateGuard.h.
 #pragma once
 #include "PresetBrowserView.h" // Painter, widgets, Key, sheet grid
@@ -22,11 +26,13 @@
 #include <vector>
 namespace xs::presets {
 namespace layout {
-inline constexpr int MutTileH = 56, MutTileCols = 4, MutTileRows = 2, MutTileSpan = 2, MutKeepRows = 2;
+inline constexpr int MutGroupGap = 2 * Pad; // 16 between groups
+inline constexpr int MutTileH = 72, MutTileCols = 4, MutTileRows = 2, MutTileSpan = 2, MutLockCols = 7, MutLockRows = 2;
+inline constexpr int MutThumbPoints = 58, MutThumbH = 44; // 58 points x 2 px = 116 = tile width - 2 pads
 inline constexpr int MutModeOff = SheetTopY, MutTargetOff = MutModeOff + SheetRowPitch, MutStrengthOff = MutTargetOff + SheetRowPitch;
-inline constexpr int MutKeepOff = MutStrengthOff + SheetRowPitch, MutGuardOff = MutKeepOff + MutKeepRows * Row - Gap + Pad;
-inline constexpr int MutTestOff = MutGuardOff + ChipH + Pad, MutTilesOff = MutTestOff + SheetRowPitch;
-inline constexpr int MutFooterOff = MutTilesOff + MutTileRows * MutTileH + (MutTileRows - 1) * Gap + Pad, MutH = MutFooterOff + Button + Pad;
+inline constexpr int MutLockOff = MutStrengthOff + Button + MutGroupGap, MutGuardOff = MutLockOff + MutLockRows * Row - Gap + Pad;
+inline constexpr int MutTestOff = MutGuardOff + ChipH + MutGroupGap, MutTilesOff = MutTestOff + Button + MutGroupGap;
+inline constexpr int MutFooterOff = MutTilesOff + MutTileRows * MutTileH + (MutTileRows - 1) * Gap + MutGroupGap, MutH = MutFooterOff + Button + Pad;
 inline constexpr int MutY = sheetTopFor(MutH);
 inline constexpr Rect MutSheet{SheetX, MutY, SheetW, MutH};
 inline constexpr Rect mutMode(int i) { return {sheetCol(1 + 2 * i), MutY + MutModeOff, sheetSpan(2), Button}; }   // MUTATE NEARBY BREED RANDOM
@@ -35,7 +41,10 @@ inline constexpr Rect MutOption{sheetCol(5), MutY + MutTargetOff, sheetSpan(4), 
 inline constexpr Rect MutStrength{SheetFieldX, MutY + MutStrengthOff, sheetSpan(6), Button};
 inline constexpr Rect MutSeed{sheetCol(7), MutY + MutStrengthOff, sheetSpan(2), Button};
 inline constexpr int MutKeepCount = 16; // 0..13 = mutate::Section, 14 VOICING, 15 CONTROLS
-inline constexpr Rect mutKeep(int i) { return {sheetCol(1 + i % SheetChips), MutY + MutKeepOff + (i / SheetChips) * Row, ChipW, ChipH}; }
+inline constexpr Rect mutKeep(int i) {
+  return i < 14 ? Rect{sheetCol(1 + i % MutLockCols), MutY + MutLockOff + (i / MutLockCols) * Row, ChipW, ChipH}
+                : Rect{sheetCol(8), MutY + MutLockOff + (i - 14) * Row, ChipW, ChipH};
+}
 inline constexpr Rect mutGuard(int i) { return {sheetCol(1 + i), MutY + MutGuardOff, ChipW, ChipH}; }
 inline constexpr Rect MutStrict{SheetFieldX, MutY + MutTestOff, sheetSpan(2), Button};
 inline constexpr Rect MutNote{sheetCol(3), MutY + MutTestOff, sheetSpan(2), Button};
@@ -52,7 +61,7 @@ enum class Target { Patch, MorphB };
 inline constexpr const char *ModeNames[] = {"MUTATE", "NEARBY", "BREED", "RANDOM"};
 inline constexpr const char *LockNames[] = {"VCO1", "VCO2", "XMOD", "MIXER", "VCF", "DIST", "AMP", "LFO", "EG1", "EG2", "VOICE", "MATRIX", "MORPH", "WAVETABLE"}; // == xs::mutate::Section 0..13
 inline constexpr int LockCount = 14;
-inline constexpr const char *GuardNames[] = {"SILENT", "CLIPPING", "DC", "NOISE", "HARSH", "TOO CLOSE", "TOO FAR"};
+inline constexpr const char *GuardNames[] = {"SILENT", "CLIPPING", "DC", "NOISE", "HARSH", "TOO NEAR", "TOO FAR"};
 inline constexpr int GuardCount = 7;
 inline constexpr const char *StrictNames[] = {"STRICT: LOW", "STRICT: MID", "STRICT: HIGH"};
 inline constexpr const char *RenderNotes[] = {"NOTE: C1", "NOTE: C2", "NOTE: C3", "NOTE: C4", "NOTE: C5"};
@@ -92,7 +101,7 @@ inline void draw(Painter &p, const Palette &c, const State &s) {
   region(p, c, MutSheet);
   std::string title = std::string(ModeNames[int(s.mode)]) + (s.from.empty() ? std::string() : "  -  FROM: " + s.from);
   sectionBar(p, c, sheetTitle(MutSheet.y), title.c_str());
-  auto label = [&](Rect r, const char *t) { p.text(SheetLabelX, r.y + r.h / 2, t, Text11, false, c.dim, Align::Left, SheetLabelW); };
+  auto label = [&](Rect r, const char *t) { p.text(SheetLabelX, r.y + r.h / 2 - (r.h < Button ? 1 : 0), t, Text11, false, c.dim, Align::Left, SheetLabelW); };
   label(mutMode(0), "MODE");
   for (int i = 0; i < 4; ++i) button(p, c, mutMode(i), ModeNames[i], int(s.mode) == i);
   label(mutTarget(0), "INTO");
@@ -107,7 +116,7 @@ inline void draw(Painter &p, const Palette &c, const State &s) {
     p.text(MutStrength.x + MutStrength.w / 2, MutStrength.y + Button / 2, std::to_string(s.strength) + " %", Text11, false, c.text, Align::Center);
   }
   textField(p, c, MutSeed, (s.seedFocused ? "" : "SEED: ") + s.seedText, "SEED", s.seedFocused);
-  label(mutKeep(0), "KEEP");
+  label(mutKeep(0), "LOCK");
   for (int i = 0; i < MutKeepCount; ++i) chip(p, c, mutKeep(i), keepName(i), s.keep(i));
   label(mutGuard(0), "GUARD");
   for (int i = 0; i < GuardCount; ++i) {
@@ -119,6 +128,7 @@ inline void draw(Painter &p, const Palette &c, const State &s) {
   dropdown(p, c, MutStrict, StrictNames[s.strict]); dropdown(p, c, MutNote, RenderNotes[s.render]); dropdown(p, c, MutHold, hold);
   std::string result = s.busy ? "WORKING..." : !s.note.empty() ? s.note : s.ran ? std::to_string(s.kept) + " OF " + std::to_string(s.tried) + " KEPT" : "-";
   readout(p, c, MutResult, result, !s.ran && !s.busy && s.note.empty());
+  label(mutTile(0), "RESULTS");
   for (int i = 0; i < CandidateCount; ++i) {
     auto r = mutTile(i); well(p, c, r);
     if (i >= int(s.tiles.size())) {
@@ -127,18 +137,21 @@ inline void draw(Painter &p, const Palette &c, const State &s) {
     }
     bool sel = i == s.selected; auto &tile = s.tiles[size_t(i)];
     if (sel) outline(p, r, c.accent);
-    // Level envelope (0..1, MutateGuard thumbnail): one column per pixel from the baseline up,
-    // 32 px tall inside a pad; the caption line (#n left, NEAR/MID/FAR right) sits under it.
-    const int base = r.y + Pad + 32, inner = r.w - 2 * Pad;
-    for (int x = 0; x < inner; ++x) {
-      float v = std::clamp(tile.thumb[size_t(std::min(63, x * 64 / inner))], 0.f, 1.f);
-      int h = std::max(1, int(std::lround(v * 32)));
-      p.fill({r.x + Pad + x, base - h, 1, h}, sel ? c.readout : c.accentFill);
+    // Level envelope (0..1, MutateGuard thumbnail) as 58 bars of 2 px, 44 px tall, 8 px from the
+    // top; the caption line (#n left, NEAR/MID/FAR right) is centred 4 px under it, 8 px above the bottom.
+    const int base = r.y + Pad + MutThumbH, pitch = (r.w - 2 * Pad) / MutThumbPoints;
+    for (int k = 0; k < MutThumbPoints; ++k) {
+      float v = std::clamp(tile.thumb[size_t(k * 64 / MutThumbPoints)], 0.f, 1.f);
+      int h = std::max(1, int(std::lround(v * MutThumbH)));
+      p.fill({r.x + Pad + k * pitch, base - h, pitch, h}, sel ? c.readout : c.accentFill);
     }
-    p.text(r.x + Pad, r.b() - Pad, "#" + std::to_string(i + 1), Text9, sel, c.text, Align::Left);
-    p.text(r.r() - Pad, r.b() - Pad, distanceWord(tile.distance), Text9, false, c.dim, Align::Right);
+    int captionY = r.b() - Pad - Gap;
+    p.text(r.x + Pad, captionY, "#" + std::to_string(i + 1), Text9, sel, c.text, Align::Left);
+    p.text(r.r() - Pad, captionY, distanceWord(tile.distance), Text9, false, c.dim, Align::Right);
   }
-  button(p, c, mutButton(MutUndo), "UNDO"); button(p, c, mutButton(MutCancel), "CANCEL"); button(p, c, mutButton(MutKeepButton), "KEEP...");
+  if (s.generations > 1 && !s.busy) button(p, c, mutButton(MutUndo), "UNDO"); else disabledButton(p, c, mutButton(MutUndo), "UNDO");
+  button(p, c, mutButton(MutCancel), "CANCEL");
+  if (s.selected >= 0 && !s.busy) button(p, c, mutButton(MutKeepButton), "KEEP..."); else disabledButton(p, c, mutButton(MutKeepButton), "KEEP...");
   primaryButton(p, c, mutButton(MutGenerate), s.busy ? "STOP" : "GENERATE " + std::to_string(CandidateCount));
 }
 

@@ -8,7 +8,7 @@ enum Command { MoreLikeThis = 1, BreedWithCurrent, Favourite, Rename, Delete, Sh
 inline xs::menu::Menu rowMenu(const Library &lib, int entry) {
   using xs::menu::MenuItem; const auto &e = lib.entries[size_t(entry)]; bool user = e.source == Source::User;
   // File actions exist only for user presets; factory rows leave them out instead of greying them.
-  xs::menu::Menu m{MenuItem::header(e.meta.name), MenuItem::action("More like this", MoreLikeThis), MenuItem::action("Breed with current", BreedWithCurrent),
+  xs::menu::Menu m{MenuItem::header(e.meta.name), MenuItem::action("Nearby...", MoreLikeThis), MenuItem::action("Breed with current...", BreedWithCurrent),
                    MenuItem::separator(), MenuItem::check("Favourite", Favourite, lib.isFavourite(e))};
   if (user) for (auto item : {MenuItem::action("Rename...", Rename), MenuItem::action("Delete", Delete), MenuItem::action("Show in Explorer", ShowInExplorer)}) m.push_back(item);
   return m;
@@ -16,12 +16,14 @@ inline xs::menu::Menu rowMenu(const Library &lib, int entry) {
 // Right-click on the header's preset name (design 3.1).
 inline xs::menu::Menu nameMenu(bool favourite, bool userPreset, bool hasPreset) {
   using xs::menu::MenuItem;
-  auto onlyIf = [](MenuItem m, bool ok) { return ok ? m : m.disabled(); };
-  return {MenuItem::action("Browse...", Browse), onlyIf(MenuItem::check("Favourite", Favourite, favourite), hasPreset), MenuItem::separator(),
-          onlyIf(MenuItem::action("Save", Save), userPreset), MenuItem::action("Save as new...", SaveAsNew),
-          onlyIf(MenuItem::action("Rename...", Rename), userPreset), onlyIf(MenuItem::action("Delete", Delete), userPreset),
-          onlyIf(MenuItem::action("Show in Explorer", ShowInExplorer), userPreset), MenuItem::separator(),
-          MenuItem::action("Init", Init), MenuItem::action("Import file...", ImportFile), MenuItem::action("Import Xsynth-DSSI bank...", ImportDssi),
-          MenuItem::action("Export file...", ExportFile)};
+  // Same rule as the row menu: actions that cannot apply are left out, not greyed.
+  xs::menu::Menu m{MenuItem::action("Browse...", Browse)};
+  if (hasPreset) m.push_back(MenuItem::check("Favourite", Favourite, favourite));
+  m.push_back(MenuItem::separator());
+  if (userPreset) m.push_back(MenuItem::action("Save", Save));
+  m.push_back(MenuItem::action("Save as new...", SaveAsNew));
+  if (userPreset) for (auto item : {MenuItem::action("Rename...", Rename), MenuItem::action("Delete", Delete), MenuItem::action("Show in Explorer", ShowInExplorer)}) m.push_back(item);
+  for (auto item : {MenuItem::separator(), MenuItem::action("Init", Init), MenuItem::action("Import file...", ImportFile), MenuItem::action("Import Xsynth-DSSI bank...", ImportDssi), MenuItem::action("Export file...", ExportFile)}) m.push_back(item);
+  return m;
 }
 } // namespace xs::presets::menus

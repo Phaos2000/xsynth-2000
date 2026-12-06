@@ -38,6 +38,11 @@ inline void button(Painter &p, const Palette &c, Rect r, const std::string &labe
   if (on) outline(p, r, c.accent);
   p.text(r.x + r.w / 2, r.y + r.h / 2, label, layout::Text11, false, on ? c.readout : c.text, Align::Center, r.w - 8);
 }
+// Unavailable action: flat, no bevel, dim text (and it ignores clicks).
+inline void disabledButton(Painter &p, const Palette &c, Rect r, const std::string &label) {
+  p.fill(r, c.buttonBottom); outline(p, r, c.bevelDark);
+  p.text(r.x + r.w / 2, r.y + r.h / 2, label, layout::Text11, false, c.dim, Align::Center, r.w - 8);
+}
 inline void primaryButton(Painter &p, const Palette &c, Rect r, const std::string &label) {
   p.gradient(r, c.buttonTop, c.buttonBottom); p.bevel(r, true);
   p.fill({r.x + 1, r.b() - 3, r.w - 2, 2}, c.accent);
@@ -71,9 +76,11 @@ inline void dropdown(Painter &p, const Palette &c, Rect r, const std::string &va
   p.text(r.x + (small ? layout::Gap : layout::Pad), r.y + r.h / 2, value, small ? layout::Text9 : layout::Text11, false, c.text, Align::Left, r.w - (small ? layout::Gap : layout::Pad) - 16);
   caret(p, c, r);
 }
-// Read-only readout: a well with plain text (RESULT, BASED ON).
+// Read-only readout: flat (no sunken well, which marks what can be edited), text at the
+// fields' 8 px inset, a 1 px rule under it so the value keeps the field's extent.
 inline void readout(Painter &p, const Palette &c, Rect r, const std::string &value, bool dim = false) {
-  well(p, c, r); p.text(r.x + layout::Pad, r.y + r.h / 2, value, layout::Text11, false, dim ? c.dim : c.text, Align::Left, r.w - 2 * layout::Pad);
+  p.fill({r.x, r.b() - 1, r.w, 1}, c.bevelDark);
+  p.text(r.x + layout::Pad, r.y + r.h / 2, value, layout::Text11, false, dim ? c.dim : c.text, Align::Left, r.w - 2 * layout::Pad);
 }
 
 // Text entry shared by the search box and the save sheet's fields (UTF-8, code-point aware).
