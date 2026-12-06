@@ -33,6 +33,9 @@ namespace xs {
 // check internal state so the output limiter cannot conceal unstable DSP.
 struct DspValidationProbe {
   static auto &voice(Engine &e) { return e.pool[0]; }
+  static float dcPole(Engine &e) { return e.dcPole; }
+  static float outX(Engine &e) { return e.outputDcX[0]; }
+  static float outY(Engine &e) { return e.outputDcY[0]; }
   static void prepare(Engine &e) { e.prepare(); }
   static float osc(Engine &e, int o, float hz, float shape) {
     bool w;
@@ -590,7 +593,8 @@ int main(int argc, char **argv) {
             if (phase == 1) {
               e.note(67, true);
               e.next();
-              require(e.modulationPhase() < .001, "KEY reset failed");
+              // One sample after the reset at the 100 Hz maximum rate (range widened 12-06).
+              require(e.modulationPhase() < 1.5 * 100 / 48000., "KEY reset failed");
             }
           }
   });
@@ -796,6 +800,7 @@ int main(int argc, char **argv) {
         option(e, xs::MixerMode, mode);
         advance(e,128); // Test settled equations; transition itself has separate click tests.
         for (int n = 0; n < 256; ++n) {
+          float dcX = P::voice(e).dcX, dcY = P::voice(e).dcY, outX = P::outX(e), outY = P::outY(e);
           float actual = e.next();
           auto &v = P::voice(e);
           float a = P::raw(v.phase[0], 2, .5), b = P::raw(v.phase[1], 5, .5), mix = 0;
@@ -819,7 +824,10 @@ int main(int argc, char **argv) {
             mix = float((1 - balance) * a - balance * b);
             break;
           }
+          // RING, AM and XOR pass the mixer DC blocker (approved 12-06).
+          if (mode >= 2 && mode <= 4) mix = mix - dcX + P::dcPole(e) * dcY;
           float expected = float(mix * v.eg[0].value * std::pow(.3, 1 / (2 * std::log10(2.))));
+          expected = expected - outX + P::dcPole(e) * outY; // output DC blocker (approved 12-06)
           require(std::abs(expected - actual) < 2.e-6,
                   "Mixer equation or synthesis-stage order mismatch");
         }

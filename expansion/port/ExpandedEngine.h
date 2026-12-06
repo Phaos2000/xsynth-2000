@@ -126,7 +126,7 @@ class Engine : public LegacyEngine {
   uint64_t routeDestinations=0;
   bool routesDirty=true, lfoRateRouted=false,lfoFeedbackMayExist=true;
   static constexpr uint64_t LfoFeedbackMask=(uint64_t(1)<<10)|(uint64_t(1)<<26)|(uint64_t(1)<<27);
-  float preLimiterOutput=0;
+  float preLimiterOutput=0;float outputDcX[3]{},outputDcY[3]{};
   unsigned numericalFaults=0;
   float velocitySensitivity[2]{};
   float random() {
@@ -164,6 +164,8 @@ class Engine : public LegacyEngine {
     return late?since*sd:(since-1)*sd;
   }
   int masterRoot(const table::Oscillator&o)const{return sourceKind[0]&&o.ready?(o.active?o.target:o.current).selection.root():1;}
+  // The master phase in full (double) precision, exactly as the batch lanes read it.
+  double masterPhase(const Voice&path,int t)const{const auto&o=path.tables[0];return sourceKind[0]&&o.ready?(o.active?o.target:o.current).phase[t]:double(path.phase[0]);}
   float oscillator(Voice &v,int o,float hz,float phaseMod,float shape,bool &wrapped,int path=0,bool silent=false,const Voice*noteState=nullptr) {
     int source=sourceKind[o];auto&reader=v.tables[o];
     if(source||reader.ready){
@@ -760,9 +762,9 @@ class Engine : public LegacyEngine {
       auto oscillators=[&](Voice &path,bool reversed,bool sync,float &a,float &b,int t){
         bool wa=false,wb=false;
         bool skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
-        if(!reversed){a=oscillator(path,0,hz1,0,shape1,wa,t,false,&note);if(sync&&wa){path.phase[1]=syncPhase(masterRoot(path.tables[0]),path.phase[0],hz1,hz2*(1+fm*a),false);path.tables[1].sync(t);}
+        if(!reversed){a=oscillator(path,0,hz1,0,shape1,wa,t,false,&note);if(sync&&wa){path.phase[1]=syncPhase(masterRoot(path.tables[0]),masterPhase(path,t),hz1,hz2*(1+fm*a),false);path.tables[1].sync(t);}
           b=oscillator(path,1,hz2*(1+fm*a),pm*a,shape2,wb,t,skipB,&note);
-        }else{if(sync&&path.masterWrapped){path.phase[1]=syncPhase(masterRoot(path.tables[0]),path.phase[0],hz1,hz2,true);path.tables[1].sync(t);}b=oscillator(path,1,hz2,0,shape2,wb,t,skipB,&note);
+        }else{if(sync&&path.masterWrapped){path.phase[1]=syncPhase(masterRoot(path.tables[0]),masterPhase(path,t),hz1,hz2,true);path.tables[1].sync(t);}b=oscillator(path,1,hz2,0,shape2,wb,t,skipB,&note);
           a=oscillator(path,0,hz1*(1+fm*b),pm*b,shape1,wa,t,false,&note);}
         path.masterWrapped=wa;
       };
@@ -1141,7 +1143,7 @@ public:
   void setAssets(const table::Bank* bank,const table::Document* users=nullptr,int owner=-1){unshareNotes();noteSharingNeedsSettle=true;rom=bank;document=users;documentOwner=owner;changed=true;}
   unsigned assetOwners()const{unsigned mask=documentOwner<0?0:1u<<documentOwner;for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active)for(const auto&t:v.tables)mask|=t.owners();return mask|retireOwners()|topologyOwners();}
   void reset(double rate) {
-    LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;dcPole=float(std::exp(-2*3.14159265358979*5/rate));
+    LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;dcPole=float(std::exp(-2*3.14159265358979*5/rate));for(int c=0;c<3;++c)outputDcX[c]=outputDcY[c]=0;
     resetDistortion();
     filterRoute=0;dualEverUsed=false;dualControlFrames=0;eg2Tempo=120;
     resetWidth();topologyFromLeft=topologyFromRight=0;topologyTailRemaining=topologyTailTotal=0;topologyPending=false;topologyEpoch=0;topologyIncomingWeight=1;topologyExtraRenders=0;topologyRetained.fill(-1);topologyRetainedOld.fill(-1);
@@ -1391,6 +1393,10 @@ private:
     if(!std::isfinite(preLimiterOutput)||!std::isfinite(preOutputLeft)||!std::isfinite(preOutputRight)){
       ++numericalFaults;preLimiterOutput=preOutputLeft=preOutputRight=0;
     }
+    // 5 Hz DC blocker on the output (approved 12-06): a narrow pulse was up to 89% DC.
+    // Same pole as the mixer blocker; -0.26 dB at 20 Hz, nothing measurable from 80 Hz.
+    auto block=[&](float&x,int c){float y=x-outputDcX[c]+dcPole*outputDcY[c];outputDcX[c]=x;if(x==0&&std::abs(y)<1e-7f)y=0;outputDcY[c]=y;x=y;};
+    block(preLimiterOutput,0);block(preOutputLeft,1);block(preOutputRight,2);
     lastPreOutput=preLimiterOutput;
     const bool powered=state[29]>=.5;
     outputLeftValue=powered?preOutputLeft:0;outputRightValue=powered?preOutputRight:0;
