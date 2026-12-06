@@ -105,7 +105,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
     p.star(InfoStar.x + 6, InfoStar.y + 6, 6, lib.isFavourite(e), lib.isFavourite(e) ? c.star : c.dim); y += Row;
     p.text(InfoX, y + Line / 2, (m.author.empty() ? std::string("Unknown author") : m.author) + "  /  " + CategoryNames[int(m.category)] + "  /  " + e.pack(), Text9, false, c.dim, Align::Left, InfoW);
     y += Line + Gap;
-    // Notes: greedy word wrap into at most 3 paragraph lines.
+    // Notes: greedy word wrap into at most InfoNoteLines paragraph lines.
     std::vector<std::string> lines; std::string cur, word;
     auto flushWord = [&] {
       if (word.empty()) return;
@@ -116,15 +116,16 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
     };
     for (char ch : m.notes) { if (ch == ' ' || ch == '\n') { flushWord(); if (ch == '\n' && !cur.empty()) { lines.push_back(cur); cur.clear(); } } else word += ch; }
     flushWord(); if (!cur.empty()) lines.push_back(cur);
-    for (int i = 0; i < 3; ++i) { if (i < int(lines.size())) p.text(InfoX, y + Line / 2, lines[size_t(i)], Text11, false, c.text, Align::Left, InfoW); y += Line; }
-    y += Pad; sectionBar(p, c, {InfoX, y, InfoW, Bar}, "TAGS"); y += Bar + Gap;
+    for (int i = 0; i < InfoNoteLines && i < int(lines.size()); ++i) p.text(InfoX, y + i * Line + Line / 2, lines[size_t(i)], Text11, false, c.text, Align::Left, InfoW);
+    sectionBar(p, c, {InfoX, InfoTagsBarY, InfoW, Bar}, "TAGS");
     for (int i = 0; i < std::min<int>(int(m.tags.size()), 2 * InfoChips); ++i)
       chip(p, c, infoChip(i), m.tags[size_t(i)], std::any_of(s.query.tags.begin(), s.query.tags.end(), [&](const std::string &t) { return lower(t) == lower(m.tags[size_t(i)]); })); // click = filter by this tag, like the strip
-    y += 2 * Row + Gap; sectionBar(p, c, {InfoX, y, InfoW, Bar}, "PERFORMANCE"); y += Bar + Gap;
-    auto kv = [&](const char *k, const std::string &v) { p.text(InfoX, y + Row / 2, k, Text11, false, c.dim, Align::Left); p.text(InfoValueX, y + Row / 2, v.empty() ? "-" : v, Text11, false, c.text, Align::Left, InfoCol.r() - Pad - InfoValueX); y += Row; };
-    kv("Mod wheel", m.hints.modWheel); kv("Aftertouch", m.hints.aftertouch); kv("Velocity", m.hints.velocity);
-    y += Pad; sectionBar(p, c, {InfoX, y, InfoW, Bar}, "DETAILS"); y += Bar + Gap;
-    kv("Created", m.created); kv("Based on", m.basedOn.empty() ? "" : m.basedOn.name + " by " + m.basedOn.author);
+    // Label column = the first chip column (11 px caps, dim, like the sheets' labels); values from the second.
+    auto kv = [&](int &ky, const char *k, const std::string &v) { p.text(InfoX, ky + Row / 2, k, Text11, false, c.dim, Align::Left); p.text(InfoValueX, ky + Row / 2, v.empty() ? "-" : v, Text11, false, c.text, Align::Left, InfoCol.r() - Pad - InfoValueX); ky += Row; };
+    int ky = InfoPerformanceBarY; sectionBar(p, c, {InfoX, ky, InfoW, Bar}, "PERFORMANCE"); ky += Bar + Gap;
+    kv(ky, "MOD WHEEL", m.hints.modWheel); kv(ky, "PRESSURE", m.hints.aftertouch); kv(ky, "VELOCITY", m.hints.velocity);
+    ky = InfoDetailsBarY; sectionBar(p, c, {InfoX, ky, InfoW, Bar}, "DETAILS"); ky += Bar + Gap;
+    kv(ky, "CREATED", m.created); kv(ky, "BASED ON", m.basedOn.empty() ? "" : m.basedOn.name + " by " + m.basedOn.author);
   } else p.text(InfoX, y + Row / 2, "No preset selected", Text11, false, c.dim, Align::Left);
   // Footer
   button(p, c, Mutate, "MUTATE...");
@@ -233,7 +234,7 @@ inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s)
   region(p, c, Sheet); sectionBar(p, c, sheetTitle(Sheet.y), "SAVE PRESET");
   auto label = [&](int x, Rect f, const char *t) { p.text(x, f.y + f.h / 2, t, Text11, false, c.dim, Align::Left); };
   label(SheetLabelX, SheetName, "NAME"); textField(p, c, SheetName, s.meta.name, "", s.focus == SheetField::Name);
-  p.text(SheetCounterX, SheetName.y + Button / 2, std::to_string(utf8Length(s.meta.name)) + " / " + std::to_string(MaxNameChars), Text9, false, c.dim, Align::Left);
+  p.text(SheetCounterX, SheetName.y + Button / 2 + 1, std::to_string(utf8Length(s.meta.name)) + " / " + std::to_string(MaxNameChars), Text9, false, c.dim, Align::Left);
   label(SheetLabelX, SheetAuthor, "AUTHOR"); textField(p, c, SheetAuthor, s.meta.author, "", s.focus == SheetField::Author);
   label(SheetLabelX, SheetCategory, "CATEGORY"); dropdown(p, c, SheetCategory, CategoryNames[int(s.meta.category)]);
   label(SheetLabelX, SheetFolder, "FOLDER");
@@ -251,7 +252,7 @@ inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s)
     p.text(field.x + Pad, field.y + ChipH / 2, empty ? std::string("new tag, Enter") : s.tagDraft, Text9, false, empty ? c.dim : c.text, Align::Left, field.w - 2 * Pad);
     int caretX = field.x + Pad + (empty ? 0 : p.textWidth(s.tagDraft, Text9, false) + 1); // the same 1 px caret bar as every field
     p.fill({caretX, field.y + 3, 1, ChipH - 6}, c.readout);
-  } else if (customTags(s.meta) < MaxCustomTags) chip(p, c, sheetChip(int(tags.size())), "+ custom", false);
+  } else if (customTags(s.meta) < MaxCustomTags) chipButton(p, c, sheetChip(int(tags.size())), "+ custom");
   p.text(SheetLabelX, SheetNotes.y + Button / 2, "NOTES", Text11, false, c.dim, Align::Left);
   well(p, c, SheetNotes);
   { // two visible lines, wrapped by width

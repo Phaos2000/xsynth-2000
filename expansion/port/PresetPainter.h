@@ -54,6 +54,12 @@ inline void chip(Painter &p, const Palette &c, Rect r, const std::string &label,
   outline(p, r, edge);
   p.text(r.x + r.w / 2, r.y + r.h / 2, label, layout::Text9, false, on ? 0xFFFFFF : c.text, Align::Center, r.w - 4);
 }
+// An action at chip size (e.g. "+ custom" in the tag grid): the button role (raised, bevelled)
+// at the chip's 64x16 and 9 px type, so it reads as an action, not as one more tag.
+inline void chipButton(Painter &p, const Palette &c, Rect r, const std::string &label) {
+  p.gradient(r, c.buttonTop, c.buttonBottom); p.bevel(r, true);
+  p.text(r.x + r.w / 2, r.y + r.h / 2, label, layout::Text9, false, c.text, Align::Center, r.w - 4);
+}
 inline void textField(Painter &p, const Palette &c, Rect r, const std::string &value, const std::string &placeholder, bool focused) {
   well(p, c, r);
   bool empty = value.empty();

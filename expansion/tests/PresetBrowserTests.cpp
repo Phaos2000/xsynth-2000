@@ -38,10 +38,11 @@ int main() {
   // ---- Alignment across groups
   check(InfoCol.x == ColumnBrowse && Import.x == ColumnBrowse && Cancel.x == ColumnBrowse, "info pane, IMPORT and CANCEL sit under BROWSE");
   check(Folder.x == ColumnSave && Keep.x == ColumnSave && Keep.r() == ContentRight && InfoCol.r() == ContentRight, "FOLDER/KEEP under SAVE, right edges at 982");
-  check(Search.x == LeftCol.x && Search.w == LeftCol.w && scope(0).x == stripChip(0).x, "search = left column width; scope starts on the first chip column");
+  check(Search.x == facetBar(CategoryBarY).x && Search.r() == facetBar(CategoryBarY).r() && scope(0).x == stripChip(0).x, "search = the facet bars' edges; scope starts on the first chip column");
   check(scope(1).x == stripChip(1).x && FavouritesOnly.x == stripChip(3).x && SortButton.x == stripChip(4).x && SortButton.r() == stripChip(5).r() && CountX == stripChip(6).x, "top bar on the chip columns");
   check(ColCategory == stripChip(3).x && ColAuthor == stripChip(5).x && ColTags == stripChip(6).x && ColStar == starHit(0).x + starHit(0).w / 2, "list columns on the chip columns; star centred on its hit area");
   check(List.y == TagStrip.b() + Gap && listRow(ListRows - 1).b() == List.b() - Gap && Scrollbar.b() == List.b() - Gap && listRow(0).r() + Gap == Scrollbar.x, "list: 4 px inset, rows stop before the scrollbar");
+  check(AuthorBarY - (CategoryRowY + CategoryRows * Row) == GroupGap && InfoTagsBarY + Bar + Gap == InfoTagChipsY && InfoDetailsBarY + Bar + Gap + 2 * Row <= RegionBottom - Pad, "one GroupGap; info pane fits");
   check(facetRow(CategoryRowY, 0).x == facetBar(CategoryBarY).x && facetRow(CategoryRowY, 0).w == facetBar(CategoryBarY).w && infoChip(0).x == InfoX, "facet rows = bar edges; info chips on the info column");
   check(MidCol.r() + Pad == InfoCol.x && LeftCol.r() + Pad == MidCol.x, "regions separated by one 8 px gap");
   check(stripChip(StripChips - 1).r() == TagStrip.r() - Pad, "tag strip chips fill the strip exactly");
@@ -53,9 +54,10 @@ int main() {
     check(onColumns(r), "save sheet control spans whole columns");
   check(sheetChip(SheetChips - 1).r() == Sheet.r() - Pad && SheetNotes.r() == Sheet.r() - Pad && SheetSave.r() == Sheet.r() - Pad, "save sheet right edges align");
   check(SheetAuthor.r() == SheetNewFolder.r() && SheetCategory.r() == SheetModWheel.r() && SheetAuthor.r() == SheetCategory.r() && SheetAuthor.r() == Sheet.r() - Pad && SheetBased.r() == SheetNotes.r() && SheetFolder.r() + Gap == SheetNewFolder.x && SheetCounterX == sheetCol(4) && SheetName.r() <= SheetCounterX - Gap, "fields span the 8 control columns; the name counter starts column 4");
-  check(SheetBasedY - (SheetNotesY + SheetNotesH) == Pad && SheetButtonsY - SheetBasedY == SheetRowPitch && SheetNotesY - (SheetTagsY + SheetChipRows * Row - Gap) == Pad, "8 px between every group");
+  check(SheetBasedY - (SheetNotesY + SheetNotesH) == GroupGap && SheetCategoryY - SheetAuthor.b() == GroupGap && SheetModWheelY - SheetFolder.b() == GroupGap && SheetButtonsY - SheetBasedY == SheetRowPitch && SheetNotesY - (SheetTagsY + SheetChipRows * Row - Gap) == Pad, "8 px inside a group, GroupGap between groups");
+  check(SheetNewFolder.x == sheetCol(7) && SheetNewFolder.w == sheetSpan(2) && SheetNewFolder.x == SheetSave.x, "NEW... is a 2-column sheet button under SAVE");
   check(SheetCancel.x == sheetChip(2).x && SheetExport.x == sheetChip(4).x && SheetSave.x == sheetChip(6).x, "sheet buttons sit on the tag chip columns");
-  check(SheetAuthorY - SheetNameY == SheetRowPitch && SheetModWheelY - SheetFolderY == SheetRowPitch && sheetTitle(Sheet.y).y - Sheet.y == Pad, "row rhythm 32, title bar one pad in");
+  check(SheetAuthorY - SheetNameY == SheetRowPitch && SheetFolderY - SheetCategoryY == SheetRowPitch && sheetTitle(Sheet.y).y - Sheet.y == Pad, "row rhythm 32, title bar one pad in");
   check(listRow(ListRows - 1).b() <= List.b() && PackRowY + PackRows * Row <= RegionBottom - Gap, "rows fit their regions");
   check(Sheet.b() <= 568 && Sheet.y >= 48 && Sheet.x * 2 + Sheet.w == 992, "save sheet centred inside the face");
   check(Cancel.w == HeaderButtonW && Import.w == HeaderButtonW && SheetCancel.w == sheetSpan(2), "browser buttons mirror the header (104); sheet buttons are 2 columns (declared)");
@@ -77,9 +79,8 @@ int main() {
   click(FavouritesOnly); check(s.list.size() == 1, "favourites-only scope"); click(FavouritesOnly);
   click(scope(2)); check(s.list.size() == 1 && lib.entries[size_t(s.list[0])].meta.name == "My Lead", "USER scope"); click(scope(0));
   int pages = 1; auto tags = stripTags(0, pages); int evolving = int(std::find(tags.begin(), tags.end(), "Evolving") - tags.begin());
-  check(evolving < int(tags.size()) && pages > 1, "Evolving on the first tag page, more pages exist");
+  check(evolving < int(tags.size()) && pages == 1 && int(tags.size()) == int(flatTags().size()), "the strip shows the whole vocabulary, no paging");
   click(stripChip(evolving)); check(s.list.size() == 2, "tag chip filters"); click(stripChip(evolving));
-  click(stripChip(StripSlots - 1)); check(s.tagPage == 1, "more chip pages the tags");
   check(browserWheel(s, -1) && s.scroll == 3, "wheel scrolls three rows");
   for (char ch : std::string("a:other")) browserKey(s, lib, Key::Char, char32_t(ch));
   check(s.query.text == "a:other" && s.list.size() == 22 && s.scroll == 0, "typing searches immediately");

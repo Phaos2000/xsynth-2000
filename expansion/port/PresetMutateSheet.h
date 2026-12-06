@@ -1,11 +1,12 @@
 // GPL-2.0-or-later. MUTATE sheet (MUTATION-DESIGN.md section 6), on the shared sheet grid
 // of PresetBrowserLayout.h: 9 columns of 64 on a 68 pitch, column 0 = labels (one per row),
 // every control spans whole columns, every row is a label + controls, one height in every mode.
-// Groups, top to bottom (8 px inside a group, 16 px between groups):
+// Groups, top to bottom (8 px between rows of a group, GroupGap = 12 px between groups):
 //   setup:   MODE (4 x 2 columns) | INTO (PATCH, MORPH B) + PARTNER or CATEGORY (4)
 //            | STRENGTH (6) + SEED (2)
 //   rules:   LOCK (14 sections on columns 1..7 in 2 rows; VOICING and CONTROLS stacked in
-//            column 8) | GUARD (7 chips; after a run each shows how many tries it rejected)
+//            column 8) | GUARD (7 chips, fixed labels) + REJECTED (flat 9 px count centred under
+//            each guard after a run, "-" before)
 //   test:    STRICT, NOTE, HOLD (setting dropdowns, 2 each) + kept count (readout, 2)
 //   results: 2 x 4 tiles of 2 columns (48 px level envelopes, 2 px per point)
 //   actions: UNDO, CANCEL, KEEP..., GENERATE (primary on the right, as on the save sheet and in
@@ -26,13 +27,13 @@
 #include <vector>
 namespace xs::presets {
 namespace layout {
-inline constexpr int MutGroupGap = 2 * Pad; // 16 between groups
 inline constexpr int MutTileH = 72, MutTileCols = 4, MutTileRows = 2, MutTileSpan = 2, MutLockCols = 7, MutLockRows = 2;
 inline constexpr int MutThumbPoints = 58, MutThumbH = 44; // 58 points x 2 px = 116 = tile width - 2 pads
 inline constexpr int MutModeOff = SheetTopY, MutTargetOff = MutModeOff + SheetRowPitch, MutStrengthOff = MutTargetOff + SheetRowPitch;
-inline constexpr int MutLockOff = MutStrengthOff + Button + MutGroupGap, MutGuardOff = MutLockOff + MutLockRows * Row - Gap + Pad;
-inline constexpr int MutTestOff = MutGuardOff + ChipH + MutGroupGap, MutTilesOff = MutTestOff + Button + MutGroupGap;
-inline constexpr int MutFooterOff = MutTilesOff + MutTileRows * MutTileH + (MutTileRows - 1) * Gap + MutGroupGap, MutH = MutFooterOff + Button + Pad;
+inline constexpr int MutLockOff = MutStrengthOff + Button + GroupGap, MutGuardOff = MutLockOff + MutLockRows * Row - Gap + Pad;
+inline constexpr int MutRejectedOff = MutGuardOff + ChipPitchY; // flat counts under the guard chips
+inline constexpr int MutTestOff = MutRejectedOff + ChipH + GroupGap, MutTilesOff = MutTestOff + Button + GroupGap;
+inline constexpr int MutFooterOff = MutTilesOff + MutTileRows * MutTileH + (MutTileRows - 1) * Gap + GroupGap, MutH = MutFooterOff + Button + Pad;
 inline constexpr int MutY = sheetTopFor(MutH);
 inline constexpr Rect MutSheet{SheetX, MutY, SheetW, MutH};
 inline constexpr Rect mutMode(int i) { return {sheetCol(1 + 2 * i), MutY + MutModeOff, sheetSpan(2), Button}; }   // MUTATE NEARBY BREED RANDOM
@@ -46,6 +47,7 @@ inline constexpr Rect mutKeep(int i) {
                 : Rect{sheetCol(8), MutY + MutLockOff + (i - 14) * Row, ChipW, ChipH};
 }
 inline constexpr Rect mutGuard(int i) { return {sheetCol(1 + i), MutY + MutGuardOff, ChipW, ChipH}; }
+inline constexpr Rect mutRejected(int i) { return {sheetCol(1 + i), MutY + MutRejectedOff, ChipW, ChipH}; }
 inline constexpr Rect MutStrict{SheetFieldX, MutY + MutTestOff, sheetSpan(2), Button};
 inline constexpr Rect MutNote{sheetCol(3), MutY + MutTestOff, sheetSpan(2), Button};
 inline constexpr Rect MutHold{sheetCol(5), MutY + MutTestOff, sheetSpan(2), Button};
@@ -119,16 +121,18 @@ inline void draw(Painter &p, const Palette &c, const State &s) {
   label(mutKeep(0), "LOCK");
   for (int i = 0; i < MutKeepCount; ++i) chip(p, c, mutKeep(i), keepName(i), s.keep(i));
   label(mutGuard(0), "GUARD");
+  for (int i = 0; i < GuardCount; ++i) chip(p, c, mutGuard(i), GuardNames[i], (s.guards >> i) & 1u);
+  label(mutRejected(0), "REJECTED"); // read-only: flat 9 px text, on the chip's centre line
   for (int i = 0; i < GuardCount; ++i) {
-    std::string t = GuardNames[i]; if (s.ran && s.rejected[size_t(i)]) t += " " + std::to_string(s.rejected[size_t(i)]);
-    chip(p, c, mutGuard(i), t, (s.guards >> i) & 1u);
+    auto r = mutRejected(i); bool any = s.ran && s.rejected[size_t(i)] > 0;
+    p.text(r.x + r.w / 2, r.y + r.h / 2, s.ran ? std::to_string(s.rejected[size_t(i)]) : std::string("-"), Text9, any, any ? c.text : c.dim, Align::Center);
   }
   label(MutStrict, "TEST");
   char hold[24]; std::snprintf(hold, sizeof hold, "HOLD: %.1f S", HoldSeconds[s.hold]);
   dropdown(p, c, MutStrict, StrictNames[s.strict]); dropdown(p, c, MutNote, RenderNotes[s.render]); dropdown(p, c, MutHold, hold);
   std::string result = s.busy ? "WORKING..." : !s.note.empty() ? s.note : s.ran ? std::to_string(s.kept) + " OF " + std::to_string(s.tried) + " KEPT" : "-";
   readout(p, c, MutResult, result, !s.ran && !s.busy && s.note.empty());
-  label(mutTile(0), "RESULTS");
+  label({mutTile(0).x, mutTile(0).y, mutTile(0).w, Button}, "RESULTS"); // on the first row line, like every other label
   for (int i = 0; i < CandidateCount; ++i) {
     auto r = mutTile(i); well(p, c, r);
     if (i >= int(s.tiles.size())) {

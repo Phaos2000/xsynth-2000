@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. MUTATE sheet: declared grid (same frame as the save sheet), rows in
 // the design's order, hit testing, keys, outcomes. No Windows.
 #include "PresetMutateSheet.h"
+#include <cstdlib>
 #include <iostream>
 using namespace xs::presets; using namespace xs::presets::layout; namespace ms = xs::presets::mutatesheet;
 static int failures = 0;
@@ -21,20 +22,20 @@ int main() {
   // Grid: the shared sheet grid; every control spans whole columns 1..8, labels in column 0.
   auto onColumns = [](Rect r) { int c = (r.x - sheetCol(0)) / ChipPitchX, n = (r.w + Gap) / ChipPitchX; return c >= 1 && r.x == sheetCol(c) && r.w == sheetSpan(n) && n >= 1 && c + n <= SheetCols; };
   check(MutSheet.x == Sheet.x && MutSheet.w == Sheet.w && MutSheet.y >= 48 && MutSheet.b() <= 568 && on4(MutSheet), "same frame as the save sheet, inside the face");
-  check(MutSheet.y - 48 == 568 - MutSheet.b(), "centred in the face");
+  check(std::abs((MutSheet.y - 48) - (568 - MutSheet.b())) <= Module, "centred in the face (to the 4 px module)");
   for (int i = 0; i < 4; ++i) check(onColumns(mutMode(i)) && onColumns(mutButton(i)) && mutButton(i).x == mutMode(i).x && mutButton(i).w == mutMode(i).w, "MODE buttons and the footer buttons share the 2-column grid");
   for (int i = 0; i < 2; ++i) check(mutTarget(i).x == mutMode(i).x && mutTarget(i).w == mutMode(i).w, "INTO buttons under the first two MODE buttons");
   check(MutOption.x == mutMode(2).x && MutOption.r() == mutMode(3).r() && MutOption.y == mutTarget(0).y, "PARTNER/CATEGORY fills the INTO row's right half");
   for (int i = 0; i < ms::CandidateCount; ++i) check(onColumns(mutTile(i)) && mutTile(i).x == mutButton(i % 4).x && mutTile(i).w == mutButton(i % 4).w && on4(mutTile(i)), "tiles on the button columns");
-  for (Rect r : {MutStrength, MutSeed, MutOption, MutStrict, MutNote, MutHold, MutResult, mutKeep(0), mutKeep(15), mutGuard(0), mutGuard(6)}) check(onColumns(r) && on4(r), "control spans whole columns, on the 4 px module");
+  for (Rect r : {MutStrength, MutSeed, MutOption, MutStrict, MutNote, MutHold, MutResult, mutKeep(0), mutKeep(15), mutGuard(0), mutGuard(6), mutRejected(0)}) check(onColumns(r) && on4(r), "control spans whole columns, on the 4 px module");
   for (Rect r : {mutButton(3), MutSeed, MutResult, MutOption, mutKeep(14), mutKeep(15), mutTile(3), mutTile(7)}) check(r.r() == MutSheet.r() - Pad, "full rows end at the sheet's inner edge");
   check(MutStrict.x == mutMode(0).x && MutNote.x == mutMode(1).x && MutHold.x == mutMode(2).x && MutResult.x == mutMode(3).x, "TEST row on the 2-column grid");
   check(MutStrength.r() + Gap == MutSeed.x && MutStrength.w == sheetSpan(6) && MutSeed.w == sheetSpan(2), "STRENGTH 6 + SEED 2");
-  // Rhythm: 24 px rows on a 32 pitch, chip rows on the 20 pitch, 8 inside a group, 16 between groups.
+  // Rhythm: 24 px rows on a 32 pitch, chip rows on the 20 pitch, 8 inside a group, GroupGap (12) between groups.
   check(mutTarget(0).y - mutMode(0).y == SheetRowPitch && MutStrength.y - mutTarget(0).y == SheetRowPitch, "24 px rows on the 32 pitch");
-  check(mutKeep(0).y - MutStrength.b() == 2 * Pad && mutKeep(7).y - mutKeep(0).y == ChipPitchY && mutKeep(7).x == mutKeep(0).x && mutGuard(0).y - mutKeep(7).b() == Pad && MutStrict.y - mutGuard(0).b() == 2 * Pad, "LOCK 7 x 2 on the 20 pitch; groups 16 apart");
+  check(mutKeep(0).y - MutStrength.b() == GroupGap && mutKeep(7).y - mutKeep(0).y == ChipPitchY && mutKeep(7).x == mutKeep(0).x && mutGuard(0).y - mutKeep(7).b() == Pad && mutRejected(0).y - mutGuard(0).y == ChipPitchY && mutRejected(3).x == mutGuard(3).x && MutStrict.y - mutRejected(0).b() == GroupGap, "LOCK 7 x 2 on the 20 pitch; REJECTED under GUARD; groups GroupGap apart");
   check(mutKeep(14).x == sheetCol(8) && mutKeep(15).y == mutKeep(7).y && mutKeep(14).y == mutKeep(0).y && mutGuard(6).x == mutKeep(6).x, "VOICING/CONTROLS stacked in column 8; GUARD under the sections");
-  check(mutTile(0).y - MutStrict.b() == 2 * Pad && mutTile(4).y - mutTile(0).b() == Gap && mutButton(0).y - mutTile(4).b() == 2 * Pad && MutSheet.b() - mutButton(0).b() == Pad, "tiles and buttons");
+  check(mutTile(0).y - MutStrict.b() == GroupGap && mutTile(4).y - mutTile(0).b() == Gap && mutButton(0).y - mutTile(4).b() == GroupGap && MutSheet.b() - mutButton(0).b() == Pad, "tiles and buttons");
   check(MutThumbPoints * 2 == mutTile(0).w - 2 * Pad && MutTileH == Pad + MutThumbH + Gap + Pad + Pad, "thumbnail: whole pixels per point, equal insets");
   check(SheetLabelX + SheetLabelW + Gap == SheetFieldX && sheetTitle(MutSheet.y).y == MutSheet.y + Pad, "label column = column 0; title one pad in");
   // Behaviour

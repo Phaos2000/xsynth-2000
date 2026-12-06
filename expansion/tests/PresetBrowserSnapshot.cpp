@@ -45,8 +45,10 @@ int main(int argc, char **argv) {
         p.text(12, 24, "XSYNTH 2000  (header stand-in)", 11, true, 0xBFD4E6, Align::Left);
         if (which == 0) {
           BrowserState s; s.query.scope = Scope::Factory; s.query.category = int(Category::Pad); s.query.tags = {"Evolving", "Alien"}; s.refresh(lib); s.selected = 1;
+          // Right-click first so the row under the menu is drawn selected, as in the editor.
+          auto r = xs::presets::layout::listRow(6); if (scale == 2) browserRightClick(s, r.x + 120, r.y + 10);
           drawBrowser(p, pal, lib, s);
-          if (scale == 2) { static xs::menu::MenuState rm; auto r = xs::presets::layout::listRow(6); browserRightClick(s, r.x + 120, r.y + 10); rm.open(p, menus::rowMenu(lib, s.selected), r.x + 120, r.y + 10); drawMenu(p, pal, rm); }
+          if (scale == 2) { static xs::menu::MenuState rm; rm.open(p, menus::rowMenu(lib, s.selected), r.x + 120, r.y + 10); drawMenu(p, pal, rm); }
         } else if (which >= 3) { // 3: MUTATE mode after a run; 4: BREED (partner row), before a run
           for (int y = 48; y < 568; y += 40) p.gradient({0, y, 992, 40}, 0x2A2E32, 0x1F2226);   // stand-in face
           namespace ms = xs::presets::mutatesheet; ms::State s; s.from = "Dyson Swarm"; s.setSeed(41377);
