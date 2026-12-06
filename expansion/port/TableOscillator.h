@@ -20,7 +20,7 @@ struct Oscillator {
     BandChoice band{};FrameChoice frames{};
     double lastHz=-1,lastSr=-1,lastRootHz=-1,lastClockSr=-1,cycleHz=0,increment=0;float lastPosition=-1;
     std::array<float,4> previousPulseDuty{{-1,-1,-1,-1}};
-    void assign(Selection c){selection=c;previousPulseDuty.fill(-1);lastHz=lastSr=lastRootHz=lastClockSr=-1;lastPosition=-1;}
+    void assign(Selection c){selection=c;band.table=nullptr;previousPulseDuty.fill(-1);lastHz=lastSr=lastRootHz=lastClockSr=-1;lastPosition=-1;}
     template<class Analytic> float read(int path,double hz,float pm,float position,float shape,double sr,bool&wrapped,Analytic analytic,bool silent=false){
       hz=selection.positionFrequency(hz,position);
       if(hz!=lastRootHz||sr!=lastClockSr){cycleHz=hz/selection.root();increment=cycleHz/sr;lastRootHz=hz;lastClockSr=sr;}
@@ -37,7 +37,7 @@ struct Oscillator {
       const auto&t=*selection.data;
       if(position!=lastPosition){frames=chooseFrames(t,position,selection.frame);lastPosition=position;}
       if(selection.sample==Sample::Band&&(frequency!=lastHz||sr!=lastSr)){
-        band=chooseBand(t,frequency,sr);lastHz=frequency;lastSr=sr;
+        band=chooseBandNear(t,frequency,sr,band);lastHz=frequency;lastSr=sr;
       }
       // Common HOLD/LINEAR reads do not need a BAND ReadPlan or unused
       // interpolation addresses. Arithmetic order matches plannedFrame/planned.

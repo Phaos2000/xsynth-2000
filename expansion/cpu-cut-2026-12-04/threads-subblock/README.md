@@ -38,7 +38,7 @@ the span at 1 sample, exactly as the per-sample loop applies it.
   `GroupWorkers.h` (Windows pool: MMCSS, WaitOnAddress; from the first
   prototype incl. its validator-hang fix), `PortableWorkers.h` (std::thread pool
   for offline checks on any OS).
-- `threads-subblock.patch` the same as a diff against `expansion/port` + cut 6.
+- `threads-subblock.patch` the same as a diff against `expansion/port` (cuts 6-8).
 - `EngineBlock.inc`, `PluginLoop.inc`, `PluginWorkers.inc`, `apply-subblock.py`
   the generator (python3 apply-subblock.py <port folder>).
 - `CMake-snippet.txt` build option and the offline targets.

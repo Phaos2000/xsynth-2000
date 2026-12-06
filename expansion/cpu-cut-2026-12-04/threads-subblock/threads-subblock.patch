@@ -1,5 +1,27 @@
---- a/expansion/port/ExpandedEngine.h	2026-12-06 19:29:18.940724162 +0000
-+++ b/expansion/port/ExpandedEngine.h	2026-12-06 20:13:06.822549415 +0000
+diff -ruN a/expansion/port/DualVcf.h b/expansion/port/DualVcf.h
+--- a/expansion/port/DualVcf.h	2026-12-06 21:02:37.021068497 +0000
++++ b/expansion/port/DualVcf.h	2026-12-06 21:02:37.025967401 +0000
+@@ -6,7 +6,7 @@
+     to.cachedCutoff=from.cachedCutoff;to.cachedHighCoefficient=from.cachedHighCoefficient;to.cachedDamping=from.cachedDamping;to.cachedCalibration=from.cachedCalibration;to.cachedFilterType=from.cachedFilterType;to.cachedFilterStages=from.cachedFilterStages;to.types=from.types;to.slope=from.slope;
+   }
+   void secondaryControl(Voice&v){
+-    if(!filterRoute&&!dualControlFrames)return;
++    if(!filterRoute&&!XS_DUALFRAMES(v))return;
+     auto&b=v.dual.b;int type=bTypeKind,stages=bFilterStages;
+     b.types.select(type,transitionSamples);b.slope.select(stages-1,transitionSamples);
+     float tracking=bTrackingBase,hz=v.hz*tuneBend*v.tune;
+@@ -18,7 +18,7 @@
+     if(law||cutoff!=b.cachedCutoff){b.cachedCutoff=cutoff;b.cachedDamping=nominal;b.cachedFilterType=type;b.cachedFilterStages=stages;float g=highcut::coefficient(cutoff,sr);b.cachedHighCoefficient=type==0?g/b.cachedCalibration:type==1?g*b.cachedCalibration:g;}
+     b.highStep=(b.cachedHighCoefficient-b.highG)*.125f;b.dampingStep=(highcut::resonanceDamping(nominal)-b.damping)*.125f;b.resonanceStep=(highcut::resonanceStrength(nominal)-b.resonanceStrength)*.125f;
+   }
+-  void advanceSecondary(Voice&v){if(!filterRoute&&!dualControlFrames)return;auto&b=v.dual.b;b.types.advance();b.slope.advance();b.highG=std::max(0.f,b.highG+b.highStep);b.damping=std::clamp(b.damping+b.dampingStep,-.04f,2.f);b.resonanceStrength=std::clamp(b.resonanceStrength+b.resonanceStep,0.f,1.f);}
++  void advanceSecondary(Voice&v){if(!filterRoute&&!XS_DUALFRAMES(v))return;auto&b=v.dual.b;b.types.advance();b.slope.advance();b.highG=std::max(0.f,b.highG+b.highStep);b.damping=std::clamp(b.damping+b.dampingStep,-.04f,2.f);b.resonanceStrength=std::clamp(b.resonanceStrength+b.resonanceStep,0.f,1.f);}
+   template<class C>static float filterHistory(float*history,float input,const C&coefficient){
+     int stages=coefficient.slope.remaining?2:coefficient.slope.target+1;float highInput=input,highFirst=0;double alpha=coefficient.resonanceStrength>0?highcut::radialAlpha(coefficient.highG,coefficient.resonanceStrength):0;
+     for(int i=0;i<stages;++i){float output[4]{};float damping=coefficient.damping;
+diff -ruN a/expansion/port/ExpandedEngine.h b/expansion/port/ExpandedEngine.h
+--- a/expansion/port/ExpandedEngine.h	2026-12-06 21:02:37.021165452 +0000
++++ b/expansion/port/ExpandedEngine.h	2026-12-06 21:02:37.026046997 +0000
 @@ -11,6 +11,30 @@
  #include "PhaseWrap.h"
  #include "LfoMotion.h"
@@ -131,7 +153,7 @@
        if(v.retiring){v.audibility=std::max(0.f,v.audibility-1.f/transitionSamples);}
        else if(v.audibility<1)v.audibility=std::min(1.f,v.audibility+1.f/transitionSamples);
      float weighted=sample*v.audibility;
-@@ -1034,7 +1061,7 @@
+@@ -1049,7 +1076,7 @@
      for(int i=0;i<N;++i)if(v[i]!=&note){adoptSharedTopology(*v[i],note);v[i]->resonanceStrength=note.resonanceStrength;v[i]->resonanceStep=note.resonanceStep;}
      float env1=groups[note.group].envelopeValue[0],env2=groups[note.group].envelopeValue[1];
      float depth=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f),fm=8*depth*note.cross.weights[1],pm=4*depth*note.cross.weights[2];
@@ -140,7 +162,7 @@
      float ratio=std::max(0.f,1+directPitch),shape[2]={std::clamp(p[1]+note.mod[1],0.f,1.f),std::clamp(p[3]+note.mod[4],0.f,1.f)};
      float balance=std::clamp(p[7]+note.mod[7],0.f,1.f),spread=50*std::clamp(float(state[Detune])+note.mod[41],0.f,1.f);
      alignas(16)float detune[4]{};
-@@ -1103,7 +1130,7 @@
+@@ -1118,7 +1145,7 @@
      for(int i=0;i<N;++i)if(v[i]!=&note){adoptSharedTopology(*v[i],note);v[i]->resonanceStrength=note.resonanceStrength;v[i]->resonanceStep=note.resonanceStep;}
      float env1=groups[note.group].envelopeValue[0],env2=groups[note.group].envelopeValue[1];
      float depth=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f),fm=8*depth*note.cross.weights[1],pm=4*depth*note.cross.weights[2];
@@ -149,7 +171,7 @@
      float ratio=std::max(0.f,1+directPitch),shape[2]={std::clamp(p[1]+note.mod[1],0.f,1.f),std::clamp(p[3]+note.mod[4],0.f,1.f)};
      float balance=std::clamp(p[7]+note.mod[7],0.f,1.f),spread=50*std::clamp(float(state[Detune])+note.mod[41],0.f,1.f);
      alignas(16)float detune[4]{};
-@@ -1175,7 +1202,7 @@
+@@ -1190,7 +1217,7 @@
      for(int i=0;i<N;++i){std::copy_n(v[i]->topologyPhase[path].data(),2,v[i]->phase);v[i]->masterWrapped=v[i]->topologyWrapped[path];}
      float env1=groups[note.group].envelopeValue[0],env2=groups[note.group].envelopeValue[1];
      float depth=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f),fm=8*depth*note.cross.weights[1],pm=4*depth*note.cross.weights[2];
@@ -158,7 +180,7 @@
      float ratio=std::max(0.f,1+directPitch),shape[2]={std::clamp(p[1]+note.mod[1],0.f,1.f),std::clamp(p[3]+note.mod[4],0.f,1.f)};
      float balance=std::clamp(p[7]+note.mod[7],0.f,1.f),spread=50*std::clamp(float(state[Detune])+note.mod[41],0.f,1.f);
      alignas(16)float detune[4]{};
-@@ -1404,6 +1431,170 @@
+@@ -1419,6 +1446,170 @@
      if(topologyRemaining){float t=1-float(topologyRemaining)/transitionSamples;preLimiterOutput=topologyFrom*(1-t)+preLimiterOutput*t;preOutputLeft=topologyFromLeft*(1-t)+preOutputLeft*t;preOutputRight=topologyFromRight*(1-t)+preOutputRight*t;if(!--topologyRemaining&&topologyPending)changed=true;}
      return finishOutput();
    }
@@ -329,117 +351,9 @@
    float next() {
      if(!groupLive||groupSize<4)return nextScalar();
      batchSaturated=false;
---- a/expansion/port/DualVcf.h	2026-12-06 19:29:18.840059962 +0000
-+++ b/expansion/port/DualVcf.h	2026-12-06 20:13:06.822141539 +0000
-@@ -6,7 +6,7 @@
-     to.cachedCutoff=from.cachedCutoff;to.cachedHighCoefficient=from.cachedHighCoefficient;to.cachedDamping=from.cachedDamping;to.cachedCalibration=from.cachedCalibration;to.cachedFilterType=from.cachedFilterType;to.cachedFilterStages=from.cachedFilterStages;to.types=from.types;to.slope=from.slope;
-   }
-   void secondaryControl(Voice&v){
--    if(!filterRoute&&!dualControlFrames)return;
-+    if(!filterRoute&&!XS_DUALFRAMES(v))return;
-     auto&b=v.dual.b;int type=bTypeKind,stages=bFilterStages;
-     b.types.select(type,transitionSamples);b.slope.select(stages-1,transitionSamples);
-     float tracking=bTrackingBase,hz=v.hz*tuneBend*v.tune;
-@@ -18,7 +18,7 @@
-     if(law||cutoff!=b.cachedCutoff){b.cachedCutoff=cutoff;b.cachedDamping=nominal;b.cachedFilterType=type;b.cachedFilterStages=stages;float g=highcut::coefficient(cutoff,sr);b.cachedHighCoefficient=type==0?g/b.cachedCalibration:type==1?g*b.cachedCalibration:g;}
-     b.highStep=(b.cachedHighCoefficient-b.highG)*.125f;b.dampingStep=(highcut::resonanceDamping(nominal)-b.damping)*.125f;b.resonanceStep=(highcut::resonanceStrength(nominal)-b.resonanceStrength)*.125f;
-   }
--  void advanceSecondary(Voice&v){if(!filterRoute&&!dualControlFrames)return;auto&b=v.dual.b;b.types.advance();b.slope.advance();b.highG=std::max(0.f,b.highG+b.highStep);b.damping=std::clamp(b.damping+b.dampingStep,-.04f,2.f);b.resonanceStrength=std::clamp(b.resonanceStrength+b.resonanceStep,0.f,1.f);}
-+  void advanceSecondary(Voice&v){if(!filterRoute&&!XS_DUALFRAMES(v))return;auto&b=v.dual.b;b.types.advance();b.slope.advance();b.highG=std::max(0.f,b.highG+b.highStep);b.damping=std::clamp(b.damping+b.dampingStep,-.04f,2.f);b.resonanceStrength=std::clamp(b.resonanceStrength+b.resonanceStep,0.f,1.f);}
-   template<class C>static float filterHistory(float*history,float input,const C&coefficient){
-     int stages=coefficient.slope.remaining?2:coefficient.slope.target+1;float highInput=input,highFirst=0;double alpha=coefficient.resonanceStrength>0?highcut::radialAlpha(coefficient.highG,coefficient.resonanceStrength):0;
-     for(int i=0;i<stages;++i){float output[4]{};float damping=coefficient.damping;
---- a/expansion/port/UnisonGroups.h	2026-12-06 19:29:18.840635044 +0000
-+++ b/expansion/port/UnisonGroups.h	2026-12-06 20:13:06.822042943 +0000
-@@ -1,6 +1,6 @@
- // GPL-2.0-or-later. Private Engine implementation; fixed bounded member storage.
-   struct Intent {bool held=false;int note=0,id=-1;float velocity=0;uint32_t age=0;bool keyDown=true,pedalLatched=false;};
--  struct Group {bool active=false,gate=false,fault=false,noteCoherent=false,noteShared=false,noteFinished=false,discreteShared=false;uint8_t topologyDominant=0;int intent=-1,fade=0,sharingDelay=0;uint32_t age=0,intentAge=0;float last=0,previous=0,lastLeft=0,lastRight=0,previousLeft=0,previousRight=0;float envelopeValue[2]{};};
-+  struct XS_THREAD_ALIGN Group {bool active=false,gate=false,fault=false,noteCoherent=false,noteShared=false,noteFinished=false,discreteShared=false;uint8_t topologyDominant=0;int intent=-1,fade=0,sharingDelay=0;uint32_t age=0,intentAge=0;float last=0,previous=0,lastLeft=0,lastRight=0,previousLeft=0,previousRight=0;float envelopeValue[2]{};};
-   std::array<Intent,MemberCapacity> intents{};
-   std::array<Group,MemberCapacity> groups{};
-   bool groupLive=false;
---- a/expansion/port/Plugin.cpp	2026-12-06 19:29:18.840345987 +0000
-+++ b/expansion/port/Plugin.cpp	2026-12-06 20:13:06.822891125 +0000
-@@ -1,5 +1,11 @@
- // GPL-2.0-or-later. Original Xsynth (C) 1999 S. J. Brookes.
- #include "Core.h"
-+#ifdef XSYNTH_WORKER_THREADS
-+#include "GroupWorkers.h"
-+#include <memory>
-+#include <vector>
-+#include <algorithm>
-+#endif
- #include "NewInstanceDefaults.h"
- #include "OutputProtect.h"
- #include "ProtectState.h"
-@@ -100,10 +106,25 @@
-     protection.prepare(s.sampleRate,1,20,-1,true);
-     return AudioEffect::setupProcessing(s);
-   }
-+#ifdef XSYNTH_WORKER_THREADS
-+  // Candidate only: helper threads exist while the processor is active.
-+  // XSYNTH_WORKERS=<helpers> overrides the count; 0 keeps the serial path.
-+  std::unique_ptr<xs::GroupWorkers> workers;
-+  static int workerHelpers(){
-+    if(const char*value=std::getenv("XSYNTH_WORKERS"))return std::clamp(std::atoi(value),0,xs::GroupWorkers::MaxHelpers);
-+    DWORD bytes=0;GetLogicalProcessorInformation(nullptr,&bytes);std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> info(bytes/sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
-+    int cores=0;if(!info.empty()&&GetLogicalProcessorInformation(info.data(),&bytes))for(const auto&i:info)cores+=i.Relationship==RelationProcessorCore;
-+    return std::clamp(cores-1,0,3);
-+  }
-+#endif
-   tresult PLUGIN_API setActive(TBool on) override {
-     wasPlaying = false;
-     protection.reset();
-     engine.reset(processSetup.sampleRate > 0 ? processSetup.sampleRate : 44100);
-+#ifdef XSYNTH_WORKER_THREADS
-+    engine.attachWorkers(nullptr);workers.reset();
-+    if(on){if(int helpers=workerHelpers()){workers=std::make_unique<xs::GroupWorkers>(helpers);engine.attachWorkers(workers.get());}}
-+#endif
-     return AudioEffect::setActive(on);
-   }
-   tresult PLUGIN_API setProcessing(TBool on) override {
-@@ -222,6 +243,30 @@
-     if(data.numSamples==0){apply(0);states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);return kResultOk;}
-     bool silent=true;
-     const bool protecting=protectEnabled.load(std::memory_order_relaxed);
-+#ifdef XSYNTH_WORKER_THREADS
-+    // Candidate: render event-free spans of up to 64 samples per engine call.
-+    // A span ends before the next note event or parameter point; a parameter
-+    // that is interpolated every sample keeps the span at one sample, exactly
-+    // as the per-sample loop below applies it.
-+    float blockLeft[64],blockRight[64];
-+    for(int i=0;i<data.numSamples;) {
-+      if(active||eventReady)apply(i);
-+      int span=std::min(data.numSamples-i,64);
-+      if(eventReady)span=std::min(span,std::max(1,int(event.sampleOffset)-i));
-+      for(int q=0;q<active&&span>1;++q){const auto&lane=lanes[q];if(!lane.available)continue;
-+        if(lane.continuous&&lane.offset>lane.previousOffset)span=1;else span=std::min(span,std::max(1,lane.offset-i));}
-+      const int rendered=engine.nextBlock(blockLeft,blockRight,span);
-+      for(int k=0;k<rendered;++k,++i){
-+        float left=blockLeft[k],right=blockRight[k];protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
-+        if(data.numOutputs>0 && data.outputs)
-+          for(int c=0;c<data.outputs[0].numChannels;++c) {
-+            float y=data.outputs[0].numChannels==1?(left+right)*.5f:c==0?left:right;
-+            if(data.symbolicSampleSize==kSample32) { if(data.outputs[0].channelBuffers32[c])data.outputs[0].channelBuffers32[c][i]=y; }
-+            else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
-+          }
-+      }
-+    }
-+#else
-     for(int i=0;i<data.numSamples;++i) {
-       if(active||eventReady)apply(i); engine.next();float left=engine.outputLeft(),right=engine.outputRight();protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
-       if(data.numOutputs>0 && data.outputs)
-@@ -231,6 +276,7 @@
-           else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
-         }
-     }
-+#endif
-     if(data.numOutputs>0 && data.outputs)data.outputs[0].silenceFlags=silent?((uint64(1)<<data.outputs[0].numChannels)-1):0;
-     states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);
-     return kResultOk;
---- /dev/null	2026-12-04 18:01:55.531266563 +0000
-+++ b/expansion/port/GroupRunner.h	2026-12-06 20:13:06.805973965 +0000
+diff -ruN a/expansion/port/GroupRunner.h b/expansion/port/GroupRunner.h
+--- a/expansion/port/GroupRunner.h	1970-01-01 00:00:00.000000000 +0000
++++ b/expansion/port/GroupRunner.h	2026-12-06 21:02:37.026132759 +0000
 @@ -0,0 +1,21 @@
 +// GPL-2.0-or-later. Worker-thread candidate (XSYNTH_WORKER_THREADS only).
 +// Standard-library-only interface the engine sees, so engine headers never pull in
@@ -462,8 +376,9 @@
 +};
 +}
 +#endif
---- /dev/null	2026-12-04 18:01:55.531266563 +0000
-+++ b/expansion/port/GroupWorkers.h	2026-12-06 20:13:06.806013586 +0000
+diff -ruN a/expansion/port/GroupWorkers.h b/expansion/port/GroupWorkers.h
+--- a/expansion/port/GroupWorkers.h	1970-01-01 00:00:00.000000000 +0000
++++ b/expansion/port/GroupWorkers.h	2026-12-06 21:02:37.026150979 +0000
 @@ -0,0 +1,84 @@
 +// GPL-2.0-or-later. Worker-thread prototype (candidate only, XSYNTH_WORKER_THREADS).
 +// A small pool of helper threads that render whole unison note groups in
@@ -549,8 +464,89 @@
 +};
 +}
 +#endif
---- /dev/null	2026-12-04 18:01:55.531266563 +0000
-+++ b/expansion/port/PortableWorkers.h	2026-12-06 20:13:06.805995586 +0000
+diff -ruN a/expansion/port/Plugin.cpp b/expansion/port/Plugin.cpp
+--- a/expansion/port/Plugin.cpp	2026-12-06 21:02:37.021502218 +0000
++++ b/expansion/port/Plugin.cpp	2026-12-06 21:02:37.026167769 +0000
+@@ -1,5 +1,11 @@
+ // GPL-2.0-or-later. Original Xsynth (C) 1999 S. J. Brookes.
+ #include "Core.h"
++#ifdef XSYNTH_WORKER_THREADS
++#include "GroupWorkers.h"
++#include <memory>
++#include <vector>
++#include <algorithm>
++#endif
+ #include "NewInstanceDefaults.h"
+ #include "OutputProtect.h"
+ #include "ProtectState.h"
+@@ -100,10 +106,25 @@
+     protection.prepare(s.sampleRate,1,20,-1,true);
+     return AudioEffect::setupProcessing(s);
+   }
++#ifdef XSYNTH_WORKER_THREADS
++  // Candidate only: helper threads exist while the processor is active.
++  // XSYNTH_WORKERS=<helpers> overrides the count; 0 keeps the serial path.
++  std::unique_ptr<xs::GroupWorkers> workers;
++  static int workerHelpers(){
++    if(const char*value=std::getenv("XSYNTH_WORKERS"))return std::clamp(std::atoi(value),0,xs::GroupWorkers::MaxHelpers);
++    DWORD bytes=0;GetLogicalProcessorInformation(nullptr,&bytes);std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> info(bytes/sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
++    int cores=0;if(!info.empty()&&GetLogicalProcessorInformation(info.data(),&bytes))for(const auto&i:info)cores+=i.Relationship==RelationProcessorCore;
++    return std::clamp(cores-1,0,3);
++  }
++#endif
+   tresult PLUGIN_API setActive(TBool on) override {
+     wasPlaying = false;
+     protection.reset();
+     engine.reset(processSetup.sampleRate > 0 ? processSetup.sampleRate : 44100);
++#ifdef XSYNTH_WORKER_THREADS
++    engine.attachWorkers(nullptr);workers.reset();
++    if(on){if(int helpers=workerHelpers()){workers=std::make_unique<xs::GroupWorkers>(helpers);engine.attachWorkers(workers.get());}}
++#endif
+     return AudioEffect::setActive(on);
+   }
+   tresult PLUGIN_API setProcessing(TBool on) override {
+@@ -222,6 +243,30 @@
+     if(data.numSamples==0){apply(0);states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);return kResultOk;}
+     bool silent=true;
+     const bool protecting=protectEnabled.load(std::memory_order_relaxed);
++#ifdef XSYNTH_WORKER_THREADS
++    // Candidate: render event-free spans of up to 64 samples per engine call.
++    // A span ends before the next note event or parameter point; a parameter
++    // that is interpolated every sample keeps the span at one sample, exactly
++    // as the per-sample loop below applies it.
++    float blockLeft[64],blockRight[64];
++    for(int i=0;i<data.numSamples;) {
++      if(active||eventReady)apply(i);
++      int span=std::min(data.numSamples-i,64);
++      if(eventReady)span=std::min(span,std::max(1,int(event.sampleOffset)-i));
++      for(int q=0;q<active&&span>1;++q){const auto&lane=lanes[q];if(!lane.available)continue;
++        if(lane.continuous&&lane.offset>lane.previousOffset)span=1;else span=std::min(span,std::max(1,lane.offset-i));}
++      const int rendered=engine.nextBlock(blockLeft,blockRight,span);
++      for(int k=0;k<rendered;++k,++i){
++        float left=blockLeft[k],right=blockRight[k];protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
++        if(data.numOutputs>0 && data.outputs)
++          for(int c=0;c<data.outputs[0].numChannels;++c) {
++            float y=data.outputs[0].numChannels==1?(left+right)*.5f:c==0?left:right;
++            if(data.symbolicSampleSize==kSample32) { if(data.outputs[0].channelBuffers32[c])data.outputs[0].channelBuffers32[c][i]=y; }
++            else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
++          }
++      }
++    }
++#else
+     for(int i=0;i<data.numSamples;++i) {
+       if(active||eventReady)apply(i); engine.next();float left=engine.outputLeft(),right=engine.outputRight();protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
+       if(data.numOutputs>0 && data.outputs)
+@@ -231,6 +276,7 @@
+           else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
+         }
+     }
++#endif
+     if(data.numOutputs>0 && data.outputs)data.outputs[0].silenceFlags=silent?((uint64(1)<<data.outputs[0].numChannels)-1):0;
+     states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);
+     return kResultOk;
+diff -ruN a/expansion/port/PortableWorkers.h b/expansion/port/PortableWorkers.h
+--- a/expansion/port/PortableWorkers.h	1970-01-01 00:00:00.000000000 +0000
++++ b/expansion/port/PortableWorkers.h	2026-12-06 21:02:37.026208494 +0000
 @@ -0,0 +1,63 @@
 +// GPL-2.0-or-later. Worker-thread candidate: portable pool for offline checks and
 +// cloud timing (std::thread, spin then condition-variable sleep). The Windows
@@ -615,3 +611,14 @@
 +};
 +}
 +#endif
+diff -ruN a/expansion/port/UnisonGroups.h b/expansion/port/UnisonGroups.h
+--- a/expansion/port/UnisonGroups.h	2026-12-06 21:02:37.021947778 +0000
++++ b/expansion/port/UnisonGroups.h	2026-12-06 21:02:37.026222524 +0000
+@@ -1,6 +1,6 @@
+ // GPL-2.0-or-later. Private Engine implementation; fixed bounded member storage.
+   struct Intent {bool held=false;int note=0,id=-1;float velocity=0;uint32_t age=0;bool keyDown=true,pedalLatched=false;};
+-  struct Group {bool active=false,gate=false,fault=false,noteCoherent=false,noteShared=false,noteFinished=false,discreteShared=false;uint8_t topologyDominant=0;int intent=-1,fade=0,sharingDelay=0;uint32_t age=0,intentAge=0;float last=0,previous=0,lastLeft=0,lastRight=0,previousLeft=0,previousRight=0;float envelopeValue[2]{};};
++  struct XS_THREAD_ALIGN Group {bool active=false,gate=false,fault=false,noteCoherent=false,noteShared=false,noteFinished=false,discreteShared=false;uint8_t topologyDominant=0;int intent=-1,fade=0,sharingDelay=0;uint32_t age=0,intentAge=0;float last=0,previous=0,lastLeft=0,lastRight=0,previousLeft=0,previousRight=0;float envelopeValue[2]{};};
+   std::array<Intent,MemberCapacity> intents{};
+   std::array<Group,MemberCapacity> groups{};
+   bool groupLive=false;

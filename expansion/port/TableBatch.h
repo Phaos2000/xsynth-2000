@@ -50,7 +50,7 @@ struct MemberTableBatch {
     for(int i=0;i<N;++i){auto&h=*heads[i];h.frames=frames;h.lastPosition=position;addressed[i]=wrapAdvanced(addressed[i]);
       if(selection.sample==Sample::Band&&(h.cycleHz!=h.lastHz||sr!=h.lastSr)){
         if(prepared&&prepared->lastHz==h.cycleHz&&prepared->lastSr==sr&&prepared->selection.data==&t)h.band=prepared->band;
-        else h.band=chooseBand(t,h.cycleHz,sr);
+        else h.band=chooseBandNear(t,h.cycleHz,sr,h.band);
         h.lastHz=h.cycleHz;h.lastSr=sr;
       }
     }
