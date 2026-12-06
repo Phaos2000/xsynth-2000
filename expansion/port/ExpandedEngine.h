@@ -660,6 +660,8 @@ class Engine : public LegacyEngine {
   // one-pole high-pass after the mixer removes it in those modes only; other modes
   // bypass it bit-exactly and keep the state primed so a mode change does not click.
   float dcPole=.99935f;
+  // XOR output follows the louder VCO level (VCO1/VCO2 Level matrix destinations).
+  static float xorLevel(const Voice&note){return std::max(std::clamp(1+note.mod[2],0.f,2.f),std::clamp(1+note.mod[5],0.f,2.f));}
   static bool dcMix(const Voice&note){return note.mix.remaining||(note.mix.target>=2&&note.mix.target<=4);}
   float dcBlock(Voice&v,float x)const{float y=x-v.dcX+dcPole*v.dcY;v.dcX=x;v.dcY=y;return y;}
   static void dcBypass(Voice&v,float x){v.dcX=x;v.dcY=0;}
@@ -743,7 +745,7 @@ class Engine : public LegacyEngine {
         case 1:return .5f*(std::min(1.f,2*(1-b))*o1+std::min(1.f,2*b)*o2);
         case 2:return (1-b)*o1+b*o1*o2;
         case 3:return (1-b)*o1+b*o1*(o2+1)*.5f;
-        case 4:return (1-b)*o1+b*((o1>=0)!=(o2>=0)?1.f:-1.f);
+        case 4:{float x=xorLevel(note);return (1-b)*o1+b*((o1>=0)!=(o2>=0)?x:-x);}
         default:return (1-b)*o1-b*o2;}};
       if(!v.mix.remaining)input=mix(v.mix.target);else for(int kind=0;kind<6;++kind)input+=v.mix.weights[kind]*mix(kind);
       if(!shared){v.damping=std::clamp(v.damping+v.dampingStep,-.04f,2.f);
@@ -929,7 +931,7 @@ class Engine : public LegacyEngine {
       case 1:input=_mm_mul_ps(_mm_set1_ps(.5f),_mm_add_ps(_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*(1-balance))),a),_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*balance)),b)));break;
       case 2:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),b));break;
       case 3:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),_mm_add_ps(b,one)),_mm_set1_ps(.5f)));break;
-      case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,one,_mm_set1_ps(-1.f));input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));break;}
+      case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,_mm_set1_ps(xorLevel(note)),_mm_set1_ps(-xorLevel(note)));input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));break;}
       default:input=_mm_sub_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));
     }
     alignas(16)float mixed[4];_mm_store_ps(mixed,input);
@@ -995,7 +997,7 @@ class Engine : public LegacyEngine {
       case 1:input=_mm_mul_ps(_mm_set1_ps(.5f),_mm_add_ps(_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*(1-balance))),a),_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*balance)),b)));break;
       case 2:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),b));break;
       case 3:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),_mm_add_ps(b,one)),_mm_set1_ps(.5f)));break;
-      case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,one,_mm_set1_ps(-1.f));input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));break;}
+      case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,_mm_set1_ps(xorLevel(note)),_mm_set1_ps(-xorLevel(note)));input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));break;}
       default:input=_mm_sub_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));
     }
     alignas(16)float mixed[4];_mm_store_ps(mixed,input);
@@ -1054,7 +1056,7 @@ class Engine : public LegacyEngine {
       case 1:input=_mm_mul_ps(_mm_set1_ps(.5f),_mm_add_ps(_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*(1-balance))),a),_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*balance)),b)));break;
       case 2:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),b));break;
       case 3:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),_mm_add_ps(b,one)),_mm_set1_ps(.5f)));break;
-      case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,one,_mm_set1_ps(-1.f));input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));break;}
+      case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,_mm_set1_ps(xorLevel(note)),_mm_set1_ps(-xorLevel(note)));input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));break;}
       default:input=_mm_sub_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));
     }
     alignas(16)float mixed[4];_mm_store_ps(mixed,input);
