@@ -6,6 +6,7 @@
 #include "DssiDialog.h"
 #include "ContextRegions.h"
 #include "SourceMenu.h"
+#include "DestinationMenu.h"
 #include "RomMenu.h"
 #include <iomanip>
 #include <commdlg.h>
