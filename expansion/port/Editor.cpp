@@ -994,15 +994,19 @@ struct Editor::Impl {
     // Row 6: status.
     const auto rows=morphRows();int discreteRows=0;for(int r=0;r<morphPlan.rows;++r)if(morphPlan.kinds[r]==morph::Kind::Discrete)++discreteRows;
     char policy[24]{},source[24]{},status[160]{};choiceText(morph::SwitchNames,int(std::round(a[MorphSwitch]*2)),policy,sizeof policy);choiceText(morph::SourceNames,morph::sourceIndex(a[MorphSource]),source,sizeof source);
+    const bool held=discreteRows>0&&int(std::round(a[MorphSwitch]*2))==0;
     if(xy){
       // Row 5 holds Y SOURCE and Y position; the status shrinks to the middle column.
       if(rows.empty())std::snprintf(status,sizeof status,"XY   press B, C or D and turn knobs");
+      else if(held)std::snprintf(status,sizeof status,"XY   %d switch%s held at A",discreteRows,discreteRows==1?"":"es");
       else std::snprintf(status,sizeof status,"XY   %d move%s   %d switch%s%s",int(rows.size()),rows.size()==1?"":"s",discreteRows,discreteRows==1?"":"es",editing?"   EDIT":"");
-      auto st=morphUi::field(0,1,5);well(st.x,st.y,st.w,st.h);textRaw(st.x+6,st.y,st.w-12,st.h,status,ref(style().readoutText),DT_LEFT);
+      auto st=morphUi::field(0,1,5);well(st.x,st.y,st.w,st.h);textRaw(st.x+6,st.y,st.w-12,st.h,status,held?morphColours().accent:ref(style().readoutText),DT_LEFT);
     } else {
     if(rows.empty())std::snprintf(status,sizeof status,"%s   No parameter moves yet: press B and turn knobs, or Alt-drag a knob",chain);
+    // HOLD A keeps every switch at A, so a switch stored in B/C/D would be silently unused: say so.
+    else if(held)std::snprintf(status,sizeof status,"%s   %d switch%s held at A: set SWITCH to AT 50%%",chain,discreteRows,discreteRows==1?"":"es");
     else std::snprintf(status,sizeof status,"%s   %d parameter%s move   %d switch%s (%s)   Source %s%s",chain,int(rows.size()),rows.size()==1?"":"s",discreteRows,discreteRows==1?"":"es",policy,source,editing?"   EDITING":"");
-    auto st=morphUi::status();well(st.x,st.y,st.w,st.h);textRaw(st.x+6,st.y,st.w-12,st.h,status,ref(style().readoutText),DT_LEFT);
+    auto st=morphUi::status();well(st.x,st.y,st.w,st.h);textRaw(st.x+6,st.y,st.w-12,st.h,status,held?morphColours().accent:ref(style().readoutText),DT_LEFT);
     }
     // Right half: every parameter that moves.
     morphScroll=std::clamp(morphScroll,0,std::max(0,int(rows.size())-morphUi::ListRows));
