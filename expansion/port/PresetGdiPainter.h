@@ -49,7 +49,7 @@ public:
     bar(z(r.x), z(r.y), z(r.r()), z(r.y) + t, a); bar(z(r.x), z(r.y), z(r.x) + t, z(r.b()), a);
     bar(z(r.x), z(r.b()) - t, z(r.r()), z(r.b()), b); bar(z(r.r()) - t, z(r.y), z(r.r()), z(r.b()), b);
   }
-  void text(int x, int y, const std::string &utf8, int px, bool bold, uint32_t rgb, Align a, int maxWidth) override {
+  void text(int x, int y, const std::string &utf8, int px, bool bold, uint32_t rgb, Align a, int maxWidth = 0) override {
     auto w = wide(utf8); auto old = SelectObject(dc, font(px, bold)); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, ref(rgb));
     int width = maxWidth > 0 ? maxWidth : 2000;
     int left = a == Align::Left ? x : a == Align::Center ? x - width / 2 : x - width;
