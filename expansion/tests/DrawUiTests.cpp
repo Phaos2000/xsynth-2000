@@ -78,7 +78,7 @@ int main(int argc,char**argv){try{
    // HARMONICS: a press on bar 2 at half height sets the 2nd partial to 0.5 and keeps the 1st.
    SendMessageW(toolBox,CB_SETCURSEL,4,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(28,CBN_SELENDOK),LPARAM(toolBox));
    before=publications;SendMessageW(window,WM_COMMAND,35,0);pumpUntil([&]{return IsWindowEnabled(GetDlgItem(window,13))!=FALSE;});   // CLEAR first: no clipping
-   before=publications;int bars=std::min(32,int(assets.draw->slots[1].frames[0].length)/2),bx=24+int(1.5*640/bars),by=108+248-124;
+   before=publications;int bars=std::min(32,int(assets.draw->slots[1].frames[0].length)/2),bx=24+int(1.5*640/bars),by=108+240-120;
    SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(bx,by));SendMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(bx,by));
    pumpUntil([&]{return IsWindowEnabled(GetDlgItem(window,13))!=FALSE;});check(publications==before+1,"HARMONICS did not publish");
    {const auto&h=assets.slots[1]->playback.pcm;int L=assets.slots[1]->playback.length;double re=0,im=0;for(int i=0;i<L;++i){re+=h[size_t(i)]*std::cos(2*Pi*2*i/L);im+=h[size_t(i)]*std::sin(2*Pi*2*i/L);}
@@ -105,10 +105,11 @@ int main(int argc,char**argv){try{
   for(int dpi:{96,120,144,192,96}){RECT outer{100,100,100+MulDiv(704,dpi,96),100+MulDiv(531,dpi,96)};SendMessageW(window,WM_DPICHANGED,MAKEWPARAM(dpi,dpi),LPARAM(&outer));
     RECT a,b;GetWindowRect(GetDlgItem(window,22),&a);GetWindowRect(GetDlgItem(window,23),&b);check(a.top==b.top&&a.bottom==b.bottom&&a.right-a.left==b.right-b.left,"DRAW paired selectors not flush at DPI");
     auto at=[&](int id){RECT r;GetWindowRect(GetDlgItem(window,id),&r);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&r),2);return r;};
-    for(int i=0;i<6;++i){RECT r=at(i<5?30+i:95);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::Command1Y),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&(i==5||r.bottom-r.top==g.h),"DRAW transform button grid");}
-    for(int i=0;i<6;++i){RECT r=at(i<5?90+i:24);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::Command2Y),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w,"EDIT transform row 2 grid");}
+    {const int row1[]={30,31,32,33,90,34};for(int i=0;i<6;++i){RECT r=at(row1[i]);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::Command1Y),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&r.bottom-r.top==g.h,"DRAW transform button grid");}}
+    {RECT r=at(95);auto g=programmerGrid::scaled(programmerGrid::cell(8,2,programmerGrid::ToolsY),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w,"DRAW TABLE selector grid");}
+    {const int row2[]={91,92,93,94,7,24};for(int i=0;i<6;++i){RECT r=at(row2[i]);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::Command2Y),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w,"EDIT transform row 2 grid");}}
     {const int ids[]={28,29,23,22};for(int i=0;i<4;++i){RECT r=at(ids[i]);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::ToolsY),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w,"EDIT tools row grid");}}
-    for(int i=0;i<2;++i){RECT r=at(36+i);auto g=programmerGrid::scaled(programmerGrid::cell(8+2*i,2,programmerGrid::ToolsY),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&r.bottom-r.top==g.h,"UNDO/REDO grid");}
+    for(int i=0;i<2;++i){RECT r=at(36+i);auto g=programmerGrid::scaled(programmerGrid::cell(10+i,1,programmerGrid::ToolsY),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&r.bottom-r.top==g.h,"UNDO/REDO grid");}
   }
   count=publications;SendMessageW(window,WM_COMMAND,30,0);
   check(!IsWindowEnabled(GetDlgItem(window,13)),"Teardown fixture did not start preparation");

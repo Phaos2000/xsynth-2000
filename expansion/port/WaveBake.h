@@ -158,7 +158,7 @@ inline Baked bakeFrozen(const State&patch,const Document&users,const BakeOptions
     for(int i=0;i<M;++i){float v=float(X[size_t(i)].real());out.push_back(v);top=std::max(top,std::abs(v));}}
   if(o.level==LevelMode::Flatten||top>1){float g=top>0?.98f/top:1.f;if(top>1||o.level==LevelMode::Flatten){b.gain=g;b.peakFitted=top>1;for(auto&v:out)v*=g;}}
   b.samples=std::move(out);b.length=M;b.frames=F;b.resampled=true;b.regionStart=o.start;b.regionEnd=o.seconds;b.medianHz=hz;b.outputPeakDb=20*std::log10(peak);b.roughFrames=rough;
-  b.note=resynth::noteName(hz)+" - FROZEN";b.bakeNote=resynth::noteName(hz)+" PLAYED, FROZEN PER FRAME";
+  b.note=resynth::noteName(hz)+" - FROZEN";b.bakeNote=resynth::noteName(hz)+" PLAYED - FROZEN PER FRAME";
   b.details=std::to_string(F)+" frames x "+std::to_string(M)+" samples, modulation held at each frame time";
   if(rough)b.details+="; "+std::to_string(rough)+" frame"+(rough==1?" does":"s do")+" not settle to a repeating cycle (noise, unison drift or feedback)";
   if(o.adaptive)adaptFrames(b,o.frames);
@@ -176,7 +176,7 @@ inline Baked bakePatch(const State&patch,const Document&users,const BakeOptions&
     for(size_t h=0;h<t.times.size();++h)if(t.times[h]>=a&&t.times[h]<e){sum+=t.clarity[h];++n;}
     if(n&&sum/n<.9)++b.roughFrames;}
   bake::compare(b,mono,o.rate);
-  b.bakeNote=resynth::noteName(440*std::exp2((o.note-69)/12.))+" PLAYED, "+b.note+" DETECTED";
+  {auto d=b.note;auto cut=d.find(" - ");b.bakeNote=resynth::noteName(440*std::exp2((o.note-69)/12.))+" PLAYED - "+(cut==std::string::npos?d+" DETECTED":d.substr(0,cut)+" DETECTED"+d.substr(cut));}
   if(b.roughFrames)b.details+="; "+std::to_string(b.roughFrames)+" frame"+(b.roughFrames==1?" does":"s do")+" not repeat cleanly (detuned voices, noise or effects)";
   return b;
 }

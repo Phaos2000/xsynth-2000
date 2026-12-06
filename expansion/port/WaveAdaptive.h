@@ -36,7 +36,7 @@ inline std::vector<int> adaptFrames(Converted&c,int maxFrames,double toleranceDb
   for(int f:keep){out.insert(out.end(),frame(f),frame(f)+M);c.positions.push_back(float(f)/float(D-1));}
   c.positions.back()=1;c.samples=std::move(out);
   const std::string dense=std::to_string(D);if(c.details.rfind(dense+" frames",0)==0)c.details.replace(0,dense.size(),std::to_string(keep.size()));
-  c.details+="; ADAPTIVE: kept where the sound changes, from "+dense+" analyzed frames";
+  c.details+="; FRAMES AUTO: kept where the sound changes - "+dense+" frames analyzed";
   c.frames=int(keep.size());return keep;
 }
 }} // namespace xs::table

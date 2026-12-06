@@ -14,7 +14,7 @@
     drawCopySupported=!t||t->rootBin==1;
     drawnRevision=owner.readAssetsRevision?owner.readAssetsRevision():0;
     SendMessageW(drawFrames,CB_RESETCONTENT,0,0);int count=t?t->frames:1;drawnIndex=std::clamp(drawnIndex,0,count-1);
-    for(int f=0;f<count;++f){auto label=L"FRAME "+std::to_wstring(f+1)+L"/"+std::to_wstring(count);SendMessageW(drawFrames,CB_ADDSTRING,0,LPARAM(label.c_str()));}
+    for(int f=0;f<count;++f){auto label=L"EDITING: "+std::to_wstring(f+1)+L"/"+std::to_wstring(count);SendMessageW(drawFrames,CB_ADDSTRING,0,LPARAM(label.c_str()));}
     SendMessageW(drawFrames,CB_SETCURSEL,drawnIndex,0);
     if(!keepHistory){
       drawn={};if(t)drawn=draw::fromSamples(t->pcm.data()+size_t(drawnIndex)*t->length,t->length,256);
@@ -27,10 +27,10 @@
     for(int id=IdTransform;id<IdTransform+5;++id)EnableWindow(GetDlgItem(window,id),drawEditable);EnableWindow(tableOps,drawEditable);EnableWindow(drawTool,drawEditable);for(int id=IdShape;id<IdShape+5;++id)EnableWindow(GetDlgItem(window,id),drawEditable);EnableWindow(drawStamp,drawEditable);
     EnableWindow(drawResolution,drawReady);EnableWindow(drawFrames,drawReady);EnableWindow(copyFrame,drawCopySupported);
     EnableWindow(GetDlgItem(window,IdPreviousFrame),drawReady&&drawnIndex>0);EnableWindow(GetDlgItem(window,IdNextFrame),drawReady&&drawnIndex+1<count);
-    SetWindowTextW(copyFrame,t?L"COPY TO USER":L"NEW FRAME");
+    SetWindowTextW(copyFrame,t?L"COPY FRAME":L"NEW FRAME");
     char text[256];std::snprintf(text,sizeof text,"%s | FRAME %d / %d | %s | %s",drawEditable?"DRAW USER":"READ ONLY",drawnIndex+1,count,
-      tool==draw::Tool::Harmonics?(std::string("HARMONICS 1-")+std::to_string(draw::harmonicBars(drawn.length))).c_str():(std::to_string(drawn.length)+" POINTS").c_str(),drawEditable?"APPLIED WHEN THE STROKE ENDS":"COPY TO A USER SLOT TO DRAW");
-    setStatus(drawCopySupported?text:"MULTI-CYCLE ROM FRAME | COPY UNAVAILABLE");InvalidateRect(window,nullptr,FALSE);
+      tool==draw::Tool::Harmonics?(std::string("HARMONIC 1-")+std::to_string(draw::harmonicBars(drawn.length))).c_str():(std::to_string(drawn.length)+" POINTS").c_str(),drawEditable?"APPLIED WHEN THE STROKE ENDS":"COPY TO A USER SLOT TO DRAW");
+    {std::wstring t=upper(wide(drawCopySupported?text:"MULTI-CYCLE ROM FRAME | COPY UNAVAILABLE"));setStatus(t);}InvalidateRect(window,nullptr,FALSE);
   }
   // Returns true when a publication job was started.
   bool publishDraw(bool copy,bool pushHistory=true){
@@ -38,7 +38,7 @@
     auto doc=owner.readAssets?owner.readAssets():table::Document{};
     int targetSlot=copy?importTarget():int(SendMessageW(list,CB_GETCURSEL,0,0));
     if(targetSlot<0||targetSlot>=16)return false;
-    if(copy&&doc.slots[targetSlot]){wchar_t q[160];swprintf_s(q,L"PRESS COPY TO USER AGAIN TO REPLACE USER %d WITH ONE FRAME",targetSlot+1);if(!confirm(IdCopyFrame,q))return false;}
+    if(copy&&doc.slots[targetSlot]){wchar_t q[160];swprintf_s(q,L"PRESS COPY FRAME AGAIN TO REPLACE USER %d WITH ONE FRAME",targetSlot+1);if(!confirm(IdCopyFrame,q))return false;}
     uint64_t revision=owner.readAssetsRevision?owner.readAssetsRevision():0;
     if(!copy&&revision!=drawnRevision){reloadDraw();setStatus(L"DOCUMENT CHANGED | DRAW RELOADED",true);historyBefore=history;drawnBefore=drawn;return false;}
     draw::Frame authored=drawn;int selectedFrame=copy?0:drawnIndex,oscillator=vco;pushDrawHistory=pushHistory;

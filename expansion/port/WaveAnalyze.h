@@ -180,7 +180,7 @@ inline Layout analyzeLayout(const std::vector<float>&x,int hint=0){
     r.basis="Standard 2048-sample frames assumed (frames are noisy or non-repeating)"+note;return r;
   }
   r.kind=LayoutKind::Recorded;r.confidence=Confidence::Medium;
-  r.basis=clear?"Repeats every "+std::to_string(period.lag)+" samples, on no frame grid: a recording"+note
+  r.basis=clear?"Repeats every "+std::to_string(period.lag)+" samples - on no frame grid - a recording"+note
                :"No frame grid found: a recording"+note;
   for(int L:{2048,1024,4096,512,256})if(n%size_t(L)==0&&n/size_t(L)<=size_t(MaxSourceFrames))r.alternatives.push_back(L);
   return r;
