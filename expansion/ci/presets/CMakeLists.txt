@@ -1,6 +1,9 @@
 # Standalone build of the Windows-free preset library tests (no VST3 SDK needed).
 cmake_minimum_required(VERSION 3.20)
 project(xsynth_preset_ci CXX)
+if(WIN32)
+  enable_language(RC)
+endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MSVC)
