@@ -1,7 +1,6 @@
 // GPL-2.0-or-later. Stable expansion IDs. 0..33 retain their previous meanings.
 #pragma once
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -10,51 +9,32 @@ enum Param : int {
   Engine1=34, Engine2, XMode, XDirection, XDepth, MixerMode, FilterType, Keytrack,
   LfoClock, LfoPhase, LfoPolarity, LfoRandom, Curve1, Velocity1, Curve2, Velocity2,
   Loop2, VoiceMode, Voices, GlideMode, BendRange, MasterTune, Pressure, Division,
-  MatrixFirst, PreviousCount=MatrixFirst+18, ExpandedDestinationFirst=PreviousCount, PreUnisonCount=ExpandedDestinationFirst+6, Unison=PreUnisonCount, Detune, DetuneRouteFirst, PreFourLfoCount=DetuneRouteFirst+6, ExtraLfoFirst=PreFourLfoCount, NewMatrixFirst=ExtraLfoFirst+27, NewDestinationFirst=NewMatrixFirst+18, SourceExtensionFirst=NewDestinationFirst, PreWavetableCount=SourceExtensionFirst+12, OscSourceFirst=PreWavetableCount, PositionRouteFirst=OscSourceFirst+12, RasterFirst=PositionRouteFirst+12, PreWidthCount=RasterFirst+2, Width=PreWidthCount, PrePedalCount=Width+1, Sustain=PrePedalCount, Sostenuto, PreDualCount=Sostenuto+1, Eg2Sync=PreDualCount, Eg2Rate, VcfBCutoff, VcfBResonance, VcfBKeytrack, VcfBType, VcfBSlope, VcfRoute, BFilterRouteFirst, PreDistortionCount=BFilterRouteFirst+12, DistMode=PreDistortionCount, DistDrive, DistMix, DistPlace, PreVoicesCount, VoicesExtension=PreVoicesCount, PreDriveCount, DriveExtension=PreDriveCount, PreLfoFeaturesCount, LfoFeaturesFirst=PreLfoFeaturesCount, Count=LfoFeaturesFirst+20
+  MatrixFirst, PreviousCount=MatrixFirst+18, ExpandedDestinationFirst=PreviousCount, PreUnisonCount=ExpandedDestinationFirst+6, Unison=PreUnisonCount, Detune, DetuneRouteFirst, PreFourLfoCount=DetuneRouteFirst+6, ExtraLfoFirst=PreFourLfoCount, NewMatrixFirst=ExtraLfoFirst+27, NewDestinationFirst=NewMatrixFirst+18, SourceExtensionFirst=NewDestinationFirst, PreWavetableCount=SourceExtensionFirst+12, OscSourceFirst=PreWavetableCount, PositionRouteFirst=OscSourceFirst+12, RasterFirst=PositionRouteFirst+12, PreWidthCount=RasterFirst+2, Width=PreWidthCount, PrePedalCount=Width+1, Sustain=PrePedalCount, Sostenuto, PreDualCount=Sostenuto+1, Eg2Sync=PreDualCount, Eg2Rate, VcfBCutoff, VcfBResonance, VcfBKeytrack, VcfBType, VcfBSlope, VcfRoute, BFilterRouteFirst, PreDistortionCount=BFilterRouteFirst+12, DistMode=PreDistortionCount, DistDrive, DistMix, DistPlace, PreVoicesCount, VoicesExtension=PreVoicesCount, PreAuditCount,
+  // 2026-12 audit appendix. Every decoder default below reproduces the previous sound.
+  CutoffLaw=PreAuditCount, VcfBFollow, DistLaw, DistQuality, DistOutput, Eg1Shape, Eg2Shape, Eg1Range, Eg2Range, SustainRouteFirst, PitchLimit=SustainRouteFirst+12, LfoTargetFirst, Count=LfoTargetFirst+12
 };
 constexpr int oscParam(int oscillator,int field){return OscSourceFirst+oscillator*6+field;}
-static_assert(PreDistortionCount==196&&DistMode==196&&DistPlace==199&&PreVoicesCount==200&&VoicesExtension==200&&PreDriveCount==201&&DriveExtension==201&&PreLfoFeaturesCount==202&&Count==222,"appended IDs preserve all existing encodings");
+static_assert(PreDistortionCount==196&&DistMode==196&&DistPlace==199&&PreVoicesCount==200&&VoicesExtension==200&&PreAuditCount==201,"appended IDs preserve all existing encodings");
+static_assert(CutoffLaw==201&&SustainRouteFirst==210&&PitchLimit==222&&LfoTargetFirst==223&&Count==235,"audit appendix IDs are permanent");
 constexpr int LegacyCount=32, AllNotesOff=32, AllSoundsOff=33;
 constexpr int NativeWidth=992, NativeHeight=568;
-constexpr int LegacySourceCount=11, SourceCount=14, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, HistoricalDestinationCount=46, LfoModifierDestinationFirst=46, DestinationCount=62;
+constexpr int LegacySourceCount=11, SourceCount=14, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, DestinationCount=48;
+// Matrix-only targets after the per-voice destinations: LFO2..4 Rate/Phase/Polarity.
+// They are global (not per voice), so the per-voice arrays stay DestinationCount wide.
+constexpr int RouteDestinationCount=DestinationCount+9;
 inline constexpr const char *Sources[]={"OFF","LFO 1","EG1","EG2","Velocity","Key","Mod Wheel","Pressure","Pitch Bend","Note Random","Constant","LFO 2","LFO 3","LFO 4"};
-inline constexpr const char *Destinations[]={"VCO1 Pitch","VCO1 Shape / Position","VCO1 Level","VCO2 Pitch","VCO2 Shape / Position","VCO2 Level","XMOD Depth","Mixer Balance","VCF Cutoff","VCF Resonance","LFO Rate","LFO Depth (Legacy Both)","EG1 Attack","EG1 Decay","EG1 Release","EG2 Attack","EG2 Decay","EG2 Release",
- "VCO1 Wave","VCO2 Wave","XMOD Mode","XMOD Direction","Mixer Mode","VCF Type","VCF Slope","VCF Keytrack","LFO Phase","LFO Polarity","LFO Pitch Depth","LFO Filter Depth","EG1 Pitch Depth","EG1 Filter Depth","EG1 Velocity","EG1 Curve","EG2 Pitch Depth","EG2 Filter Depth","EG2 Velocity","EG2 Curve","EG2 Loop","Glide Time","Master Tune","Unison Detune","VCO1 Shape / Position","VCO2 Shape / Position","VCF B Cutoff","VCF B Resonance",
- "LFO 1 Delay","LFO 1 Fade In","LFO 1 Skew","LFO 1 Start Phase","LFO 2 Delay","LFO 2 Fade In","LFO 2 Skew","LFO 2 Start Phase","LFO 3 Delay","LFO 3 Fade In","LFO 3 Skew","LFO 3 Start Phase","LFO 4 Delay","LFO 4 Fade In","LFO 4 Skew","LFO 4 Start Phase"};
-// Stable saved identities1/4 and historical aliases42/43 share one visible
-// source-aware destination. Never renumber the published destination space.
-constexpr int shapePositionIdentity(int destination){return destination==42?1:destination==43?4:destination;}
-template<class S>inline int renderDestination(const S&s,int destination){
- int unified=shapePositionIdentity(destination);
- if(unified==1||unified==4){int oscillator=unified==1?0:1;return s[oscParam(oscillator,0)]>=.25?42+oscillator:unified;}
- return destination;
-}
+inline constexpr const char *Destinations[]={"VCO1 Pitch","VCO1 Shape","VCO1 Level","VCO2 Pitch","VCO2 Shape","VCO2 Level","XMOD Depth","Mixer Balance","VCF Cutoff","VCF Resonance","LFO1 Rate (global)","LFO Depth (Legacy Both)","EG1 Attack","EG1 Decay","EG1 Release","EG2 Attack","EG2 Decay","EG2 Release",
+ "VCO1 Wave","VCO2 Wave","XMOD Mode","XMOD Direction","Mixer Mode","VCF Type","VCF Slope","VCF Keytrack","LFO1 Phase (global)","LFO1 Polarity (global)","LFO Pitch Depth","LFO Filter Depth","EG1 Pitch Depth","EG1 Filter Depth","EG1 Velocity","EG1 Curve","EG2 Pitch Depth","EG2 Filter Depth","EG2 Velocity","EG2 Curve","EG2 Loop","Glide Time","Master Tune","Unison Detune","VCO1 Position","VCO2 Position","VCF B Cutoff","VCF B Resonance","EG1 Sustain","EG2 Sustain","LFO2 Rate","LFO2 Phase","LFO2 Polarity","LFO3 Rate","LFO3 Phase","LFO3 Polarity","LFO4 Rate","LFO4 Phase","LFO4 Polarity"};
 inline constexpr int DestinationParams[]={0,1,-1,2,3,-1,XDepth,7,21,22,4,5,9,10,12,15,16,18,
- 24,25,XMode,XDirection,MixerMode,FilterType,28,Keytrack,LfoPhase,LfoPolarity,5,6,13,14,Velocity1,Curve1,19,20,Velocity2,Curve2,Loop2,8,MasterTune,Detune,OscSourceFirst+3,OscSourceFirst+9,VcfBCutoff,VcfBResonance};
-// The old Drive parameter remains0..100%. Extension adds0..100%, so recorded compound sweeps remain continuous.
-template<class S>inline double effectiveDrive(const S&s){return s[DistDrive]+s[DriveExtension];}
-constexpr int lfoFeature(int lfo,int field){return LfoFeaturesFirst+lfo*5+field;}
-inline constexpr const char* LfoFeatureNames[]={"DELAY","FADE IN","SKEW","START PHASE"};
-inline constexpr const char* LfoRunNames[]={"FREE","RETRIG","1x","2x","4x","8x","HOST"};
-constexpr int lfoOwner(int id){return id>=ExtraLfoFirst&&id<NewMatrixFirst?(id-ExtraLfoFirst)/9+1:0;}
-inline double lfoTime(double n,int field=0){return std::expm1(std::log(field?10001.:5001.)*n)*.001;}
-template<class S>inline int lfoRunChoice(const S&s,int lfo){int k=int(std::round(s[lfoFeature(lfo,4)]*4));if(k)return k+1;int phase=int(std::round(s[lfo?ExtraLfoFirst+(lfo-1)*9+5:LfoPhase]*2));return phase==2?6:phase;}
-template<class S>inline int storedParameterCount(const S&s){for(int i=LfoFeaturesFirst;i<Count;++i)if(s[i]!=((i-LfoFeaturesFirst)%5==2?.5:0.))return Count;return s[DriveExtension]==0?PreDriveCount:PreLfoFeaturesCount;}
+ 24,25,XMode,XDirection,MixerMode,FilterType,28,Keytrack,LfoPhase,LfoPolarity,5,6,13,14,Velocity1,Curve1,19,20,Velocity2,Curve2,Loop2,8,MasterTune,Detune,OscSourceFirst+3,OscSourceFirst+9,VcfBCutoff,VcfBResonance,11,17};
 inline constexpr int UnisonCounts[]={1,2,4,8};
-// Keep the six normalized selector positions. Voice maximum is 32 (user decision
-// 2026-12-05, cut from 64); stored values keep their encoding and the old 64
-// and historical 128 positions resolve to 32.
-inline constexpr int VoiceCounts[]={1,2,4,8,16,32};
-inline constexpr int VoiceChoices[]={1,2,4,8,16,32};
+// Keep the six normalized selector positions. Only the maximum physical budget
+// grows; stored/automated values and all lower budgets retain their encoding.
+inline constexpr int VoiceCounts[]={1,2,4,8,16,128};
+inline constexpr int VoiceChoices[]={1,2,4,8,16,32,64,128};
 inline constexpr int BendRanges[]={0,1,2,3,4,5,7,12,24,48};
 inline constexpr double DivisionBeats[]={32,16,8,4,2,1,.5,.25,.125,.0625};
 inline constexpr const char *DivisionNames[]={"8/1","4/1","2/1","1/1","1/2","1/4","1/8","1/16","1/32","1/64"};
-// Reuse the established 30 straight/dotted/triplet divisions, in ascending time order.
-inline const std::array<int,30>& lfoTimeDivisions(){static constexpr auto order=[](){std::array<int,30>a{};for(int i=0;i<30;++i)a[i]=i;auto duration=[](int k){return DivisionBeats[k/3]*(k%3==1?1.5:k%3==2?2./3:1.);};for(int i=1;i<30;++i){int k=a[i],j=i;while(j&&duration(a[j-1])>duration(k)){a[j]=a[j-1];--j;}a[j]=k;}return a;}();return order;}
-inline int lfoTimeDivision(double n){int k=int(std::round(n*30));return k?lfoTimeDivisions()[std::clamp(k-1,0,29)]:-1;}
-inline double lfoTimeBeats(double n){int k=lfoTimeDivision(n);return k<0?0:DivisionBeats[k/3]*(k%3==1?1.5:k%3==2?2./3:1.);}
-inline void lfoTimeRatioText(double n,char*out,size_t size){int k=lfoTimeDivision(n);if(k<0)std::snprintf(out,size,"OFF");else std::snprintf(out,size,"%s%s",DivisionNames[k/3],k%3==1?"D":k%3==2?"T":"");}
-
 struct ExtraSpec { const char *name; int steps; double initial; const char *choices; };
 inline constexpr ExtraSpec extraSpecs[]={
  {"VCO1 engine",1,0,"CLASSIC|CLEAN"},{"VCO2 engine",1,0,"CLASSIC|CLEAN"},
@@ -63,10 +43,10 @@ inline constexpr ExtraSpec extraSpecs[]={
  {"VCF type",3,0,"LP|HP|BP|NOTCH"},{"VCF keytrack",0,1,nullptr},
  {"LFO clock",1,0,"Hz|Sync"},{"LFO phase",2,0,"FREE|KEY|HOST"},
  {"LFO polarity",1,0,"BI|UNI"},{"LFO digital wave",2,0,"CLASSIC|S&H|SMOOTH"},
- {"EG1 curve",2,.5,"LINEAR|EXP|LOG"},{"EG1 velocity",0,0,nullptr},
- {"EG2 curve",2,.5,"LINEAR|EXP|LOG"},{"EG2 velocity",0,0,nullptr},
+ {"EG1 curve",2,.5,"LINEAR|EXP|EASE"},{"EG1 velocity",0,0,nullptr},
+ {"EG2 curve",2,.5,"LINEAR|EXP|EASE"},{"EG2 velocity",0,0,nullptr},
  {"EG2 loop",2,0,"OFF|A-D|A-D-R"},{"Voice mode",2,0,"MONO RETRIG|MONO LEGATO|POLY"},
- {"Voice count",5,.6,"1|2|4|8|16|32"},{"Glide mode",3,1./3,"OFF|ALWAYS|LEGATO|NON-LEGATO"},
+ {"Voice count",5,.6,"1|2|4|8|16|128"},{"Glide mode",3,1./3,"OFF|ALWAYS|LEGATO|NON-LEGATO"},
  {"Pitch bend range",9,7./9,"0|1|2|3|4|5|7|12|24|48"},
  {"Master tune",0,.5,nullptr},{"Channel pressure",0,0,nullptr},
  {"LFO division",29,15./29,nullptr}
@@ -87,16 +67,23 @@ constexpr int lfoField(int id){for(int f=0;f<9;++f)if(LfoBaseIds[f]==id)return f
 constexpr int lfoBase(int id){return id>=ExtraLfoFirst&&id<NewMatrixFirst?LfoBaseIds[(id-ExtraLfoFirst)%9]:id;}
 constexpr int matrixId(int slot,int field=0){return (slot<6?MatrixFirst+slot*3:NewMatrixFirst+(slot-6)*3)+field;}
 constexpr int matrixSlot(int id){return id>=MatrixFirst&&id<PreviousCount?(id-MatrixFirst)/3:id>=NewMatrixFirst&&id<NewDestinationFirst?6+(id-NewMatrixFirst)/3:-1;}
-constexpr int effectiveRouteDestination(int historical,int extended){return extended>=LfoModifierDestinationFirst&&extended<DestinationCount?extended:historical;}
-constexpr int lfoModifierParameter(int destination){return destination>=LfoModifierDestinationFirst&&destination<DestinationCount?lfoFeature((destination-LfoModifierDestinationFirst)/4,(destination-LfoModifierDestinationFirst)%4):-1;}
 constexpr bool matrixSource(int id){int slot=matrixSlot(id);return slot>=0&&id==matrixId(slot);}
 constexpr bool matrixDestination(int id){int slot=matrixSlot(id);return slot>=0&&id==matrixId(slot,1);}
 template<class S> inline int effectiveSource(const S&s,int slot){int ext=int(std::round(s[SourceExtensionFirst+slot]*3));return ext?10+ext:int(std::round(s[matrixId(slot)]*10));}
-template<class S> inline int routeDestination(const S&s,int slot){int secondary=int(std::round(s[BFilterRouteFirst+slot]*2));if(secondary)return 43+secondary;int position=int(std::round(s[PositionRouteFirst+slot]*2));return position?41+position:slot<6?effectiveDestination(s,slot):int(std::round(s[matrixId(slot,1)]*41));}
+template<class S> inline int baseRouteDestination(const S&s,int slot){int sustain=int(std::round(s[SustainRouteFirst+slot]*2));if(sustain)return 45+sustain;int secondary=int(std::round(s[BFilterRouteFirst+slot]*2));if(secondary)return 43+secondary;int position=int(std::round(s[PositionRouteFirst+slot]*2));return position?41+position:slot<6?effectiveDestination(s,slot):int(std::round(s[matrixId(slot,1)]*41));}
+// LFO targets: a Rate/Phase/Polarity route may point at LFO2..4 instead of the global LFO1.
+template<class S> inline int routeDestination(const S&s,int slot){int d=baseRouteDestination(s,slot);if(d!=10&&d!=26&&d!=27)return d;int lfo=int(std::round(std::clamp(double(s[LfoTargetFirst+slot]),0.,1.)*3));return lfo?DestinationCount+(lfo-1)*3+(d==10?0:d==26?1:2):d;}
+constexpr int lfoTargetBase(int destination){constexpr int base[]={10,26,27};return destination>=DestinationCount?base[(destination-DestinationCount)%3]:destination;}
+constexpr int lfoTargetIndex(int destination){return destination>=DestinationCount?(destination-DestinationCount)/3+1:0;}
+constexpr int routeTargetParam(int destination){constexpr int field[]={0,5,6};return lfoParam(lfoTargetIndex(destination),field[(destination-DestinationCount)%3]);}
 constexpr bool sourceExtension(int id){return id>=SourceExtensionFirst&&id<PreWavetableCount;}
 inline constexpr int stepsFor(int id) {
- if(id>=LfoFeaturesFirst)return (id-LfoFeaturesFirst)%5==4?4:0;
- if(id==DriveExtension)return 0;
+ if(id>=LfoTargetFirst&&id<Count)return 3;
+ if(id>=SustainRouteFirst&&id<PitchLimit)return 2;
+ if(id==PitchLimit)return 1;
+ if(id==CutoffLaw||id==DistLaw||id==Eg1Range||id==Eg2Range)return 1;
+ if(id==VcfBFollow||id==DistQuality||id==Eg1Shape||id==Eg2Shape)return 2;
+ if(id==DistOutput)return 0;
  if(id==VoicesExtension)return 2;
  if(id==DistMode)return 10;
  if(id==DistPlace)return 1;
@@ -124,7 +111,7 @@ inline constexpr int stepsFor(int id) {
  return 0;
 }
 inline double extraDefault(int id) {
- if(id>=LfoFeaturesFirst)return (id-LfoFeaturesFirst)%5==2?.5:0.;
+ if(id==DistOutput)return .5; // 0 dB trim; every other audit-appendix default is the legacy behavior (0).
  if(id==DistDrive)return .5;
  if(id==DistMix||id==DistPlace)return 1;
  if(id==Eg2Rate)return 5./9;
@@ -138,7 +125,7 @@ inline double extraDefault(int id) {
 inline int discrete(int id,double n) { return int(std::round(std::clamp(n,0.,1.)*stepsFor(id))); }
 // The historical six-step parameter remains untouched. A live write to it
 // releases the extension, including repeated automation values.
-template<class S>inline int voiceChoice(const S&s){if(discrete(VoicesExtension,s[VoicesExtension]))return 5;return discrete(Voices,s[Voices]);}
+template<class S>inline int voiceChoice(const S&s){int extension=discrete(VoicesExtension,s[VoicesExtension]);if(extension)return extension+4;int old=discrete(Voices,s[Voices]);return old==5?7:old;}
 template<class S>inline int voiceCount(const S&s){return VoiceChoices[voiceChoice(s)];}
 inline void choiceText(const char *choices,int index,char *out,size_t size) {
  const char *p=choices;
@@ -151,10 +138,34 @@ inline double divisionBeats(double n) {
  int k=int(std::round(n*29));
  return DivisionBeats[k/3]*(k%3==1?1.5:k%3==2?2./3:1.);
 }
+// Cutoff laws. x NOTE keeps the historical linear 0..50 multiplier of the
+// (key-tracked) note; HZ is an even-octave 20 Hz..22 kHz taper (n=1 equals the
+// historical maximum, 50 x 440 Hz). Both multiply the same 440 Hz-referenced tracking.
+inline double cutoffHzLaw(double n){return 20*std::pow(1100.,std::clamp(n,0.,1.));}
+inline double cutoffHzAtA4(double n,bool hzLaw){return hzLaw?cutoffHzLaw(n):440*(50*n);}
+// Inverse used by the legacy-law knob: drag in octaves, store the historical linear value.
+inline double legacyCutoffFromOctaves(double octaves){return std::clamp(std::exp2(octaves)/50.,0.,1.);}
+// Mod wheel closes the VCF in octaves (full travel = -6 oct), evenly across its
+// travel and never to silence (it was a linear-Hz multiply that muted at 1).
+inline float wheelClose(double wheel){return std::exp2(-6.f*float(wheel));}
+inline void cutoffText(double hz,bool tracked,char*out,size_t size){
+ if(hz>=1000)std::snprintf(out,size,"%.2f kHz%s",hz/1000,tracked?" @A4":"");else std::snprintf(out,size,"%.0f Hz%s",hz,tracked?" @A4":"");
+}
+inline double envelopeRangeScale(double n){return n>=.5?3.:1.;}
 inline void extraText(int id,double n,char *out,size_t size) {
- if(id>=LfoFeaturesFirst){int field=(id-LfoFeaturesFirst)%5;if(field<2)std::snprintf(out,size,"%.4fs",lfoTime(n,field));else if(field==2)std::snprintf(out,size,"%+.1f%%",(n*2-1)*100);else if(field==3)std::snprintf(out,size,"%.1f deg",n*360);else choiceText("Follow Phase|1x|2x|4x|8x",discrete(id,n),out,size);return;}
- if(id==DriveExtension){std::snprintf(out,size,"%.1f%%",n*100);return;}
- if(id==VoicesExtension){choiceText("Follow voice count|32|32 (64 retired)",discrete(id,n),out,size);return;}
+ if(id>=PreAuditCount){int k=discrete(id,n);
+  if(id==CutoffLaw)choiceText("x NOTE|HZ",k,out,size);
+  else if(id==VcfBFollow)choiceText("OFF|ENV+LFO|ENV+LFO+WHEEL",k,out,size);
+  else if(id==DistLaw)choiceText("LEGACY|NEW",k,out,size);
+  else if(id==DistQuality)choiceText("RAW|ADAA|ADAA+2X",k,out,size);
+  else if(id==DistOutput)std::snprintf(out,size,"%+.1f dB",n*24-12);
+  else if(id==Eg1Shape||id==Eg2Shape)choiceText("FOLLOW CURVE|SWELL|SMOOTH",k,out,size);
+  else if(id==Eg1Range||id==Eg2Range)choiceText("x1|x3",k,out,size);
+  else if(id==PitchLimit)choiceText("OFF|ON",k,out,size);
+  else if(id>=LfoTargetFirst)choiceText("LFO1|LFO2|LFO3|LFO4",k,out,size);
+  else choiceText("Follow destination|EG1 Sustain|EG2 Sustain",k,out,size);
+  return;}
+ if(id==VoicesExtension){choiceText("Follow voice count|32|64",discrete(id,n),out,size);return;}
  if(id>=PreDistortionCount){if(id==DistMode)choiceText("OFF|SOFT CLIP|SINE FOLD|HARMONIC|RECTIFY DC|SUB|FEEDBACK FOLD|COMB|WRAP|RATE|SCULPT",discrete(id,n),out,size);else if(id==DistPlace)choiceText("PRE|POST",discrete(id,n),out,size);else std::snprintf(out,size,"%.1f%%",n*100);return;}
  if(id>=PreDualCount){int k=discrete(id,n);if(id==Eg2Sync)choiceText("FREE|RETRIG|FIT|LIMIT",k,out,size);else if(id==Eg2Rate)choiceText("4/1|2/1|1/1|1/2|1/4|1/8|1/16|1/32|1/64|1/128",k,out,size);else if(id==VcfRoute)choiceText("A ONLY|B ONLY|A>B|B>A|A+B",k,out,size);else if(id==VcfBType)choiceText("LP|HP|BP|NOTCH",k,out,size);else if(id==VcfBSlope)std::snprintf(out,size,"%d dB/oct",k?24:12);else if(id>=BFilterRouteFirst)choiceText("Follow destination|VCF B Cutoff|VCF B Resonance",k,out,size);else if(id==VcfBCutoff)std::snprintf(out,size,"%.0f Hz",n*22000);else std::snprintf(out,size,"%.1f%%",n*100);return;}
  if(id==Sustain||id==Sostenuto){std::snprintf(out,size,"%s",n>=.5?"ON":"OFF");return;}
@@ -163,7 +174,7 @@ inline void extraText(int id,double n,char *out,size_t size) {
  if(id>=RasterFirst){std::snprintf(out,size,"%s",k?"RASTER":"Follow engine");return;}
  if(id>=PositionRouteFirst){std::snprintf(out,size,"%s",k?Destinations[41+k]:"Follow destination");return;}
  if(id>=OscSourceFirst){int f=(id-OscSourceFirst)%6; if(f==0)choiceText("WAVE|ROM|USER",k,out,size);else if(f==4)choiceText("HOLD|LINEAR|BAND",k,out,size);else if(f==5)choiceText("STEP|MORPH",k,out,size);else if(f==3)std::snprintf(out,size,"%.1f%%",n*100);else std::snprintf(out,size,"%d",k);return;}
- if(id>=ExtraLfoFirst&&id<NewMatrixFirst){int base=lfoBase(id);if(base==4)std::snprintf(out,size,"%.2f Hz",.1*std::pow(10.,2*n));else if(base==5||base==6)std::snprintf(out,size,"%.0f%%",n*100);else if(base==26)choiceText("SINE|TRI|SAW UP|SAW DN|SQUARE|PULSE",k,out,size);else extraText(base,n,out,size);}
+ if(id>=ExtraLfoFirst&&id<NewMatrixFirst){int base=lfoBase(id);if(base==4)std::snprintf(out,size,"%.2f Hz",.01*std::pow(10.,4*n));else if(base==5||base==6)std::snprintf(out,size,"%.0f%%",n*100);else if(base==26)choiceText("SINE|TRI|SAW UP|SAW DN|SQUARE|PULSE",k,out,size);else extraText(base,n,out,size);}
  else if(sourceExtension(id))std::snprintf(out,size,"%s",k?Sources[10+k]:"Follow source");
  else if(id>=NewMatrixFirst&&id<NewDestinationFirst){if((id-NewMatrixFirst)%3==0)std::snprintf(out,size,"%s",Sources[k]);else if((id-NewMatrixFirst)%3==1)std::snprintf(out,size,"%s",Destinations[k]);else std::snprintf(out,size,"%+.1f",(n*2-1)*100);}
  else if(id==Unison)choiceText("OFF|2|4|8",k,out,size);

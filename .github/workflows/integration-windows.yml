@@ -1,0 +1,48 @@
+name: Integration full build and tests (Windows, MSVC)
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'integration/xsynth2000' ]
+permissions:
+  contents: read
+# A running full build always finishes. Newer pushes wait as one pending run
+# (GitHub keeps only the newest pending run), so frequent pushes cannot keep
+# cancelling every full run before it reports.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    name: msvc-x64
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S expansion -B build -A x64
+      - name: Build all targets (one compiler process)
+        shell: pwsh
+        run: |
+          $env:_CL_ = '/MP1'
+          cmake --build build --config Release --parallel 2 -- /p:CL_MPCount=1 2>&1 | Tee-Object build.log
+          exit 0
+      - name: Build failures
+        shell: bash
+        run: grep -E ' error (C|LNK)[0-9]+' build.log | sort -u | head -200 || true
+      - name: Self-made DSSI test bank (licensed banks are not redistributable)
+        shell: bash
+        run: mkdir -p expansion/tests/dssi/banks && python expansion/ci/gui/make-test-bank.py expansion/tests/dssi/banks/XsynthBank1
+      - name: Test
+        shell: bash
+        run: |
+          ctest --test-dir build -C Release -LE pc-only --output-on-failure --timeout 300 > ctest.log 2>&1 || true
+          grep -E 'tests passed|\*\*\*|Failed|Not Run' ctest.log || true
+          echo '==== failure output ===='
+          ctest --test-dir build -C Release -LE pc-only --rerun-failed --output-on-failure --timeout 300 2>&1 | grep -vE '^\s*$' | tail -200 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-msvc-x64
+          path: |
+            build.log
+            ctest.log

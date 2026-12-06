@@ -2,7 +2,6 @@
 #include "Editor.h"
 #include "Layout.h"
 #include "UiGeometry.h"
-#include "SelectorGeometry.h"
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -27,7 +26,7 @@ int main(){
   ~PreferenceSandbox(){RegDeleteKeyW(HKEY_CURRENT_USER,key.c_str());}
  } sandbox;
  try {
-  check(xs::theme::load(sandbox.key.c_str())==xs::theme::Id::Steel,"Missing preference did not default to STEEL");
+  check(xs::theme::load(sandbox.key.c_str())==xs::theme::Id::Graphite,"Missing preference did not default to GRAPHITE");
   HKEY probe{};auto access=RegCreateKeyExW(HKEY_CURRENT_USER,sandbox.key.c_str(),0,nullptr,0,KEY_SET_VALUE,nullptr,&probe,nullptr);
   if(access!=ERROR_SUCCESS)throw std::runtime_error("Isolated theme preference registry access failed: "+std::to_string(access));
   RegCloseKey(probe);
@@ -59,8 +58,8 @@ int main(){
    // Exact rendered label/readout glyph masks must match STEEL in fixed boxes.
    for(const auto &c:xs::mainControls)if(c.kind==xs::ControlKind::Knob){
     for(int kind=0;kind<2;++kind){
-     auto bounds=kind?xs::fieldBounds(c):xs::labelBounds(c);
-     int x0=bounds.x,y0=bounds.y+48,w=bounds.w,h=bounds.h;
+     int x0=kind?c.x+15-c.valueWidth/2:c.x-35;
+     int y0=c.y+48+(kind?49:35),w=kind?c.valueWidth:100,h=kind?12:13;
      uint32_t base=kind?0x7fd7d8:0xe2e2d4,ink=kind?p.readoutText:p.primaryText;
      for(int y=y0;y<y0+h;++y)for(int x=x0;x<x0+w;++x)if(x>=0 && x<xs::NativeWidth)
       check(((steel[y*xs::NativeWidth+x]&0xffffff)==base)==((image[y*xs::NativeWidth+x]&0xffffff)==ink),"Theme changed label/readout glyph geometry");
@@ -76,7 +75,7 @@ int main(){
   check(!xs::theme::save(sandbox.key.c_str(),xs::theme::Id(99)),"Invalid theme was saved");
   HKEY key{};check(RegOpenKeyExW(HKEY_CURRENT_USER,sandbox.key.c_str(),0,KEY_SET_VALUE,&key)==ERROR_SUCCESS,"Open isolated preference failed");
   DWORD invalid=99;RegSetValueExW(key,L"Theme",0,REG_DWORD,reinterpret_cast<BYTE*>(&invalid),sizeof invalid);RegCloseKey(key);
-  check(xs::theme::load(sandbox.key.c_str())==xs::theme::Id::Steel,"Invalid preference did not default to STEEL");
+  check(xs::theme::load(sandbox.key.c_str())==xs::theme::Id::Graphite,"Invalid preference did not default to GRAPHITE");
   // The same native hit location must edit the same control for every material.
   for(unsigned n=0;n<xs::theme::Count;++n){
    a.setTheme(xs::theme::Id(n));state=xs::defaults();state[4]=.4;

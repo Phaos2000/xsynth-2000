@@ -63,7 +63,7 @@ void require(bool v, const char *m) {
   if (!v)
     throw std::runtime_error(m);
 }
-void option(xs::Engine &e, int id, int v) {if(xs::legacyDestination(id)){if(v>=44)e.set(xs::BFilterRouteFirst+(id-xs::MatrixFirst)/3,(v-43)/2.);else if(v>=42)e.set(xs::PositionRouteFirst+(id-xs::MatrixFirst)/3,(v-41)/2.);else if(v==xs::EstablishedDestinationCount)e.set(xs::DetuneRouteFirst+(id-xs::MatrixFirst)/3,1.);else e.set(xs::ExpandedDestinationFirst+(id-xs::MatrixFirst)/3,(v+1)/double(xs::EstablishedDestinationCount));}else e.set(id, double(v) / xs::stepsFor(id)); }
+void option(xs::Engine &e, int id, int v) {if(xs::legacyDestination(id)){if(v>=46)e.set(xs::SustainRouteFirst+(id-xs::MatrixFirst)/3,(v-45)/2.);else if(v>=44)e.set(xs::BFilterRouteFirst+(id-xs::MatrixFirst)/3,(v-43)/2.);else if(v>=42)e.set(xs::PositionRouteFirst+(id-xs::MatrixFirst)/3,(v-41)/2.);else if(v==xs::EstablishedDestinationCount)e.set(xs::DetuneRouteFirst+(id-xs::MatrixFirst)/3,1.);else e.set(xs::ExpandedDestinationFirst+(id-xs::MatrixFirst)/3,(v+1)/double(xs::EstablishedDestinationCount));}else e.set(id, double(v) / xs::stepsFor(id)); }
 void fixture(xs::Engine &e, double sr = 48000) {
   e.reset(sr);
   option(e, xs::VoiceMode, 2);
@@ -597,7 +597,7 @@ int main(int argc, char **argv) {
   test("Matrix all sources/destinations/slots/signs/summing/OFF/random", [] {
     for (int slot = 0; slot < 6; ++slot)
       for (int src = 0; src < 11; ++src)
-        for (int dest = 0; dest < xs::HistoricalDestinationCount; ++dest)
+        for (int dest = 0; dest < xs::DestinationCount; ++dest)
           for (double amount : {0., .5, 1.}) {
             xs::Engine e;
             fixture(e);
@@ -614,9 +614,7 @@ int main(int argc, char **argv) {
             v.eg[1].value = .4;
             P::route(e, -.8f);
             float source[] = {0, -.8f, .2f*(1-v.egVelocity[0]+v.egVelocity[0]*.6f), .4f*(1-v.egVelocity[1]+v.egVelocity[1]*.6f), .6f, 1.f / 3, .3f, .7f, .5f, v.random, 1};
-            // The WAVE fixture uses Shape for both stored Shape/Position aliases.
-            int physical = dest==42?1:dest==43?4:dest;
-            float target = v.mod[physical]; // Destinations remain sample-clocked.
+            float target = v.mod[dest]; // Destinations are already sample-clocked.
             require(std::abs(target - source[src] * (2 * amount - 1)) < 1.e-6,
                     "Matrix scaling/sign/destination");
           }

@@ -1,185 +1,708 @@
-// GPL-2.0-or-later. First browser/import window; no destructive editor features.
+// GPL-2.0-or-later. WAVE PROGRAMMER (wavetable editor phase 1): one 688x492
+// window with BROWSE / EDIT / IMPORT / BAKE tabs on a shared grid
+// (ProgrammerGrid.h). The parent paints everything except native controls
+// into one back buffer; children are owner-drawn buttons and selectors.
+// File work, analysis and table preparation run on ProgrammerWorker.
 #pragma once
 #include "Editor.h"
 #include "WaveImport.h"
-#include "WaveImportDialog.h"
+#include "WaveAnalyze.h"
+#include "WaveConvert.h"
+#include "WaveResynth.h"
+#include "WaveBake.h"
+#if __has_include("MorphBake.h")
+#include "MorphBake.h"           // morph thread: MORPH SWEEP bakes the patch's morph A > ... as frames
+#define XS_MORPH_SWEEP 1
+#else
+#define XS_MORPH_SWEEP 0
+#endif
+#include "WaveKeyframes.h"
+#include <optional>
 #include "FactoryFamilies.h"
 #include "RomMenu.h"
+#include "DrawFrame.h"
+#include "DrawTools.h"
+#include "TableOps.h"
+#include "WaveNoise.h"
 #include "SelectorGeometry.h"
+#include "ProgrammerGrid.h"
+#include "ProgrammerWorker.h"
 #include <commdlg.h>
+#include <shellapi.h>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <windowsx.h>
 namespace xs {
 class WaveProgrammer {
-  Editor&owner;HWND window{},list{},target{},source{},slot{},sample{},frame{},position{},status{};
-  HINSTANCE instance{};
-  HFONT font{};HBRUSH background{};int vco=0;
-  std::future<std::shared_ptr<const table::UserTable>>job;
-  int importSlot=0,importVco=0;uint64_t importRevision=0;
+public:
+  enum Tab {Browse,Edit,Import,Bake};
+  // Control ids. Stable: tests and the main editor address controls by id.
+  enum : int {
+    IdVco1=1,IdBank=2,IdTable=3,IdSample=4,IdFrame=5,IdSlot=7,IdChoose=10,IdVco2=13,
+    IdTabBrowse=20,IdTabEdit=21,IdDrawFrames=22,IdPoints=23,IdCopyFrame=24,IdTabImport=25,IdTabBake=26,IdTool=28,IdStamp=29,IdShape=90,IdTableOps=95,IdImportNoise=66,
+    IdTransform=30,IdUndo=36,IdRedo=37,
+    IdCopyTable=40,IdPrevious=41,IdNext=42,IdAudition=43,IdExport=44,IdRename=45,IdClear=46,IdPreviousFrame=47,IdNextFrame=48,
+    IdChannel=50,IdDc=51,IdLevel=52,IdPitch=53,IdPhase=54,IdFrames=55,IdLayout=60,IdCancel=63,IdImport=64,
+    IdBakeNote=70,IdBakeTime=71,IdBakeFrames=72,IdBakeLevel=73,IdBakePhase=74,IdBakeDc=75,IdBakeCapture=76,IdBakeSetA=77,IdBakeSetB=78,IdBake=79,IdBakeCancel=80,IdBakeStore=81,IdBakeMode=82,IdBakeCompare=83,IdBakeFreeze=84,
+  };
+private:
+  using Rect=programmerGrid::Rect;
+  Editor&owner;HWND window{};HINSTANCE instance{};HFONT font{};
+  int vco=0,dpi=96;Tab tab=Browse;
+  HWND drawTool{},drawStamp{},tableOps{},bakeMode{},bakeCapture{},bakeNote{},bakeTime{},bakeFrames{},bakeLevel{},bakePhase{},bank{},list{},sample{},frame{},slot{},drawFrames{},drawResolution{},copyFrame{},channel{},level{},pitch{},phase{},frames{};
+  struct Child{HWND window;Rect r;unsigned tabs;bool combo;};
+  std::vector<Child> children;
   std::vector<int> listIds;
-  HWND secondTarget{},frameReadout{};
-  std::shared_ptr<const table::UserTable> imported;
-  struct ChildLayout{HWND window;int x,y,w,h;bool combo;};
-  std::vector<ChildLayout> children;
-  int dpi=96;
-  int z(int n)const{return MulDiv(n,dpi,96);}
+  std::wstring statusText;bool statusWarning=false;
+  int z(int n)const{return programmerGrid::scaled(n,dpi);}
+  Rect zr(Rect r)const{return programmerGrid::scaled(r,dpi);}
+  static RECT win(Rect r){return {r.x,r.y,r.x+r.w,r.y+r.h};}
   void change(int id,double value){owner.begin(id);owner.change(id,value);owner.end(id);}
   void tableSource(int kind){owner.lastTableSource[vco]=kind;if(owner.read()[oscParam(vco,0)]!=0)change(oscParam(vco,0),kind/2.);}
-  HWND child(const wchar_t*kind,const wchar_t*text,int id,int x,int y,int w,int h,DWORD style=0){
-    HWND c=CreateWindowExW(0,kind,text,WS_CHILD|WS_VISIBLE|style|(!std::wcscmp(kind,L"STATIC")?0:WS_TABSTOP)|(!std::wcscmp(kind,L"BUTTON")?BS_OWNERDRAW:0)|(!std::wcscmp(kind,L"COMBOBOX")?(CBS_OWNERDRAWFIXED|CBS_HASSTRINGS):0),z(x),z(y),z(w),z(h),window,HMENU(INT_PTR(id)),nullptr,nullptr);SendMessageW(c,WM_SETFONT,WPARAM(font),TRUE);
-    if(!std::wcscmp(kind,L"COMBOBOX")){SendMessageW(c,CB_SETITEMHEIGHT,WPARAM(-1),z(14));for(int retry=0;retry<3;++retry){RECT r;GetWindowRect(c,&r);int height=int(SendMessageW(c,CB_GETITEMHEIGHT,WPARAM(-1),0));if(r.bottom-r.top==z(18))break;SendMessageW(c,CB_SETITEMHEIGHT,WPARAM(-1),std::max(1,height+z(18)-int(r.bottom-r.top)));}}
-    children.push_back({c,x,y,w,h,!std::wcscmp(kind,L"COMBOBOX")});
-    if(!std::wcscmp(kind,L"COMBOBOX")){SetPropW(c,L"XsynthComboOwner",this);auto previous=SetWindowLongPtrW(c,GWLP_WNDPROC,LONG_PTR(&comboProc));SetPropW(c,L"XsynthComboProc",HANDLE(previous));}
-    HMODULE ux=LoadLibraryW(L"uxtheme.dll");if(ux){auto disable=reinterpret_cast<HRESULT(WINAPI*)(HWND,LPCWSTR,LPCWSTR)>(GetProcAddress(ux,"SetWindowTheme"));if(disable)disable(c,L"",L"");FreeLibrary(ux);}return c;
+  static std::wstring wide(const std::string&s){int n=MultiByteToWideChar(CP_UTF8,0,s.c_str(),int(s.size()),nullptr,0);std::wstring r(size_t(std::max(0,n)),L' ');if(n>0)MultiByteToWideChar(CP_UTF8,0,s.c_str(),int(s.size()),r.data(),n);return r;}
+  static std::wstring upper(std::wstring s){for(auto&c:s)c=wchar_t(towupper(c));return s;}
+  // UTF-8 name of at most 255 bytes, never cut inside a character (§12.8).
+  static std::string tableName(const std::filesystem::path&file){auto s=file.stem().u8string();std::string name(s.begin(),s.end());
+    return limitName(name.empty()?"IMPORT":name);}
+  // Table names: at most 16 characters (UTF-8 safe), like a hardware patch name.
+  static constexpr size_t MaxTableName=16;
+  static std::string limitName(std::string name){size_t chars=0,i=0;while(i<name.size()){if((uint8_t(name[i])&0xC0)!=0x80){if(chars==MaxTableName)break;++chars;}++i;}name.resize(i);
+    while(!name.empty()&&name.back()==' ')name.pop_back();return name;}
+
+  // ------------------------------------------------------------- colours
+  const theme::Style&style()const{return theme::style(owner.currentTheme());}
+  static COLORREF ref(uint32_t rgb){auto c=theme::unpack(rgb);return RGB(int(c.r),int(c.g),int(c.b));}
+  static uint32_t bgra(uint32_t rgb){return rgb&0xFFFFFF;}
+
+  // ------------------------------------------------------------- back buffer
+  // One 32-bpp DIB for the window (static layer) and one for the frame.
+  // Rebuilt only on size, DPI or theme change; zero GDI objects per paint
+  // apart from the cached pens below.
+  struct Dib{HDC dc{};HBITMAP bitmap{};HGDIOBJ old{};uint32_t*pixels{};int w=0,h=0;
+    void reset(){if(dc){SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);}dc={};bitmap={};pixels={};w=h=0;}
+    void make(int width,int height){if(dc&&w==width&&h==height)return;reset();w=width;h=height;BITMAPINFO info{};info.bmiHeader={sizeof(BITMAPINFOHEADER),w,-h,1,32,BI_RGB};
+      void*bits=nullptr;dc=CreateCompatibleDC(nullptr);bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);pixels=static_cast<uint32_t*>(bits);old=SelectObject(dc,bitmap);}
+    void fill(RECT r,uint32_t rgb){r.left=std::max<LONG>(0,r.left);r.top=std::max<LONG>(0,r.top);r.right=std::min<LONG>(w,r.right);r.bottom=std::min<LONG>(h,r.bottom);GdiFlush();
+      for(LONG y=r.top;y<r.bottom;++y)std::fill(pixels+size_t(y)*w+r.left,pixels+size_t(y)*w+r.right,bgra(rgb));}
+    ~Dib(){reset();}
+  } layer,frameBuffer,buttonFace;
+  HPEN wavePen{},gridPen{},zeroPen{},dimPen{};uint64_t cacheKey=0;
+  void releasePens(){for(HPEN*p:{&wavePen,&gridPen,&zeroPen,&dimPen})if(*p){DeleteObject(*p);*p=nullptr;}}
+  uint64_t key()const{RECT r{};if(window)GetClientRect(window,&r);return (uint64_t(unsigned(owner.currentTheme()))<<48)^(uint64_t(dpi)<<32)^(uint64_t(r.right)<<16)^uint64_t(r.bottom);}
+  void bevel(HDC dc,RECT r,bool sunken){
+    auto line=[&](int x0,int y0,int x1,int y1,uint32_t c){HGDIOBJ old=SelectObject(dc,GetStockObject(DC_PEN));SetDCPenColor(dc,ref(c));MoveToEx(dc,x0,y0,nullptr);LineTo(dc,x1,y1);SelectObject(dc,old);};
+    const auto&s=style();uint32_t light=sunken?s.bevelShadow:s.bevelHighlight,dark=sunken?s.bevelHighlight:s.bevelShadow;
+    for(int k=0;k<std::max(1,z(1));++k){line(r.left+k,r.bottom-1-k,r.left+k,r.top+k,light);line(r.left+k,r.top+k,r.right-1-k,r.top+k,light);
+      line(r.right-1-k,r.top+k,r.right-1-k,r.bottom-1-k,dark);line(r.left+k,r.bottom-1-k,r.right-k,r.bottom-1-k,dark);}
   }
-  void drawCombo(HWND control,HDC dc){RECT r;GetClientRect(control,&r);const auto&style=theme::style(owner.currentTheme());auto color=[](uint32_t rgb){auto c=theme::unpack(rgb);return RGB(int(c.r),int(c.g),int(c.b));};HBRUSH brush=CreateSolidBrush(color(style.fieldFace));FillRect(dc,&r,brush);DeleteObject(brush);HPEN edge=CreatePen(PS_SOLID,std::max(1,z(1)),color(style.bevelShadow));auto oldPen=SelectObject(dc,edge);auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));Rectangle(dc,r.left,r.top,r.right,r.bottom);SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(edge);int index=int(SendMessageW(control,CB_GETCURSEL,0,0));wchar_t text[512]{};if(index>=0)SendMessageW(control,CB_GETLBTEXT,index,LPARAM(text));SetTextColor(dc,color(style.readoutText));SetBkMode(dc,TRANSPARENT);auto oldFont=SelectObject(dc,font);auto label=selector::textRect(r,dpi/96.);DrawTextW(dc,text,-1,&label,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);SelectObject(dc,oldFont);selector::drawArrow(dc,r,dpi/96.,color(style.readoutText),color(style.bevelSecondary));}
-  static LRESULT CALLBACK comboProc(HWND c,UINT msg,WPARAM wp,LPARAM lp){auto*self=static_cast<WaveProgrammer*>(GetPropW(c,L"XsynthComboOwner"));auto previous=reinterpret_cast<WNDPROC>(GetPropW(c,L"XsynthComboProc"));if(msg==WM_PAINT){PAINTSTRUCT ps;auto dc=BeginPaint(c,&ps);self->drawCombo(c,dc);EndPaint(c,&ps);return 0;}if(msg==WM_PRINT||msg==WM_PRINTCLIENT){self->drawCombo(c,HDC(wp));return 0;}if(msg==WM_ERASEBKGND)return 1;auto result=CallWindowProcW(previous,c,msg,wp,lp);if(msg==CB_SETCURSEL||msg==CB_SHOWDROPDOWN||msg==WM_ENABLE||msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==WM_LBUTTONDOWN||msg==WM_LBUTTONUP||msg==WM_LBUTTONDBLCLK||msg==WM_MOUSEWHEEL||msg==WM_KEYDOWN||msg==WM_KEYUP){InvalidateRect(c,nullptr,FALSE);UpdateWindow(c);}if(msg==WM_NCDESTROY){RemovePropW(c,L"XsynthComboOwner");RemovePropW(c,L"XsynthComboProc");}return result;}
-  int selectedSource()const{return SendMessageW(source,CB_GETCURSEL,0,0)==std::size(romMenu::CategoryNames)?1:0;}
+  void buildStatic(){
+    RECT client;GetClientRect(window,&client);layer.make(client.right,client.bottom);frameBuffer.make(client.right,client.bottom);
+    const auto&s=style();int steps=std::max(2,s.gradientSteps);GdiFlush();
+    for(int y=0;y<layer.h;++y){double t=std::floor(double(y)/std::max(1,layer.h-1)*(steps-1))/(steps-1);auto c=theme::blend(theme::unpack(s.panelTop),theme::unpack(s.panelBottom),t);
+      std::fill(layer.pixels+size_t(y)*layer.w,layer.pixels+size_t(y+1)*layer.w,bgra(theme::pack(c)));}
+    // Wells: canvas, strip cells, status line, title and position readouts.
+    auto well=[&](Rect r,uint32_t face){RECT w=win(zr(r));layer.fill(w,face);bevel(layer.dc,w,true);};
+    well(programmerGrid::canvas(),s.fieldFace);well(programmerGrid::status(),s.fieldFace);well(programmerGrid::position(),s.fieldFace);
+    for(int i=0;i<programmerGrid::StripCells;++i)well(programmerGrid::stripCell(i),s.fieldFace);
+    releasePens();wavePen=CreatePen(PS_SOLID,std::max(1,z(1)),ref(s.activePrimary));gridPen=CreatePen(PS_SOLID,1,ref(mix(s.fieldFace,s.primaryText,.12)));
+    zeroPen=CreatePen(PS_SOLID,1,ref(mix(s.fieldFace,s.primaryText,.35)));dimPen=CreatePen(PS_SOLID,1,ref(mix(s.fieldFace,s.activePrimary,.55)));
+    // Button face: one cached 1-pixel-wide gradient, stretched per button.
+    int h=z(programmerGrid::Row);buttonFace.make(1,h*2);GdiFlush();
+    for(int y=0;y<h;++y){auto c=theme::blend(theme::unpack(s.selectorTop),theme::unpack(s.selectorBottom),double(y)/std::max(1,h-1));buttonFace.pixels[y]=bgra(theme::pack(c));buttonFace.pixels[h+y]=bgra(s.selectorPressed);}
+    cacheKey=key();
+  }
+  void text(HDC dc,Rect r,const std::wstring&t,uint32_t colour,UINT align=DT_LEFT,int pad=6){RECT box=win(zr(r));box.left+=z(pad);box.right-=z(pad);SetTextColor(dc,ref(colour));SetBkMode(dc,TRANSPARENT);
+    HGDIOBJ old=SelectObject(dc,font);DrawTextW(dc,t.c_str(),-1,&box,align|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);SelectObject(dc,old);}
+
+  // ------------------------------------------------------------- table state
+  const table::Table*current(table::Document&users)const{
+    users=owner.readAssets?owner.readAssets():table::Document{};int index=int(SendMessageW(list,CB_GETCURSEL,0,0));
+    if(selectedSource()==0&&index>=0&&index<int(listIds.size()))return &table::factoryBank().tables[listIds[index]];
+    if(selectedSource()==1&&index>=0&&index<16&&users.slots[index])return &users.slots[index]->playback;
+    return nullptr;}
+  int selectedSource()const{return SendMessageW(bank,CB_GETCURSEL,0,0)==LRESULT(std::size(table::FamilyNames))?1:0;}
   int selectedSlot()const{return int(SendMessageW(slot,CB_GETCURSEL,0,0));}
+  int importTarget()const{auto s=owner.read();return discrete(oscParam(vco,2),s[oscParam(vco,2)]);}
+  float position()const{return float(owner.read()[oscParam(vco,3)]);}
+  int positionFrame(const table::Table&t)const{return std::clamp(int(std::lround(position()*(t.frames-1))),0,t.frames-1);}
+  void setStatus(const std::wstring&t,bool warning=false){statusText=t;statusWarning=warning;if(window){RECT r=win(zr(programmerGrid::status()));InvalidateRect(window,&r,FALSE);}}
+  void setStatus(const char*t,bool warning=false){setStatus(upper(wide(t)),warning);}
+
+  // ------------------------------------------------------------- controls
+  HWND child(const wchar_t*kind,const wchar_t*label,int id,Rect r,unsigned tabs,DWORD style=0){
+    bool combo=!std::wcscmp(kind,L"COMBOBOX");Rect s=zr(r);
+    HWND c=CreateWindowExW(0,kind,label,WS_CHILD|WS_TABSTOP|style|(combo?(CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL):BS_OWNERDRAW),
+      s.x,s.y,s.w,combo?s.h+z(220):s.h,window,HMENU(INT_PTR(id)),nullptr,nullptr);
+    SendMessageW(c,WM_SETFONT,WPARAM(font),TRUE);if(combo)fitCombo(c,s.h);children.push_back({c,r,tabs,combo});
+    if(combo){SetPropW(c,L"XsynthComboOwner",this);auto previous=SetWindowLongPtrW(c,GWLP_WNDPROC,LONG_PTR(&comboProc));SetPropW(c,L"XsynthComboProc",HANDLE(previous));}
+    return c;}
+  void fitCombo(HWND c,int height){SendMessageW(c,CB_SETITEMHEIGHT,WPARAM(-1),std::max(1,height-z(6)));
+    for(int retry=0;retry<3;++retry){RECT r;GetWindowRect(c,&r);int item=int(SendMessageW(c,CB_GETITEMHEIGHT,WPARAM(-1),0));if(r.bottom-r.top==height)break;SendMessageW(c,CB_SETITEMHEIGHT,WPARAM(-1),std::max(1,item+height-int(r.bottom-r.top)));}}
+  static unsigned bit(Tab t){return 1u<<t;}
+  static constexpr unsigned All=15;
+  void showTab(){
+    for(auto&c:children)ShowWindow(c.window,(c.tabs&bit(tab))?SW_SHOWNA:SW_HIDE);
+    for(int id:{IdTabBrowse,IdTabEdit,IdTabImport,IdTabBake})InvalidateRect(GetDlgItem(window,id),nullptr,FALSE);
+    InvalidateRect(window,nullptr,FALSE);}
+public:
+  void selectTab(Tab t){tab=t;showTab();if(tab==Edit)reloadDraw();else if(tab==Import)describeImport();else if(tab==Bake)describeBake();else describe();}
+private:
+  bool down(int id)const{return (id==IdVco1&&vco==0)||(id==IdVco2&&vco==1)||(id==IdTabBrowse&&tab==Browse)||(id==IdTabEdit&&tab==Edit)||(id==IdTabImport&&tab==Import)||(id==IdTabBake&&tab==Bake)||(id==IdDc&&session.removeDC)||(id==IdBakeDc&&bakeDc)||(id==IdBakeCompare&&bakeCompare)||(id==IdBakeFreeze&&bakeFreeze);}
+  void drawButton(HDC dc,RECT r,const wchar_t*label,bool pressed,bool active,bool enabled){
+    const auto&s=style();int h=z(programmerGrid::Row);
+    StretchBlt(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,buttonFace.dc,0,pressed?h:0,1,h,SRCCOPY);bevel(dc,r,pressed);
+    if(active){HGDIOBJ old=SelectObject(dc,GetStockObject(DC_PEN));SetDCPenColor(dc,ref(s.selectorActiveBorder));HGDIOBJ brush=SelectObject(dc,GetStockObject(NULL_BRUSH));Rectangle(dc,r.left,r.top,r.right,r.bottom);SelectObject(dc,brush);SelectObject(dc,old);}
+    SetTextColor(dc,ref(!enabled?disabledText():active?s.activePrimary:s.primaryText));SetBkMode(dc,TRANSPARENT);HGDIOBJ old=SelectObject(dc,font);
+    RECT t=r;if(pressed)OffsetRect(&t,0,1);DrawTextW(dc,label,-1,&t,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);SelectObject(dc,old);}
+  void drawCombo(HWND control,HDC dc,RECT r){
+    const auto&s=style();HBRUSH face=HBRUSH(GetStockObject(DC_BRUSH));SetDCBrushColor(dc,ref(s.fieldFace));FillRect(dc,&r,face);bevel(dc,r,true);
+    int index=int(SendMessageW(control,CB_GETCURSEL,0,0));wchar_t value[512]{};if(index>=0)SendMessageW(control,CB_GETLBTEXT,index,LPARAM(value));
+    bool enabled=IsWindowEnabled(control)!=FALSE;SetTextColor(dc,ref(enabled?s.readoutText:disabledText()));SetBkMode(dc,TRANSPARENT);HGDIOBJ old=SelectObject(dc,font);
+    auto label=selector::textRect(r,dpi/96.);DrawTextW(dc,value,-1,&label,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);SelectObject(dc,old);
+    selector::drawArrow(dc,r,dpi/96.,ref(enabled?s.readoutText:disabledText()),ref(s.bevelSecondary));}
+  // Disabled text: the face colour pulled halfway to the label colour, so it
+  // reads as inactive in every theme (secondaryText is an accent in some).
+  uint32_t disabledText()const{const auto&s=style();return theme::pack(theme::blend(theme::unpack(s.primaryText),theme::unpack(s.selectorBottom),.55));}
+  uint32_t mix(uint32_t a,uint32_t b,double t)const{return theme::pack(theme::blend(theme::unpack(a),theme::unpack(b),t));}
+  static LRESULT CALLBACK comboProc(HWND c,UINT msg,WPARAM wp,LPARAM lp){
+    auto*self=static_cast<WaveProgrammer*>(GetPropW(c,L"XsynthComboOwner"));auto previous=reinterpret_cast<WNDPROC>(GetPropW(c,L"XsynthComboProc"));
+    if(msg==WM_PAINT){PAINTSTRUCT ps;HDC dc=BeginPaint(c,&ps);RECT r;GetClientRect(c,&r);self->drawCombo(c,dc,r);EndPaint(c,&ps);return 0;}
+    if(msg==WM_PRINTCLIENT){RECT r;GetClientRect(c,&r);self->drawCombo(c,HDC(wp),r);return 0;}
+    if(msg==WM_ERASEBKGND)return 1;
+    // Queries go straight to the original procedure (no re-entry here).
+    auto selection=[&]{return CallWindowProcW(previous,c,CB_GETCURSEL,0,0);};
+    bool user=msg==WM_LBUTTONDOWN||msg==WM_LBUTTONUP||msg==WM_KEYDOWN||msg==WM_MOUSEWHEEL||msg==WM_COMMAND;
+    LRESULT before=user?selection():0;auto result=CallWindowProcW(previous,c,msg,wp,lp);
+    // Repaint only on a real state change (§12.4: no UpdateWindow storm).
+    if(msg==CB_SETCURSEL||msg==CB_RESETCONTENT||msg==WM_ENABLE||msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==CB_SHOWDROPDOWN||(user&&selection()!=before))InvalidateRect(c,nullptr,FALSE);
+    if(msg==WM_NCDESTROY){RemovePropW(c,L"XsynthComboOwner");RemovePropW(c,L"XsynthComboProc");}
+    return result;}
+  void add(HWND combo,std::initializer_list<const wchar_t*>items,int selection=0){for(auto i:items)SendMessageW(combo,CB_ADDSTRING,0,LPARAM(i));SendMessageW(combo,CB_SETCURSEL,selection,0);}
+
+  // ------------------------------------------------------------- browse
   void describe(){
-    auto s=owner.read();auto users=owner.readAssets?owner.readAssets():table::Document{};
-    int which=selectedSource();const table::Table*t=nullptr;std::string name;
-    int index=int(SendMessageW(list,CB_GETCURSEL,0,0));
-    if(which==0&&index>=0&&index<int(table::factoryBank().tables.size())){t=&table::factoryBank().tables[listIds[index]];name=t->name.data();}
-    if(which==1&&index>=0&&index<16&&users.slots[index]){t=&users.slots[index]->playback;name=users.slots[index]->name;}
-    char text[384]{};
-    if(t){std::snprintf(text,sizeof text,"%s | %d samples x %d frames | rootBin %d",which?"USER | FLOAT32":"FACTORY ROM | 8-BIT PCM",t->length,t->frames,t->rootBin);
-      int edo=which?0:table::positionTuning::divisions(t->id);if(edo){int degree=table::positionTuning::degree(edo,float(s[oscParam(vco,3)]));std::snprintf(text,sizeof text,"%d EDO | DEGREE %d / %d | +%.2f CENTS",edo,degree,edo,1200.*degree/edo);}
-      auto f=table::chooseFrames(*t,float(s[oscParam(vco,3)]),table::Frame(discrete(oscParam(vco,5),s[oscParam(vco,5)])));char frameText[96];
-      if(s[oscParam(vco,5)]>=.5)std::snprintf(frameText,sizeof frameText,"%d -> %d / %d  (%.1f%%)",f.a+1,f.b+1,t->frames,f.blend*100);else std::snprintf(frameText,sizeof frameText,"%d / %d",f.a+1,t->frames);SetWindowTextA(frameReadout,frameText);
-    }else{std::snprintf(text,sizeof text,"EMPTY USER SLOT | SILENT");SetWindowTextA(frameReadout,"EMPTY");}
-    SetWindowTextA(status,text);InvalidateRect(window,nullptr,FALSE);
-  }
-  static std::wstring wide(const std::string&s){int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.c_str(),int(s.size()),nullptr,0);std::wstring result(n,L' ' );if(n)MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.c_str(),int(s.size()),result.data(),n);return result;}
+    table::Document users;const table::Table*t=current(users);char text[384]{};
+    if(t){int f=positionFrame(*t);std::snprintf(text,sizeof text,"%s | %d SAMPLES x %d FRAMES | ROOT %d | FRAME %d / %d",selectedSource()?"USER | FLOAT32":"FACTORY ROM | 8-BIT PCM",t->length,t->frames,t->rootBin,f+1,t->frames);}
+    else std::snprintf(text,sizeof text,"EMPTY USER SLOT | SILENT | IMPORT A WAV OR DRAW A FRAME");
+    if(tab==Browse)setStatus(text);
+    bool user=selectedSource()==1&&t;EnableWindow(GetDlgItem(window,IdClear),user);EnableWindow(GetDlgItem(window,IdExport),t!=nullptr);
+    EnableWindow(GetDlgItem(window,IdCopyTable),t&&t->rootBin==1);EnableWindow(GetDlgItem(window,IdPrevious),t&&t->frames>1);EnableWindow(GetDlgItem(window,IdNext),t&&t->frames>1);
+    if(tab==Edit)reloadDraw();if(tab==Import)describeImport();InvalidateRect(window,nullptr,FALSE);}
   void populate(){
     auto s=owner.read();auto users=owner.readAssets?owner.readAssets():table::Document{};
-    SendMessageW(list,CB_RESETCONTENT,0,0);
-    listIds.clear();int bankIndex=int(SendMessageW(source,CB_GETCURSEL,0,0));
-    if(selectedSource()==0){for(int i:romMenu::order(table::factoryBank())){const auto&t=table::factoryBank().tables[i];if(romMenu::category(t)==bankIndex){listIds.push_back(i);SendMessageA(list,CB_ADDSTRING,0,LPARAM(t.name.data()));}}}
-    else for(int i=0;i<16;++i){std::string name=std::to_string(i+1)+" "+(users.slots[i]?users.slots[i]->name:"EMPTY");listIds.push_back(i);auto unicode=wide(name);SendMessageW(list,CB_ADDSTRING,0,LPARAM(unicode.c_str()));}
-    int selection=0;for(size_t i=0;i<listIds.size();++i){int identity=selectedSource()==0?table::factoryBank().tables[listIds[i]].id:listIds[i];if(identity==discrete(oscParam(vco,selectedSource()==0?1:2),s[oscParam(vco,selectedSource()==0?1:2)]))selection=int(i);}
-    SendMessageW(target,BM_SETSTATE,vco==0,0);SendMessageW(secondTarget,BM_SETSTATE,vco==1,0);
+    SendMessageW(list,CB_RESETCONTENT,0,0);listIds.clear();int family=int(SendMessageW(bank,CB_GETCURSEL,0,0));
+    if(selectedSource()==0){for(int i:romMenu::order(table::factoryBank())){const auto&t=table::factoryBank().tables[i];if(t.familyId==family){listIds.push_back(i);SendMessageA(list,CB_ADDSTRING,0,LPARAM(t.name.data()));}}}
+    else for(int i=0;i<16;++i){listIds.push_back(i);auto name=wide(std::to_string(i+1)+"  "+(users.slots[i]?users.slots[i]->name:"EMPTY"));SendMessageW(list,CB_ADDSTRING,0,LPARAM(name.c_str()));}
+    int selection=0,which=selectedSource();for(size_t i=0;i<listIds.size();++i){int identity=which==0?table::factoryBank().tables[listIds[i]].id:listIds[i];if(identity==discrete(oscParam(vco,which==0?1:2),s[oscParam(vco,which==0?1:2)]))selection=int(i);}
     SendMessageW(list,CB_SETCURSEL,selection,0);SendMessageW(slot,CB_SETCURSEL,discrete(oscParam(vco,2),s[oscParam(vco,2)]),0);
     SendMessageW(sample,CB_SETCURSEL,discrete(oscParam(vco,4),s[oscParam(vco,4)]),0);SendMessageW(frame,CB_SETCURSEL,discrete(oscParam(vco,5),s[oscParam(vco,5)]),0);
-    wchar_t text[32];swprintf_s(text,L"%.3f",s[oscParam(vco,3)]*100);SetWindowTextW(position,text);describe();
-  }
-  void load(bool single){
-    if(job.valid()){MessageBoxW(window,L"An import is already being prepared.",L"WAVE PROGRAMMER",MB_OK);return;}
-    importRevision=owner.readAssetsRevision?owner.readAssetsRevision():0;
-    wchar_t path[32768]{};OPENFILENAMEW dialog{sizeof dialog};dialog.hwndOwner=window;dialog.lpstrFilter=L"WAVE files\0*.wav\0\0";dialog.lpstrFile=path;dialog.nMaxFile=32768;dialog.Flags=OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST;
-    if(!GetOpenFileNameW(&dialog))return;
-    std::filesystem::path file(path);std::pair<std::vector<uint8_t>,table::WaveData>input;
-    try{auto read=std::async(std::launch::async,[file]{std::ifstream f(file,std::ios::binary|std::ios::ate);if(!f||f.tellg()<0||f.tellg()>32*1024*1024)throw std::runtime_error("Input must be at most32MiB");std::vector<uint8_t>bytes(size_t(f.tellg()));f.seekg(0);f.read(reinterpret_cast<char*>(bytes.data()),bytes.size());if(!f)throw std::runtime_error("Incomplete WAV read");auto info=table::decodeWave(bytes);return std::make_pair(std::move(bytes),std::move(info));});input=read.get();}
-    catch(const std::exception&e){MessageBoxA(window,e.what(),"IMPORT",MB_ICONERROR);return;}
-    WaveImportChoices choices;choices.info=std::move(input.second);choices.single=single;if(!choices.show(window,instance))return;
-    importSlot=selectedSlot();importVco=vco;int n=choices.length,ch=choices.channel;bool remove=choices.dc,norm=choices.normalize;
-    job=std::async(std::launch::async,[bytes=std::move(input.first),file,n,ch,remove,norm]()mutable{
-      auto wave=table::decodeWave(bytes,ch);return table::importWave(std::move(wave),n,file.stem().u8string(),remove,norm);
-    });
-    SetWindowTextW(status,L"Preparing immutable USER data off the audio thread...");SetTimer(window,1,40,nullptr);
-  }
-  void finished(){
-    if(!job.valid()||job.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
-    KillTimer(window,1);
-    try{imported=job.get();if(owner.readAssetsRevision&&owner.readAssetsRevision()!=importRevision)throw std::runtime_error("Patch changed while importing; import cancelled");auto doc=owner.readAssets?owner.readAssets():table::Document{};doc.slots[importSlot]=imported;
-      auto state=owner.read();if(state[oscParam(importVco,0)]!=0)state[oscParam(importVco,0)]=1;state[oscParam(importVco,2)]=importSlot/15.;
-      auto validated=encodeDocument(state,doc); // Includes aggregate/dedup bounds before publication.
-      if(!owner.restoreDocument||!owner.restoreDocument(state,doc))throw std::runtime_error("Document handoff busy or unsupported; retry after current transition");
-      owner.lastTableSource[importVco]=2;
-      if(vco==importVco)SendMessageW(source,CB_SETCURSEL,std::size(romMenu::CategoryNames),0);populate();
-      const auto&t=imported->playback;bool seam=false;for(int f=0;f<t.frames;++f)seam|=std::abs(t.pcm[size_t(f)*t.length]-t.pcm[size_t(f+1)*t.length-1])>.05f;
-      if(seam)MessageBoxW(window,L"Imported. A cycle seam is present; samples were preserved.",L"WAVE PROGRAMMER",MB_OK);
-    }catch(const std::exception&e){MessageBoxA(window,e.what(),"WAVE PROGRAMMER",MB_ICONERROR);describe();}
-    imported.reset();
-  }
-  void paint(HDC targetDC=nullptr){
-    PAINTSTRUCT ps{};HDC dc=targetDC?targetDC:BeginPaint(window,&ps);RECT client;GetClientRect(window,&client);
-    const auto&style=theme::style(owner.currentTheme());
-    for(int y=0;y<384;++y){double mix=std::floor(y/383.*31)/31;auto c=theme::blend(theme::unpack(style.panelTop),theme::unpack(style.panelBottom),mix);HBRUSH brush=CreateSolidBrush(RGB(int(c.r),int(c.g),int(c.b)));RECT row{0,z(y),z(480),z(y+1)};FillRect(dc,&row,brush);DeleteObject(brush);}
-    RECT shell{z(1),z(1),z(479),z(383)};DrawEdge(dc,&shell,EDGE_RAISED,BF_RECT);
-    auto state=owner.read();auto users=owner.readAssets?owner.readAssets():table::Document{};int index=int(SendMessageW(list,CB_GETCURSEL,0,0));const table::Table*t=nullptr;
-    if(selectedSource()==0&&index>=0&&index<int(table::factoryBank().tables.size()))t=&table::factoryBank().tables[listIds[index]];
-    if(selectedSource()==1&&index>=0&&index<16&&users.slots[index])t=&users.slots[index]->playback;
-    RECT panel{z(12),z(100),z(468),z(212)};DrawEdge(dc,&panel,EDGE_SUNKEN,BF_RECT);auto aqua=theme::unpack(style.activePrimary);HPEN pen=CreatePen(PS_SOLID,1,RGB(int(aqua.r),int(aqua.g),int(aqua.b)));auto old=SelectObject(dc,pen);
-    if(t){float p=float(state[oscParam(vco,3)]);auto frames=table::chooseFrames(*t,p,table::Frame(discrete(oscParam(vco,5),state[oscParam(vco,5)])));
-      for(int x=0;x<448;++x){float y=table::read(*t,x/448.,p,table::Sample(discrete(oscParam(vco,4),state[oscParam(vco,4)])),table::Frame(discrete(oscParam(vco,5),state[oscParam(vco,5)])),130.81278/t->rootBin,48000);int xx=z(16+x),yy=z(156-int(y*50));if(x)LineTo(dc,xx,yy);else MoveToEx(dc,xx,yy,nullptr);}}
-    SelectObject(dc,old);DeleteObject(pen);
-    auto ink=[&](uint32_t steel){auto color=theme::unpack(theme::rgb(steel,owner.currentTheme()));return RGB(int(color.r),int(color.g),int(color.b));};
-    for(int x:{6,474})for(int y:{6,378}){HBRUSH brush=CreateSolidBrush(ink(0x4a737b));HPEN edge=CreatePen(PS_SOLID,std::max(1,z(1)),ink(0x081b21));auto oldBrush=SelectObject(dc,brush),oldPen=SelectObject(dc,edge);Ellipse(dc,z(x-3),z(y-3),z(x+3),z(y+3));SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(brush);DeleteObject(edge);
-      for(int line=0;line<2;++line){HPEN slit=CreatePen(PS_SOLID,std::max(1,z(1)),ink(line?0x0c1f24:0xacc7c3));auto old=SelectObject(dc,slit);MoveToEx(dc,z(x-1),z(y+(line?1:-2)),nullptr);LineTo(dc,z(x+1),z(y+(line?-1:-2)));SelectObject(dc,old);DeleteObject(slit);}
+    for(int id:{IdVco1,IdVco2})InvalidateRect(GetDlgItem(window,id),nullptr,FALSE);describe();}
+  void selectBank(){auto s=owner.read();int family=0;if(s[oscParam(vco,0)]>=.75)family=int(std::size(table::FamilyNames));else{int id=discrete(oscParam(vco,1),s[oscParam(vco,1)]);for(const auto&t:table::factoryBank().tables)if(t.id==id)family=t.familyId;}SendMessageW(bank,CB_SETCURSEL,family,0);}
+  void stepPosition(int delta){table::Document users;const table::Table*t=current(users);if(!t||t->frames<2)return;int f=std::clamp(positionFrame(*t)+delta,0,t->frames-1);change(oscParam(vco,3),double(f)/(t->frames-1));describe();}
+  // Two presses confirm a destructive command; no modal dialog (§12.8).
+  int armed=0;bool confirm(int id,const std::wstring&question){if(armed==id){armed=0;return true;}armed=id;setStatus(question,true);return false;}
+  std::shared_ptr<const table::UserTable> pendingPublish;int publishSlot=0,publishVco=0;uint64_t publishRevision=0;
+  void publish(std::shared_ptr<const table::UserTable> t,int targetSlot,const std::wstring&done){
+    auto doc=owner.readAssets?owner.readAssets():table::Document{};doc.slots[targetSlot]=t;if(!t&&doc.draw){auto d=std::make_shared<table::DrawDocument>(*doc.draw);d->slots[targetSlot]={};doc.draw=d;}
+    auto state=owner.read();if(t){if(state[oscParam(vco,0)]!=0)state[oscParam(vco,0)]=1;state[oscParam(vco,2)]=targetSlot/15.;}
+    try{auto validated=encodeDocument(state,doc);(void)validated;
+      if(!owner.restoreDocument||!owner.restoreDocument(state,doc))throw std::runtime_error("Document handoff busy; retry");
+      if(t){owner.lastTableSource[vco]=2;SendMessageW(bank,CB_SETCURSEL,std::size(table::FamilyNames),0);}populate();setStatus(done);
+    }catch(const std::exception&e){setStatus(e.what(),true);}}
+  void exportWav(){
+    table::Document users;const table::Table*t=current(users);if(!t)return;
+    wchar_t path[32768]=L"wavetable.wav";OPENFILENAMEW d{sizeof d};d.hwndOwner=window;d.lpstrFilter=L"WAVE files\0*.wav\0\0";d.lpstrFile=path;d.nMaxFile=32768;d.lpstrDefExt=L"wav";d.Flags=OFN_NOCHANGEDIR|OFN_OVERWRITEPROMPT;
+    if(!GetSaveFileNameW(&d))return;
+    auto bytes=table::encodeWave(*t);std::ofstream f(std::filesystem::path(path),std::ios::binary);f.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
+    setStatus(f?L"EXPORTED FLOAT32 WAV WITH FRAME-SIZE METADATA (clm, srge)":L"EXPORT FAILED: FILE COULD NOT BE WRITTEN",!f);}
+private:
+
+  // ------------------------------------------------------------- import
+  struct Session{
+    std::shared_ptr<const std::vector<uint8_t>>bytes;std::filesystem::path file;
+    int channel=2;bool removeDC=false;int layoutChoice=0; // 0 = detected, else index into alternatives+1
+    table::Layout layout;std::vector<int>choices;table::Converted converted;table::WaveData info;std::vector<std::string>notes;bool autoLeft=false;
+    // Recordings (phase 2): choices hold 0 for "as a recording".
+    table::ResynthOptions resynth;bool flatten=false,recording=false;std::string pitchNote;
+    double regionStart=0,regionEnd=0,duration=0;std::vector<std::pair<float,float>>overview; // recording region and file overview
+    bool ready=false;std::string error;
+  } session;
+  std::future<Session> analysis;std::future<std::shared_ptr<const table::UserTable>> preparation;uint64_t importRevision=0;int importSlot=0,importVco=0;bool noiseImport=false;
+  static Session analyze(Session s){
+    s.notes.clear();s.error.clear();s.ready=false;s.autoLeft=false;
+    try{
+      if(!s.bytes){std::ifstream f(s.file,std::ios::binary|std::ios::ate);if(!f||f.tellg()<0)throw std::runtime_error("The file could not be read");
+        if(f.tellg()>32*1024*1024)throw std::runtime_error("File is larger than 32 MiB");std::vector<uint8_t>bytes(size_t(f.tellg()));f.seekg(0);
+        f.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()));if(!f)throw std::runtime_error("Incomplete file read");s.bytes=std::make_shared<const std::vector<uint8_t>>(std::move(bytes));}
+      s.info=table::decodeWave(*s.bytes,s.channel,&s.notes);
+      // Stereo that cancels when averaged: use the left channel and say so.
+      if(s.channel==2&&s.info.cancellation){s.info=table::decodeWave(*s.bytes,0,&s.notes);s.autoLeft=true;}
+      {const auto&m=s.info.mono;s.duration=s.info.rate?double(m.size())/s.info.rate:0;s.overview.assign(OverviewColumns,{0.f,0.f});
+        for(size_t i=0;i<m.size();++i){auto&c=s.overview[i*OverviewColumns/m.size()];c.first=std::min(c.first,m[i]);c.second=std::max(c.second,m[i]);}}
+      auto detected=table::analyzeLayout(s.info.mono,s.info.suggestedLength);
+      s.choices.clear();s.recording=false;s.pitchNote.clear();
+      if(detected.usable)s.choices.push_back(detected.kind==table::LayoutKind::Recorded?0:detected.length);
+      for(int l:detected.alternatives)if(std::find(s.choices.begin(),s.choices.end(),l)==s.choices.end())s.choices.push_back(l);
+      s.layout=detected;
+      if(s.layoutChoice>1&&s.layoutChoice<=int(s.choices.size())&&s.choices[size_t(s.layoutChoice-1)]==0){s.layout.kind=table::LayoutKind::Recorded;s.layout.basis="Chosen by you: treated as a recording (pitch detection)";}
+      else if(s.layoutChoice>1&&s.layoutChoice<=int(s.choices.size())){
+        int L=s.choices[size_t(s.layoutChoice-1)];size_t n=s.info.mono.size();s.layout.kind=n==size_t(L)?table::LayoutKind::SingleCycle:table::LayoutKind::Wavetable;
+        s.layout.length=L;s.layout.frames=int(n/size_t(L));s.layout.repeats=1;s.layout.reduce=s.layout.frames>256;s.layout.confidence=table::Confidence::Medium;s.layout.basis="Chosen by you: "+std::to_string(s.layout.frames)+" frames of "+std::to_string(L)+" samples";}
+      if(s.layout.usable&&s.layout.kind==table::LayoutKind::Recorded){
+        auto o=s.resynth;o.removeDC=s.removeDC;o.level=s.flatten?table::LevelMode::Flatten:table::LevelMode::Source;
+        auto r=table::resynthesize(s.info.mono,double(s.info.rate),o);s.pitchNote=r.note;s.regionStart=r.regionStart;s.regionEnd=r.regionEnd;s.recording=true;s.converted=std::move(static_cast<table::Converted&>(r));s.ready=true;}
+      else if(s.layout.usable){table::ImportOptions o;o.removeDC=s.removeDC;s.converted=table::convertLayout(s.info.mono,s.layout,o);
+        if(s.flatten&&s.converted.frames>1){auto&c=s.converted;float top=0;std::vector<float>peaks(size_t(c.frames));
+          for(int f=0;f<c.frames;++f){for(int i=0;i<c.length;++i)peaks[size_t(f)]=std::max(peaks[size_t(f)],std::abs(c.samples[size_t(f)*c.length+i]));top=std::max(top,peaks[size_t(f)]);}
+          for(int f=0;f<c.frames;++f)if(peaks[size_t(f)]>0)for(int i=0;i<c.length;++i)c.samples[size_t(f)*c.length+i]*=top/peaks[size_t(f)];
+          c.details+="; each frame brought to the loudest frame's peak";}
+        s.ready=true;}
+    }catch(const std::exception&e){s.error=e.what();}
+    return s;}
+  void startAnalysis(Session s){if(analysis.valid()||preparation.valid()){setStatus(L"BUSY | AN IMPORT IS ALREADY BEING ANALYZED OR PREPARED",true);return;}
+    analysis=worker.submit([s]()mutable{return analyze(std::move(s));});describeImport(false);setStatus(L"READING AND ANALYZING THE FILE...");SetTimer(window,1,40,nullptr);}
+  void chooseFile(){
+    if(preparing()){setStatus(L"BUSY | AN EDIT OR IMPORT IS ALREADY BEING PREPARED",true);return;}
+    wchar_t path[32768]{};OPENFILENAMEW d{sizeof d};d.hwndOwner=window;d.lpstrFilter=L"WAVE files\0*.wav\0\0";d.lpstrFile=path;d.nMaxFile=32768;d.Flags=OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST;
+    if(!GetOpenFileNameW(&d))return;openFile(path);}
+public:
+  void addKeyFile(const std::filesystem::path&file){if(keyList.size()>=16)return;UiKey k;k.panel=false;k.file=file;keyList.push_back(k);describeBake(false);InvalidateRect(window,nullptr,FALSE);}
+  void openFile(const std::filesystem::path&file){if(tab!=Import)selectTab(Import);Session s;s.file=file;s.channel=2;
+    readRecordingOptions(s.resynth);s.flatten=SendMessageW(level,CB_GETCURSEL,0,0)==1;s.removeDC=session.removeDC;startAnalysis(std::move(s));}
+  bool importReady()const{return session.ready&&!analysis.valid()&&!preparation.valid();}
+  const Session&importSession()const{return session;}
+private:
+  static constexpr int FrameCounts[]={8,16,32,64,128,256};
+  void readRecordingOptions(table::ResynthOptions&o)const{
+    auto pick=[](HWND c){return int(SendMessageW(c,CB_GETCURSEL,0,0));};int p=pick(pitch);
+    o.pitch=p==1?table::PitchMode::Lock:table::PitchMode::Follow;o.octave=p==2?.5:p==3?2.:1.;
+    int ph=pick(phase);o.phase=ph==1?table::PhaseMode::Coherent:ph==2?table::PhaseMode::Off:table::PhaseMode::Align;
+    int f=pick(frames);o.frames=FrameCounts[size_t(std::clamp(f,0,5))];}
+  void reanalyze(){if(!session.bytes)return;Session s=session;s.channel=int(SendMessageW(channel,CB_GETCURSEL,0,0));s.channel=s.channel==0?2:s.channel-1;startAnalysis(std::move(s));}
+  void analysisFinished(){
+    if(!analysis.valid()||analysis.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+    session=analysis.get();describeImport();}
+  void startImport(){
+    if(!importReady())return;noiseImport=false;importRevision=owner.readAssetsRevision?owner.readAssetsRevision():0;importSlot=importTarget();importVco=vco;
+    auto c=session.converted;auto name=tableName(session.file);uint32_t rate=session.info.rate;bool dc=session.removeDC;
+    preparation=worker.submit([c,name,rate,dc]()mutable{return table::prepareUser(std::move(c.samples),c.length,c.frames,name,rate,dc?1u:0u);});
+    setStatus(L"PREPARING USER TABLE OFF THE AUDIO THREAD...");SetTimer(window,1,40,nullptr);describeImport(false);}
+  // IMPORT NOISE: the parts between the harmonics of the same region, as a table of its own (§12.2).
+  void startNoiseImport(){
+    if(!importReady()||!session.recording)return;noiseImport=true;importRevision=owner.readAssetsRevision?owner.readAssetsRevision():0;importSlot=importTarget();importVco=vco;
+    auto mono=session.info.mono;double rate=session.info.rate;auto o=session.resynth;o.regionStart=session.regionStart;o.regionEnd=session.regionEnd;
+    std::string name=limitName("NOISE "+tableName(session.file));
+    preparation=worker.submit([mono,rate,o,name]()mutable{auto n=table::noiseTable(mono,rate,o);return table::prepareUser(std::move(n.samples),n.length,n.frames,name,uint32_t(rate),1u);});
+    setStatus(L"SEPARATING THE NOISE AND PREPARING ITS TABLE OFF THE AUDIO THREAD...");SetTimer(window,1,40,nullptr);describeImport(false);}
+  void importFinished(){
+    if(!preparation.valid()||preparation.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+    try{auto t=preparation.get();if(owner.readAssetsRevision&&owner.readAssetsRevision()!=importRevision)throw std::runtime_error("Patch changed while importing; import cancelled");
+      int savedVco=vco;vco=importVco;wchar_t done[160];swprintf_s(done,L"IMPORTED TO VCO%d, USER %d | %d x %d",importVco+1,importSlot+1,t->playback.length,t->playback.frames);
+      publish(t,importSlot,done);vco=savedVco;
+      // The noise table keeps the recording open, so the tonal table can follow into another slot.
+      if(noiseImport){noiseImport=false;describeImport(false);setStatus(std::wstring(done)+L"  |  NOISE TABLE  |  PICK ANOTHER SLOT FOR THE TONAL TABLE");}
+      else{session={};selectTab(Browse);setStatus(done);}
+    }catch(const std::exception&e){setStatus(e.what(),true);describeImport(false);}}
+  void describeImport(bool status=true){
+    auto users=owner.readAssets?owner.readAssets():table::Document{};int target=importTarget();
+    bool busy=analysis.valid()||preparation.valid();bool have=session.bytes!=nullptr;
+    bool recordingRow=session.recording&&session.layoutChoice<=1&&!session.choices.empty()&&session.choices[0]==0;
+    for(int i=0;i<3;++i){HWND b=GetDlgItem(window,IdLayout+i);
+      if(recordingRow&&i>0&&!(i==2&&session.choices.size()>1)){
+        if(i==1){int k=session.resynth.average;SetWindowTextW(b,k==1?L"AVERAGE: 1 CYCLE":k==8?L"AVERAGE: 8 CYCLES (TONAL)":(L"AVERAGE: "+std::to_wstring(k)+L" CYCLES").c_str());}
+        else SetWindowTextW(b,L"REGION: VOICED PART");
+        EnableWindow(b,!busy);InvalidateRect(b,nullptr,FALSE);continue;}
+      int choice=recordingRow&&i==2?1:i;bool shown=have&&choice<int(session.choices.size());
+      if(shown){int L=session.choices[size_t(choice)];size_t n=session.info.mono.size();std::wstring label=L==0?std::wstring(L"AS A RECORDING"):std::to_wstring(L)+L" \x00D7 "+std::to_wstring(n/size_t(L));
+        if(choice==0&&session.layoutChoice<=1)label+=L"  (DETECTED)";SetWindowTextW(b,label.c_str());}
+      else SetWindowTextW(b,L"");EnableWindow(b,shown&&!busy);InvalidateRect(b,nullptr,FALSE);}
+    wchar_t importLabel[64];swprintf_s(importLabel,L"IMPORT TO USER %d",target+1);HWND go=GetDlgItem(window,IdImport);SetWindowTextW(go,importLabel);EnableWindow(go,importReady());EnableWindow(GetDlgItem(window,IdImportNoise),importReady()&&session.recording);InvalidateRect(go,nullptr,FALSE);
+    EnableWindow(GetDlgItem(window,IdCancel),have&&!busy);for(HWND c:{channel,level})EnableWindow(c,have&&!busy);EnableWindow(GetDlgItem(window,IdDc),have&&!busy);
+    // Recording options apply to the sample-to-wavetable path only.
+    bool recordingOptions=have&&!busy&&(session.recording||(session.layout.kind==table::LayoutKind::Recorded&&!session.error.empty()));
+    for(HWND c:{pitch,phase,frames})EnableWindow(c,recordingOptions);
+    if(!status)return;
+    std::wstring replace=users.slots[target]?L" (REPLACES '"+upper(wide(users.slots[target]->name))+L"')":L" (EMPTY)";
+    wchar_t where[256];swprintf_s(where,L"TARGET VCO%d, USER %d%s",vco+1,target+1,replace.c_str());
+    if(!have)setStatus(std::wstring(L"DROP A WAV HERE OR CHOOSE A FILE  |  ")+where);
+    else if(!session.error.empty())setStatus(upper(wide(session.error)),true);
+    else setStatus(std::wstring(session.recording?L"READY  |  DRAG THE REGION MARKERS TO CHOOSE THE PART  |  ":L"READY  |  ")+where,users.slots[target]!=nullptr);
+    InvalidateRect(window,nullptr,FALSE);}
+  std::vector<std::wstring> importReport()const{
+    std::vector<std::wstring>lines;if(!session.bytes&&session.error.empty())return lines;
+    auto kind=[&]{switch(session.layout.kind){case table::LayoutKind::SingleCycle:return std::wstring(L"SINGLE CYCLE");case table::LayoutKind::Wavetable:return std::wstring(L"WAVETABLE");default:return std::wstring(L"RECORDED AUDIO");}}();
+    const wchar_t*confidence=session.layout.confidence==table::Confidence::Certain?L"CERTAIN":session.layout.confidence==table::Confidence::High?L"HIGH":L"MEDIUM";
+    if(!session.error.empty()){lines.push_back(L"ERROR      "+upper(wide(session.error)));return lines;}
+    std::wstring detected=L"DETECTED   "+kind;if(session.ready)detected+=L"  -  "+std::to_wstring(session.converted.frames)+L" FRAMES \x00D7 "+std::to_wstring(session.converted.length)+L" SAMPLES";
+    lines.push_back(detected);lines.push_back(L"BASIS      "+upper(wide(session.layout.basis))+(session.recording?std::wstring():std::wstring(L"  -  CONFIDENCE ")+confidence));
+    if(session.recording)lines.push_back(L"PITCH      "+upper(wide(session.pitchNote)));
+    lines.push_back(L"SOURCE     "+upper(session.file.filename().wstring())+L"  -  "+std::to_wstring(session.info.rate)+L" HZ  -  "+(session.info.channels==2?(session.autoLeft?L"STEREO (LEFT: AVERAGE CANCELS)":L"STEREO"):L"MONO")+L"  -  "+std::to_wstring(session.info.mono.size())+L" SAMPLES");
+    std::wstring changes=session.ready?upper(wide(session.converted.details)):L"NOTHING IMPORTED YET";lines.push_back(L"CHANGES    "+changes);
+    wchar_t lv[96];double peak=session.ready?0:session.info.peak;if(session.ready)for(float v:session.converted.samples)peak=std::max(peak,double(std::abs(v)));
+    swprintf_s(lv,L"LEVEL      %s  -  PEAK %.1f DB",session.ready&&session.converted.peakFitted?L"LOWERED TO AVOID CLIPPING":L"SOURCE LEVEL KEPT",peak>0?20*std::log10(peak):-120.);lines.push_back(lv);
+    for(const auto&n:session.notes)lines.push_back(L"NOTE       "+upper(wide(n)));
+    return lines;}
+
+  // ------------------------------------------------------------- paint
+  // Strip of up to 24 frame thumbnails; pcm is frames x length samples.
+  // In IMPORT the strip previews the converted table (no marker).
+  void paintStrip(HDC dc,const table::Table*t){if(t)paintStrip(dc,t->pcm.data(),t->length,t->frames,positionFrame(*t),true);}
+  void paintStrip(HDC dc,const float*pcm,int length,int total,int pf,bool marker){
+    const auto&s=style();int count=std::min(total,programmerGrid::StripCells),marked=-1,selected=-1;
+    auto cellFrame=[&](int i){return count<=1?0:int(std::lround(double(i)*(total-1)/(count-1)));};
+    int edit=tab==Edit?drawnIndex:pf;double best=1e9;
+    for(int i=0;i<count;++i){double d=std::abs(cellFrame(i)-double(pf));if(d<best){best=d;marked=i;}}best=1e9;
+    for(int i=0;i<count;++i){double d=std::abs(cellFrame(i)-double(edit));if(d<best){best=d;selected=i;}}
+    HGDIOBJ old=SelectObject(dc,dimPen);
+    for(int i=0;i<count;++i){Rect c=zr(programmerGrid::stripCell(i));int f=cellFrame(i);POINT p[24];int n=std::max(2,std::min(24,c.w-z(4)));
+      for(int k=0;k<n;++k){float v=pcm[size_t(f)*length+size_t(k)*length/n];p[k]={c.x+z(2)+k*(c.w-z(4))/(n-1),c.y+c.h/2-int(v*(c.h/2-z(3)))};}
+      SelectObject(dc,i==selected?wavePen:dimPen);Polyline(dc,p,n);
+      if(tab==Edit&&std::any_of(keys.begin(),keys.end(),[&](int k){return std::abs(k-f)*2<std::max(1,total/std::max(1,count));})){HBRUSH kb=HBRUSH(GetStockObject(DC_BRUSH));SetDCBrushColor(dc,ref(s.activePrimary));RECT kr{c.x+z(2),c.y+z(2),c.x+z(6),c.y+z(6)};FillRect(dc,&kr,kb);}
+      if(i==selected){SelectObject(dc,GetStockObject(NULL_BRUSH));HGDIOBJ pen=SelectObject(dc,GetStockObject(DC_PEN));SetDCPenColor(dc,ref(s.selectorActiveBorder));Rectangle(dc,c.x,c.y,c.x+c.w,c.y+c.h);SelectObject(dc,pen);}}
+    SelectObject(dc,old);
+    if(marker&&marked>=0){Rect m=zr(programmerGrid::stripMarker(marked));RECT r{m.x,m.y+z(1),m.x+m.w,m.y+m.h};HBRUSH b=HBRUSH(GetStockObject(DC_BRUSH));SetDCBrushColor(dc,ref(s.activeSecondary));FillRect(dc,&r,b);}}
+  void paintWave(HDC dc,const table::Table&t,bool grid){
+    Rect p=zr(programmerGrid::plot());HGDIOBJ old=SelectObject(dc,gridPen);
+    if(grid)for(int i=0;i<=32;++i){int x=z(programmerGrid::pointX(i,32));if(i==32)x=p.x+p.w-1;MoveToEx(dc,x,p.y,nullptr);LineTo(dc,x,p.y+p.h);}
+    SelectObject(dc,zeroPen);int mid=z(programmerGrid::levelY(0));MoveToEx(dc,p.x,mid,nullptr);LineTo(dc,p.x+p.w,mid);
+    auto s=owner.read();float pos=float(s[oscParam(vco,3)]);auto smp=table::Sample(discrete(oscParam(vco,4),s[oscParam(vco,4)]));auto frm=table::Frame(discrete(oscParam(vco,5),s[oscParam(vco,5)]));
+    std::vector<POINT>pts(size_t(p.w)+1);for(int x=0;x<=p.w;++x){float y=table::read(t,double(x)/p.w,pos,smp,frm,130.81278/t.rootBin,48000);pts[size_t(x)]={p.x+x,z(programmerGrid::levelY(std::clamp(double(y),-1.,1.)))};}
+    SelectObject(dc,wavePen);Polyline(dc,pts.data(),int(pts.size()));SelectObject(dc,old);}
+  // --------------------------------------------------------------- bake
+  struct BakeResult{table::Converted converted;std::string played,details;double peakDb=-120,start=0,end=0,meanDiff=0,worstDiff=0;std::vector<double>diff;int rough=0,point=0,worstFrame=0;bool keyframes=false,waveMorph=false;bool ready=false;std::string error;} baked;
+  std::future<BakeResult> baking;bool bakeDc=true,bakeCompare=false,bakeFreeze=false;std::optional<State>keyA,keyB;struct UiKey{bool panel=true;State state{};std::filesystem::path file;};std::vector<UiKey>keyList;
+  int bakeModeIndex()const{return std::clamp(int(SendMessageW(bakeMode,CB_GETCURSEL,0,0)),0,XS_MORPH_SWEEP?4:3);}
+  bool listMode()const{return bakeModeIndex()==3;}
+  bool abMode()const{int m=bakeModeIndex();return m==1||m==2;}
+  static constexpr int BakeNotes[]={24,36,48,60,72,84};static constexpr double BakeTimes[]={.25,.5,1,2,4,8};
+  bool bakeReady()const{return baked.ready&&!baking.valid()&&!preparation.valid();}
+  void startBake(){
+    if(preparing()||baking.valid()){setStatus(L"BUSY | ANOTHER JOB IS RUNNING",true);return;}
+    auto pick=[](HWND c){return std::clamp(int(SendMessageW(c,CB_GETCURSEL,0,0)),0,5);};
+    table::BakeOptions o;o.note=BakeNotes[size_t(pick(bakeNote))];o.seconds=BakeTimes[size_t(pick(bakeTime))];o.frames=FrameCounts[size_t(pick(bakeFrames))];
+    o.level=SendMessageW(bakeLevel,CB_GETCURSEL,0,0)==1?table::LevelMode::Flatten:table::LevelMode::Source;o.removeDC=bakeDc;
+    int ph=int(SendMessageW(bakePhase,CB_GETCURSEL,0,0));auto phaseMode=ph==1?table::PhaseMode::Coherent:ph==2?table::PhaseMode::Off:table::PhaseMode::Align;
+    o.phase=phaseMode;int mode=bakeModeIndex();o.freeze=bakeFreeze&&mode==0&&table::bake::freezeAvailable;
+    if(mode==3){if(keyList.size()<2){setStatus(L"KEYFRAMES: ADD AT LEAST TWO PANELS FIRST",true);return;}
+      table::KeyframeOptions k;k.frames=o.frames;k.note=o.note;k.capture=table::CapturePoint(std::clamp(int(SendMessageW(bakeCapture,CB_GETCURSEL,0,0)),0,3));k.removeDC=o.removeDC;
+      auto list=keyList;auto users=owner.readAssets?owner.readAssets():table::Document{};
+      baking=worker.submit([list,users,k]{BakeResult r;try{std::vector<table::KeySource>sources;
+          for(const auto&u:list){table::KeySource x;x.panel=u.panel;x.state=u.state;
+            if(!u.panel){std::ifstream in(u.file,std::ios::binary);std::vector<uint8_t>bytes{std::istreambuf_iterator<char>(in),{}};if(bytes.empty())throw std::runtime_error("Cannot read "+u.file.filename().string());
+              std::vector<std::string>notes;auto w=table::decodeWave(bytes,0,&notes);x.mono=std::move(w.mono);x.rate=w.rate;}
+            sources.push_back(std::move(x));}
+          auto x=table::bakeKeySources(sources,users,k);r.played=std::to_string(list.size())+" KEYFRAMES AT "+table::resynth::noteName(440*std::exp2((k.note-69)/12.));r.details=x.details;r.point=int(k.capture);r.keyframes=true;r.waveMorph=true;
+          r.converted=std::move(static_cast<table::Converted&>(x));r.ready=true;}catch(const std::exception&e){r.error=e.what();}return r;});
+      baked={};describeBake(false);setStatus(L"RENDERING THE KEYFRAMES OFFLINE (PRIVATE ENGINE, LIVE SOUND UNTOUCHED)...");SetTimer(window,1,40,nullptr);return;}
+    if((mode==1||mode==2)&&(!keyA||!keyB)){setStatus(L"A TO B: SET A AND SET B FROM THE PANEL FIRST",true);return;}o.capture=table::CapturePoint(std::clamp(int(SendMessageW(bakeCapture,CB_GETCURSEL,0,0)),0,3));State patch=owner.read();auto users=owner.readAssets?owner.readAssets():table::Document{};
+    if(mode==1||mode==2){table::KeyframeOptions k;k.frames=std::max(5,o.frames);k.note=o.note;k.capture=o.capture;k.removeDC=o.removeDC;k.method=mode==1?table::MorphMethod::Wave:table::MorphMethod::Param;
+      auto a=*keyA,b=*keyB;
+      baking=worker.submit([a,b,users,k]{BakeResult r;try{auto x=table::bakeKeyframes(a,b,users,k);r.played="A TO B AT "+table::resynth::noteName(440*std::exp2((k.note-69)/12.));r.details=x.details;r.point=int(k.capture);r.keyframes=true;r.waveMorph=k.method==table::MorphMethod::Wave;r.rough=x.held;
+          r.converted=std::move(static_cast<table::Converted&>(x));r.ready=true;}catch(const std::exception&e){r.error=e.what();}return r;});
+      baked={};describeBake(false);setStatus(L"RENDERING A AND B OFFLINE (PRIVATE ENGINE, LIVE SOUND UNTOUCHED)...");SetTimer(window,1,40,nullptr);return;}
+#if XS_MORPH_SWEEP
+    const bool sweep=mode==4;
+    if(sweep&&!(users.morph&&!users.morph->empty())){setStatus(L"MORPH SWEEP: THE PATCH HAS NO MORPH",true);return;}
+    baking=worker.submit([patch,users,o,sweep]{BakeResult r;try{auto b=sweep?morph::bakeMorph(patch,users,*users.morph,o):table::bakePatch(patch,users,o);
+#else
+    baking=worker.submit([patch,users,o]{BakeResult r;try{auto b=table::bakePatch(patch,users,o);
+#endif
+        r.played=b.bakeNote;r.details=b.details;r.peakDb=b.outputPeakDb;r.rough=b.roughFrames;r.start=b.regionStart;r.end=b.regionEnd;r.diff=b.differenceDb;r.meanDiff=b.meanDifferenceDb;r.worstDiff=b.worstDifferenceDb;r.worstFrame=b.worstFrame;r.point=int(o.capture);
+        r.converted=std::move(static_cast<table::Converted&>(b));r.ready=true;}catch(const std::exception&e){r.error=e.what();}return r;});
+    baked={};describeBake(false);setStatus(L"RENDERING THE PATCH OFFLINE (PRIVATE ENGINE, LIVE SOUND UNTOUCHED)...");SetTimer(window,1,40,nullptr);}
+  void bakeFinished(){if(!baking.valid()||baking.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;baked=baking.get();describeBake();}
+  void storeBake(){
+    if(!bakeReady())return;importRevision=owner.readAssetsRevision?owner.readAssetsRevision():0;importSlot=importTarget();importVco=vco;
+    auto c=baked.converted;std::string name=limitName(baked.keyframes?baked.played:"BAKE "+baked.played.substr(0,baked.played.find(' ')));
+    preparation=worker.submit([c,name]()mutable{return table::prepareUser(std::move(c.samples),c.length,c.frames,name,48000,0u);});
+    setStatus(L"PREPARING USER TABLE OFF THE AUDIO THREAD...");SetTimer(window,1,40,nullptr);describeBake(false);}
+  void describeBake(bool status=true){
+    bool busy=baking.valid()||preparation.valid();int target=importTarget();
+    bool ab=abMode();
+    for(HWND c:{bakeNote,bakeFrames,bakeLevel,bakePhase,bakeMode})EnableWindow(c,!busy);EnableWindow(bakeTime,!busy&&!ab);
+    bool list=listMode();
+    for(int id:{IdBakeSetA,IdBakeSetB}){HWND h=GetDlgItem(window,id);EnableWindow(h,!busy&&(ab||(list&&keyList.size()<16)));bool set=id==IdBakeSetA?keyA.has_value():keyB.has_value();
+      if(list)SetWindowTextW(h,id==IdBakeSetA?L"ADD PANEL":L"ADD FILE...");else SetWindowTextW(h,id==IdBakeSetA?(set?L"A: SET":L"SET A"):(set?L"B: SET":L"SET B"));InvalidateRect(h,nullptr,FALSE);}EnableWindow(bakeCapture,!busy&&table::bake::tapAvailable);EnableWindow(GetDlgItem(window,IdBakeDc),!busy);EnableWindow(GetDlgItem(window,IdBakeFreeze),!busy&&table::bake::freezeAvailable&&bakeModeIndex()==0);EnableWindow(GetDlgItem(window,IdBake),!busy);
+    EnableWindow(GetDlgItem(window,IdBakeCancel),!busy&&(baked.ready||!baked.error.empty()||(list&&!keyList.empty())));SetWindowTextW(GetDlgItem(window,IdBakeCancel),list?L"CLEAR":L"CANCEL");EnableWindow(GetDlgItem(window,IdBakeCompare),!busy&&baked.ready&&!baked.diff.empty());
+    wchar_t label[64];swprintf_s(label,L"STORE IN USER %d",target+1);HWND go=GetDlgItem(window,IdBakeStore);SetWindowTextW(go,label);EnableWindow(go,bakeReady());
+    for(int id:{IdBakeDc,IdBakeFreeze,IdBake,IdBakeCancel,IdBakeCompare,IdBakeStore})InvalidateRect(GetDlgItem(window,id),nullptr,FALSE);
+    if(status){auto users=owner.readAssets?owner.readAssets():table::Document{};
+      std::wstring replace=users.slots[target]?L" (REPLACES '"+upper(wide(users.slots[target]->name))+L"')":L" (EMPTY)";wchar_t where[256];swprintf_s(where,L"TARGET VCO%d, USER %d%s",vco+1,target+1,replace.c_str());
+      if(!baked.error.empty())setStatus(upper(wide(baked.error)),true);
+      else if(baked.ready)setStatus(std::wstring(L"BAKED  |  ")+where,users.slots[target]!=nullptr);
+      else setStatus(L"PATCH TO TABLE: PRESS BAKE TO RENDER THE CURRENT PATCH OFFLINE");}
+    InvalidateRect(window,nullptr,FALSE);}
+  std::vector<std::wstring> bakeReport()const{
+    std::vector<std::wstring>lines;
+    if(!baked.error.empty()){lines.push_back(L"ERROR      "+upper(wide(baked.error)));return lines;}
+    if(!baked.ready)return lines;
+    lines.push_back(L"BAKED      "+std::to_wstring(baked.converted.frames)+L" FRAMES \x00D7 "+std::to_wstring(baked.converted.length)+L" SAMPLES");
+    lines.push_back(L"NOTE       "+upper(wide(baked.played)));
+    wchar_t cap[160];static const wchar_t*points[]={L"FINAL OUTPUT",L"OSCILLATOR MIX",L"FILTER OUTPUT",L"AFTER THE AMP ENVELOPE"};
+    if(baked.keyframes)swprintf_s(cap,L"CAPTURE    %s  -  EACH FRAME AT ITS AMP-ENVELOPE PEAK",points[size_t(baked.point)]);
+    else swprintf_s(cap,L"CAPTURE    %s  -  %.2f TO %.2f S AFTER NOTE ON  -  PEAK %.1f DB",points[size_t(baked.point)],baked.start,baked.end,baked.peakDb);lines.push_back(cap);
+    lines.push_back(L"CHANGES    "+upper(wide(baked.details)));
+    if(baked.keyframes&&baked.waveMorph)lines.push_back(L"CHECK      A AND B ARE EACH RENDERED AS SET; THE FRAMES MORPH BETWEEN THEIR WAVEFORMS");
+    else if(baked.keyframes)lines.push_back(baked.rough?L"CHECK      SWITCHES THAT DIFFER BETWEEN A AND B STAY AT A (WAVE, MODES, TYPES)":L"CHECK      A AND B DIFFER ONLY IN CONTINUOUS CONTROLS");
+    else lines.push_back(baked.rough?L"CHECK      SOME FRAMES DO NOT REPEAT CLEANLY: TRY ONE VOICE, NO DETUNE, OR EFFECTS OFF":L"CHECK      EVERY FRAME REPEATS CLEANLY");
+    if(!baked.keyframes&&!baked.diff.empty()){wchar_t d[160];swprintf_s(d,L"COMPARE    TABLE VS LIVE: %.1f DB AVERAGE HARMONIC DIFFERENCE, WORST %.1f DB AT FRAME %d",baked.meanDiff,baked.worstDiff,baked.worstFrame+1);lines.push_back(d);}
+    return lines;}
+  static constexpr int OverviewColumns=640,OverviewH=36;
+  Rect overviewRect()const{auto p=programmerGrid::plot();return {p.x,p.y+p.h-OverviewH,p.w,OverviewH};}
+  int regionDrag=0; // 1 = start handle, 2 = end handle
+  bool showsOverview()const{return tab==Import&&session.recording&&!session.overview.empty()&&session.duration>0;}
+  double secondsAt(int x)const{Rect r=zr(overviewRect());return std::clamp(double(x-r.x)/std::max(1,r.w),0.,1.)*session.duration;}
+  int xAt(double seconds)const{Rect r=zr(overviewRect());return r.x+int(std::lround(seconds/session.duration*r.w));}
+  bool regionStartDrag(int x,int y){if(!showsOverview()||analysis.valid()||preparation.valid())return false;Rect r=zr(overviewRect());if(x<r.x-z(4)||x>r.x+r.w+z(4)||y<r.y||y>r.y+r.h)return false;
+    regionDrag=std::abs(x-xAt(session.regionStart))<=std::abs(x-xAt(session.regionEnd))?1:2;SetCapture(window);regionMove(x);return true;}
+  void regionMove(int x){double t=secondsAt(x),gap=std::min(.02,session.duration/4);
+    if(regionDrag==1)session.regionStart=std::clamp(t,0.,session.regionEnd-gap);else session.regionEnd=std::clamp(t,session.regionStart+gap,session.duration);InvalidateRect(window,nullptr,FALSE);}
+  void regionEndDrag(int x){regionMove(x);regionDrag=0;ReleaseCapture();Session s=session;s.resynth.regionStart=session.regionStart;s.resynth.regionEnd=session.regionEnd;startAnalysis(std::move(s));}
+  void paintOverview(HDC dc){
+    const auto&s=style();Rect r=zr(overviewRect());int mid=r.y+r.h/2,half=r.h/2-z(2);
+    HGDIOBJ old=SelectObject(dc,dimPen);int a=xAt(session.regionStart),b=xAt(session.regionEnd);
+    for(int x=0;x<r.w;++x){auto c=session.overview[size_t(x)*OverviewColumns/size_t(std::max(1,r.w))];int px=r.x+x;
+      SelectObject(dc,px>=a&&px<=b?wavePen:dimPen);MoveToEx(dc,px,mid-int(c.second*half),nullptr);LineTo(dc,px,mid-int(c.first*half)+1);}
+    HBRUSH h=HBRUSH(GetStockObject(DC_BRUSH));SetDCBrushColor(dc,ref(s.activePrimary));
+    for(int x:{a,b}){RECT m{x-z(1),r.y,x+z(1)+1,r.y+r.h};FillRect(dc,&m,h);}
+    SelectObject(dc,old);
+    wchar_t t[96];swprintf_s(t,L"REGION %.2f - %.2f S",session.regionStart,session.regionEnd);
+    text(dc,{overviewRect().x,overviewRect().y-programmerGrid::LineH,overviewRect().w,programmerGrid::LineH},t,mix(s.fieldFace,s.readoutText,.6),DT_RIGHT,0);}
+  void paintStack(HDC dc,const table::Converted&c,size_t lineCount,int reserve=0){
+    int shown=std::min(c.frames,24);Rect p=zr(programmerGrid::plot());
+    int top=p.y+z(programmerGrid::LineH)*int(std::min<size_t>(lineCount,8))+z(8),bottom=p.y+p.h-z(4)-z(reserve);if(bottom-top<z(40))return;
+    int amplitude=std::max(z(6),(bottom-top)/6),dx=shown>1?(p.w/4)/(shown-1):0,dy=shown>1?(bottom-top-2*amplitude)/(shown-1):0,width=p.w-dx*(shown-1);
+    std::vector<POINT>pts(129);HGDIOBJ old=SelectObject(dc,dimPen);
+    for(int k=0;k<shown;++k){int f=shown<=1?0:int(std::lround(double(k)*(c.frames-1)/(shown-1)));int ox=p.x+dx*k,oy=top+amplitude+dy*k;
+      for(int i=0;i<=128;++i){float v=c.samples[size_t(f)*c.length+size_t(i%128)*c.length/128];pts[size_t(i)]={ox+i*width/128,oy-int(v*amplitude)};}
+      SelectObject(dc,k==shown-1||k==0?wavePen:dimPen);Polyline(dc,pts.data(),129);}
+    SelectObject(dc,old);}
+  void paintBake(HDC dc){
+    const auto&s=style();auto lines=bakeReport();
+    if(lines.empty()&&listMode()){text(dc,programmerGrid::canvasLine(0),L"KEYFRAMES  -  ONE TABLE THAT MORPHS THROUGH SEVERAL PANELS",s.primaryText,DT_LEFT,0);
+      if(keyList.empty())text(dc,programmerGrid::canvasLine(1),L"ADD PANEL TAKES THE CURRENT PANEL (LOAD A PRESET FIRST); ADD FILE... TAKES A RECORDING. THEN BAKE.",s.readoutText,DT_LEFT,0);
+      for(size_t i=0;i<keyList.size()&&i<7;++i){const auto&key=keyList[i];wchar_t t[160];
+        if(!key.panel)swprintf_s(t,L"KEY %d   RECORDING   %s",int(i+1),upper(key.file.filename().wstring()).c_str());
+        else{int differs=0,prev=-1;for(int j=int(i)-1;j>=0;--j)if(keyList[size_t(j)].panel){prev=j;break;}
+          if(prev>=0){for(int k=0;k<Count;++k)differs+=key.state[k]!=keyList[size_t(prev)].state[k];swprintf_s(t,L"KEY %d   PANEL   -  %d CONTROLS DIFFER FROM KEY %d",int(i+1),differs,prev+1);}
+          else swprintf_s(t,L"KEY %d   PANEL",int(i+1));}
+        text(dc,programmerGrid::canvasLine(int(i)+1),i==6&&keyList.size()>7?std::wstring(L"... ")+std::to_wstring(keyList.size()-6)+L" MORE":std::wstring(t),s.readoutText,DT_LEFT,0);}
+      if(baking.valid())text(dc,programmerGrid::canvasLine(std::min<int>(8,int(keyList.size())+2)),L"RENDERING...",s.readoutText,DT_LEFT,0);return;}
+    if(lines.empty()){text(dc,programmerGrid::canvasLine(0),L"PATCH TO TABLE",s.primaryText,DT_LEFT,0);
+      text(dc,programmerGrid::canvasLine(1),L"PLAYS ONE NOTE OF THE CURRENT PATCH ON A PRIVATE ENGINE AND TURNS ITS SOUND OVER TIME INTO FRAMES.",s.readoutText,DT_LEFT,0);
+      text(dc,programmerGrid::canvasLine(2),table::bake::tapAvailable?L"CAPTURE AT THE OSCILLATOR MIX, FILTER OUTPUT, AFTER THE AMP ENVELOPE, OR THE FINAL OUTPUT.":L"CAPTURE IS THE FINAL OUTPUT IN THIS BUILD.",mix(s.fieldFace,s.readoutText,.6),DT_LEFT,0);
+      if(baking.valid())text(dc,programmerGrid::canvasLine(4),L"RENDERING...",s.readoutText,DT_LEFT,0);return;}
+    for(size_t i=0;i<lines.size()&&i<8;++i)text(dc,programmerGrid::canvasLine(int(i)),lines[i],i==0?s.primaryText:s.readoutText,DT_LEFT,0);
+    if(baked.ready&&bakeCompare&&!baked.diff.empty()){paintDifference(dc,lines.size());return;}
+    if(baked.ready)paintStack(dc,baked.converted,lines.size());}
+  // COMPARE view: one bar per frame, harmonic-level difference to the live render, 0-12 dB.
+  void paintDifference(HDC dc,size_t lineCount){
+    const auto&s=style();Rect p=zr(programmerGrid::plot());int top=p.y+z(programmerGrid::LineH)*int(std::min<size_t>(lineCount,8))+z(8),bottom=p.y+p.h-z(4);if(bottom-top<z(40))return;
+    int n=int(baked.diff.size());HBRUSH b=HBRUSH(GetStockObject(DC_BRUSH));HGDIOBJ old=SelectObject(dc,gridPen);
+    for(int db:{3,6,9,12}){int y=bottom-(bottom-top)*db/12;MoveToEx(dc,p.x,y,nullptr);LineTo(dc,p.x+p.w,y);}
+    for(int f=0;f<n;++f){int x0=p.x+f*p.w/n,x1=p.x+(f+1)*p.w/n,h=int(std::lround(std::min(12.,baked.diff[size_t(f)])/12*(bottom-top)));
+      SetDCBrushColor(dc,ref(baked.diff[size_t(f)]>6?s.activeSecondary:s.activePrimary));RECT r{x0+(n<=64?z(1):0),bottom-std::max(h,z(1)),x1-(n<=64?z(1):0),bottom};FillRect(dc,&r,b);}
+    SelectObject(dc,old);}
+  void paintImport(HDC dc){
+    const auto&s=style();auto lines=importReport();for(size_t i=0;i<lines.size()&&i<8;++i)text(dc,programmerGrid::canvasLine(int(i)),lines[i],i==0?s.primaryText:s.readoutText,DT_LEFT|DT_END_ELLIPSIS,0);
+    if(lines.empty()){text(dc,programmerGrid::plot(),L"DROP A WAV FILE HERE  -  OR PRESS CHOOSE FILE",mix(s.fieldFace,s.readoutText,.6),DT_CENTER);return;}
+    if(!session.ready)return;
+    if(showsOverview()){paintStack(dc,session.converted,lines.size(),OverviewH+programmerGrid::LineH+4);paintOverview(dc);}
+    else paintStack(dc,session.converted,lines.size());(void)s;}
+  void paintEdit(HDC dc){
+    const auto&s=style();if(!drawReady){text(dc,programmerGrid::plot(),L"NO TABLE SELECTED",mix(s.fieldFace,s.readoutText,.6),DT_CENTER);return;}
+    Rect p=zr(programmerGrid::plot());HGDIOBJ old=SelectObject(dc,gridPen);int n=drawn.length;
+    if(tool==draw::Tool::Harmonics){                                   // bars for partials 1..K, linear peak amplitude, bottom-up
+      auto X=draw::spectrum(drawn);int K=draw::harmonicBars(n);HBRUSH b=HBRUSH(GetStockObject(DC_BRUSH));int gap=z(2);
+      for(int k=1;k<=K;++k){int x0=p.x+(k-1)*p.w/K,x1=p.x+k*p.w/K;MoveToEx(dc,x1-1,p.y,nullptr);LineTo(dc,x1-1,p.y+p.h);
+        int h=int(std::lround(std::min(1.,std::abs(X[size_t(k)]))*(p.h-1)));if(!h)continue;
+        SetDCBrushColor(dc,ref(drawEditable?s.activePrimary:mix(s.fieldFace,s.readoutText,.6)));RECT r{x0+gap,p.y+p.h-h,x1-1-gap,p.y+p.h};FillRect(dc,&r,b);}
+      SelectObject(dc,old);return;}
+    for(int i=0;i<=n;++i){if(n>64&&i%(n/64))continue;int x=i==n?p.x+p.w-1:z(programmerGrid::pointX(i,n));MoveToEx(dc,x,p.y,nullptr);LineTo(dc,x,p.y+p.h);}
+    SelectObject(dc,zeroPen);int mid=z(programmerGrid::levelY(0));MoveToEx(dc,p.x,mid,nullptr);LineTo(dc,p.x+p.w,mid);
+    std::vector<POINT>pts(size_t(n)+1);for(int i=0;i<=n;++i)pts[size_t(i)]={i==n?p.x+p.w-1:z(programmerGrid::pointX(i,n)),z(programmerGrid::levelY(drawn.points[size_t(i%n)]/128.))};
+    SelectObject(dc,wavePen);Polyline(dc,pts.data(),int(pts.size()));
+    if(drawEditable&&n<=128){HBRUSH b=HBRUSH(GetStockObject(DC_BRUSH));SetDCBrushColor(dc,ref(s.activePrimary));int h=z(2);for(int i=0;i<n;++i){RECT r{pts[size_t(i)].x-h,pts[size_t(i)].y-h,pts[size_t(i)].x+h+1,pts[size_t(i)].y+h+1};FillRect(dc,&r,b);}}
+    SelectObject(dc,old);
+    if(!drawEditable)text(dc,programmerGrid::canvasLine(0),L"READ ONLY  -  COPY THIS FRAME TO A USER SLOT TO DRAW",mix(s.fieldFace,s.readoutText,.6),DT_LEFT,0);}
+  void paintTo(HDC target){
+    if(cacheKey!=key()||!layer.dc)buildStatic();
+    HDC dc=frameBuffer.dc;BitBlt(dc,0,0,layer.w,layer.h,layer.dc,0,0,SRCCOPY);const auto&s=style();
+    text(dc,programmerGrid::title(),L"WAVE PROGRAMMER",s.headerText,DT_LEFT,0);
+    table::Document users;const table::Table*t=current(users);
+    wchar_t pos[32];swprintf_s(pos,L"POS %.1f%%",position()*100);text(dc,programmerGrid::position(),pos,s.readoutText,DT_RIGHT);
+    if(tab==Import){if(session.ready)paintStrip(dc,session.converted.samples.data(),session.converted.length,session.converted.frames,-1,false);}
+    else if(tab==Bake){if(baked.ready)paintStrip(dc,baked.converted.samples.data(),baked.converted.length,baked.converted.frames,-1,false);else paintStrip(dc,t);}
+    else paintStrip(dc,t);
+    if(tab==Browse){if(t)paintWave(dc,*t,true);else text(dc,programmerGrid::plot(),L"EMPTY USER SLOT  -  IMPORT A WAV OR DRAW A FRAME",mix(s.fieldFace,s.readoutText,.6),DT_CENTER);}
+    else if(tab==Edit)paintEdit(dc);
+    else if(tab==Import)paintImport(dc);
+    else paintBake(dc);
+    text(dc,programmerGrid::status(),statusText,statusWarning?s.activeSecondary:s.readoutText,DT_LEFT);
+    GdiFlush();BitBlt(target,0,0,layer.w,layer.h,dc,0,0,SRCCOPY);}
+  void paint(){PAINTSTRUCT ps;HDC dc=BeginPaint(window,&ps);paintTo(dc);EndPaint(window,&ps);}
+
+  // ------------------------------------------------------------- EDIT (draw)
+  bool drawReady=false,drawEditable=false,drawCopySupported=true,drawing=false;
+  draw::Tool tool=draw::Tool::Pencil;std::vector<draw::Point>strokePath;draw::Spectrum strokeSpectrum;std::set<int>keys;int pendingIndex=0;
+  draw::Frame drawn{},beforeStroke{};draw::History history;
+  int drawnIndex=0,lastPoint=0;double lastAmplitude=0;uint64_t drawnRevision=0;const table::Table*drawContext=nullptr;
+  struct DrawPublication{table::Document doc;int slot=0,vco=0;uint64_t revision=0;bool copy=false,table=false;std::wstring done;};
+  std::future<DrawPublication>drawJob;std::vector<std::pair<HWND,bool>>drawDisabled;bool pushDrawHistory=false;
+  draw::History historyBefore;draw::Frame drawnBefore{};
+  void rememberBefore(const draw::Frame&f){historyBefore=history;drawnBefore=f;}
+  void restoreBefore(){history=historyBefore;drawn=drawnBefore;}
+#include "WaveDraw.h"
+  bool preparing()const{return analysis.valid()||preparation.valid()||drawJob.valid()||baking.valid();}
+
+  // ------------------------------------------------------------- messages
+  void layout(){for(auto&c:children){Rect s=zr(c.r);SetWindowPos(c.window,nullptr,s.x,s.y,s.w,c.combo?s.h+z(220):s.h,SWP_NOZORDER|SWP_NOACTIVATE);SendMessageW(c.window,WM_SETFONT,WPARAM(font),FALSE);if(c.combo)fitCombo(c.window,s.h);}}
+  void makeFont(){if(font)DeleteObject(font);font=CreateFontW(-z(10),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");}
+  void timer(){analysisFinished();bakeFinished();importFinished();drawFinished();if(!preparing())KillTimer(window,1);}
+  void command(int id,int code,HWND from){
+    if(drawJob.valid())return; // a completed edit owns the frame until it publishes
+    if(id!=IdClear&&id!=IdCopyFrame&&id!=IdTableOps)armed=0;
+    switch(id){
+      case IdTabBrowse:selectTab(Browse);return;case IdTabEdit:selectTab(Edit);return;case IdTabImport:selectTab(Import);return;case IdTabBake:selectTab(Bake);return;
+      case IdVco1:case IdVco2:vco=id==IdVco1?0:1;selectBank();populate();return;
+      case IdBank:if(code==CBN_SELCHANGE)populate();return;
+      case IdTable:if(code==CBN_SELENDOK){int index=int(SendMessageW(list,CB_GETCURSEL,0,0));if(index>=0){int which=selectedSource();change(oscParam(vco,which?2:1),(which?index:table::factoryBank().tables[listIds[index]].id)/double(which?15:65535));tableSource(which?2:1);}describe();}return;
+      case IdSample:if(code==CBN_SELCHANGE){change(oscParam(vco,4),SendMessageW(sample,CB_GETCURSEL,0,0)/2.);describe();}return;
+      case IdFrame:if(code==CBN_SELCHANGE){change(oscParam(vco,5),double(SendMessageW(frame,CB_GETCURSEL,0,0)));describe();}return;
+      case IdSlot:if(code==CBN_SELENDOK){int index=selectedSlot();change(oscParam(vco,2),index/15.);auto assets=owner.readAssets?owner.readAssets():table::Document{};
+        if(assets.slots[index]){tableSource(2);SendMessageW(bank,CB_SETCURSEL,std::size(table::FamilyNames),0);populate();}else setStatus(L"EMPTY SLOT SELECTED AS IMPORT TARGET  |  PLAYBACK UNCHANGED");}return;
+      case IdPrevious:stepPosition(-1);return;case IdNext:stepPosition(1);return;
+      case IdExport:exportWav();return;
+      case IdClear:{int s=importTarget();table::Document users;current(users);if(!users.slots[s])return;wchar_t q[160];swprintf_s(q,L"PRESS CLEAR SLOT AGAIN TO EMPTY USER %d",s+1);if(confirm(id,q)){wchar_t d[64];swprintf_s(d,L"USER %d CLEARED",s+1);publish(nullptr,s,d);}return;}
+      case IdCopyTable:{table::Document users;const table::Table*t=current(users);if(!t||t->rootBin!=1)return;int s=selectedSlot();
+        if(users.slots[s]){wchar_t q[160];swprintf_s(q,L"PRESS COPY AGAIN TO REPLACE USER %d",s+1);if(!confirm(id,q))return;}
+        std::string name;for(char c:t->name)if(c)name+=c;else break;if(selectedSource())name=users.slots[size_t(SendMessageW(list,CB_GETCURSEL,0,0))]->name;
+        try{wchar_t d[64];swprintf_s(d,L"COPIED TO USER %d",s+1);publish(table::prepareUser(t->pcm,t->length,t->frames,name,0,0),s,d);}catch(const std::exception&e){setStatus(e.what(),true);}return;}
+      case IdChoose:chooseFile();return;
+      case IdChannel:if(code==CBN_SELCHANGE)reanalyze();return;
+      case IdDc:session.removeDC=!session.removeDC;InvalidateRect(from,nullptr,FALSE);if(session.bytes){Session s=session;startAnalysis(std::move(s));}return;
+      case IdLevel:if(code==CBN_SELCHANGE&&session.bytes){Session s=session;s.flatten=SendMessageW(level,CB_GETCURSEL,0,0)==1;startAnalysis(std::move(s));}return;
+      case IdPitch:case IdPhase:case IdFrames:if(code==CBN_SELCHANGE&&session.bytes){Session s=session;readRecordingOptions(s.resynth);startAnalysis(std::move(s));}return;
+      case IdLayout:case IdLayout+1:case IdLayout+2:if(session.bytes){Session s=session;int i=id-IdLayout;
+        bool recordingRow=session.recording&&session.layoutChoice<=1&&!session.choices.empty()&&session.choices[0]==0;
+        if(recordingRow&&i==1){int k=s.resynth.average;s.resynth.average=k>=8?1:k*2;startAnalysis(std::move(s));return;}
+        if(recordingRow&&i==2&&session.choices.size()<=1){s.resynth.regionStart=s.resynth.regionEnd=-1;startAnalysis(std::move(s));return;}
+        s.layoutChoice=(recordingRow&&i==2?1:i)+1;startAnalysis(std::move(s));}return;
+      case IdCancel:session={};describeImport();return;
+      case IdImport:startImport();return;case IdImportNoise:startNoiseImport();return;
+      case IdBake:startBake();return;case IdBakeStore:storeBake();return;case IdBakeCancel:if(listMode()&&!baked.ready&&baked.error.empty())keyList.clear();baked={};bakeCompare=false;describeBake();InvalidateRect(window,nullptr,FALSE);return;case IdBakeCompare:bakeCompare=!bakeCompare;describeBake();InvalidateRect(window,nullptr,FALSE);return;
+      case IdBakeDc:bakeDc=!bakeDc;InvalidateRect(from,nullptr,FALSE);return;
+      case IdBakeFreeze:bakeFreeze=!bakeFreeze;describeBake(false);InvalidateRect(from,nullptr,FALSE);return;
+      case IdBakeMode:if(code==CBN_SELCHANGE){describeBake();InvalidateRect(window,nullptr,FALSE);}return;
+      case IdBakeSetA:case IdBakeSetB:if(listMode()){
+          if(id==IdBakeSetA){UiKey k;k.state=owner.read();keyList.push_back(k);}
+          else{wchar_t path[32768]{};OPENFILENAMEW d{sizeof d};d.hwndOwner=window;d.lpstrFilter=L"WAVE files\0*.wav\0\0";d.lpstrFile=path;d.nMaxFile=32768;d.Flags=OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST;
+            if(!GetOpenFileNameW(&d))return;addKeyFile(path);}
+          describeBake(false);InvalidateRect(window,nullptr,FALSE);
+          setStatus(L"KEYFRAMES: "+std::to_wstring(keyList.size())+L"  |  ADD A PANEL (LOAD A PRESET FIRST) OR A RECORDING, THEN BAKE");return;}
+        (id==IdBakeSetA?keyA:keyB)=owner.read();describeBake(false);
+        setStatus(id==IdBakeSetA?L"A SET FROM THE CURRENT PANEL  |  CHANGE THE PANEL, THEN SET B":L"B SET FROM THE CURRENT PANEL  |  PRESS BAKE");return;
     }
-    if(!targetDC)EndPaint(window,&ps);
-  }
+    drawCommand(id,code);}
+  void clickStrip(int x,int y){
+    table::Document users;const table::Table*t=current(users);if(!t||tab==Import)return;int count=std::min(t->frames,programmerGrid::StripCells);
+    for(int i=0;i<count;++i){Rect c=zr(programmerGrid::stripCell(i));if(x>=c.x&&x<c.x+c.w&&y>=c.y&&y<c.y+c.h+z(programmerGrid::MarkerH)){int f=count<=1?0:int(std::lround(double(i)*(t->frames-1)/(count-1)));
+      if(tab==Edit){drawnIndex=f;SendMessageW(drawFrames,CB_SETCURSEL,f,0);reloadDraw();}else{change(oscParam(vco,3),t->frames>1?double(f)/(t->frames-1):0);describe();}return;}}}
   static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
-    auto*self=reinterpret_cast<WaveProgrammer*>(GetWindowLongPtrW(w,GWLP_USERDATA));if(msg==WM_NCCREATE){self=static_cast<WaveProgrammer*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);self->window=w;SetWindowLongPtrW(w,GWLP_USERDATA,LONG_PTR(self));}
+    auto*self=reinterpret_cast<WaveProgrammer*>(GetWindowLongPtrW(w,GWLP_USERDATA));
+    if(msg==WM_NCCREATE){self=static_cast<WaveProgrammer*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);self->window=w;SetWindowLongPtrW(w,GWLP_USERDATA,LONG_PTR(self));}
     if(!self)return DefWindowProcW(w,msg,wp,lp);
-    if(msg==WM_MEASUREITEM){auto item=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(item&&item->CtlType==ODT_COMBOBOX){item->itemHeight=self->z(14);return TRUE;}}
-    if(msg==WM_DPICHANGED){self->dpi=HIWORD(wp);HFONT font=CreateFontW(-self->z(10),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");auto previous=self->font;self->font=font;for(const auto&c:self->children){SendMessageW(c.window,WM_SETFONT,WPARAM(font),TRUE);SetWindowPos(c.window,nullptr,self->z(c.x),self->z(c.y),self->z(c.w),self->z(c.h),SWP_NOZORDER|SWP_NOACTIVATE);if(c.combo)SendMessageW(c.window,CB_SETITEMHEIGHT,WPARAM(-1),self->z(14));}DeleteObject(previous);auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);InvalidateRect(w,nullptr,TRUE);return 0;}
-    if(msg==WM_DRAWITEM){auto item=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
-      if(item&&item->CtlType==ODT_COMBOBOX){const auto&style=theme::style(self->owner.currentTheme());auto bg=theme::unpack(style.fieldFace),fg=theme::unpack(style.readoutText);HBRUSH brush=CreateSolidBrush(RGB(int(bg.r),int(bg.g),int(bg.b)));FillRect(item->hDC,&item->rcItem,brush);DeleteObject(brush);if(item->itemID!=UINT(-1)){wchar_t text[512]{};SendMessageW(item->hwndItem,CB_GETLBTEXT,item->itemID,LPARAM(text));SetTextColor(item->hDC,RGB(int(fg.r),int(fg.g),int(fg.b)));SetBkMode(item->hDC,TRANSPARENT);auto old=SelectObject(item->hDC,self->font);RECT r=item->rcItem;r.left+=self->z(4);DrawTextW(item->hDC,text,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);SelectObject(item->hDC,old);}return TRUE;}
-      if(item&&item->CtlType==ODT_BUTTON){
-      const auto&style=theme::style(self->owner.currentTheme());bool down=(item->itemState&ODS_SELECTED)||(item->CtlID==1&&self->vco==0)||(item->CtlID==13&&self->vco==1);RECT r=item->rcItem;
-      for(int y=r.top;y<r.bottom;++y){auto color=theme::blend(theme::unpack(style.selectorTop),theme::unpack(style.selectorBottom),double(y-r.top)/std::max(1L,r.bottom-r.top-1));HBRUSH brush=CreateSolidBrush(RGB(int(color.r),int(color.g),int(color.b)));RECT row{r.left,y,r.right,y+1};FillRect(item->hDC,&row,brush);DeleteObject(brush);}DrawEdge(item->hDC,&r,down?EDGE_SUNKEN:EDGE_RAISED,BF_RECT);
-      wchar_t text[256];GetWindowTextW(item->hwndItem,text,256);auto color=theme::unpack(down?style.activePrimary:style.primaryText);SetTextColor(item->hDC,RGB(int(color.r),int(color.g),int(color.b)));SetBkMode(item->hDC,TRANSPARENT);auto old=SelectObject(item->hDC,self->font);if(down)OffsetRect(&r,0,1);DrawTextW(item->hDC,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);SelectObject(item->hDC,old);return TRUE;
-    }}
-    if(msg==WM_PAINT){self->paint();return 0;}
-    if(msg==WM_PRINTCLIENT){self->paint(HDC(wp));return 0;}
-    if(msg==WM_TIMER){self->finished();return 0;}
-    if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLORLISTBOX||msg==WM_CTLCOLOREDIT){auto a=theme::unpack(theme::style(self->owner.currentTheme()).primaryText),b=theme::unpack(theme::style(self->owner.currentTheme()).panelBottom);SetTextColor(HDC(wp),RGB(int(a.r),int(a.g),int(a.b)));SetBkColor(HDC(wp),RGB(int(b.r),int(b.g),int(b.b)));if(msg==WM_CTLCOLORSTATIC){SetBkMode(HDC(wp),TRANSPARENT);return LRESULT(GetStockObject(NULL_BRUSH));}return LRESULT(self->background);}
-    if(msg==WM_CLOSE){ShowWindow(w,SW_HIDE);return 0;}
-    if(msg==WM_COMMAND){int id=LOWORD(wp),code=HIWORD(wp);
-      if(id==1||id==13){self->vco=id==1?0:1;self->selectBank();self->populate();}
-      if(id==2&&code==CBN_SELCHANGE)self->populate();
-      if(id==3&&code==CBN_SELENDOK){int index=int(SendMessageW(self->list,CB_GETCURSEL,0,0));if(index>=0){int which=self->selectedSource();self->change(oscParam(self->vco,which?2:1),(which?index:table::factoryBank().tables[self->listIds[index]].id)/double(which?15:65535));self->tableSource(which?2:1);}self->describe();}
-      if(id==4&&code==CBN_SELCHANGE){self->change(oscParam(self->vco,4),SendMessageW(self->sample,CB_GETCURSEL,0,0)/2.);self->describe();}
-      if(id==5&&code==CBN_SELCHANGE){self->change(oscParam(self->vco,5),double(SendMessageW(self->frame,CB_GETCURSEL,0,0)));self->describe();}
-      if((id==6&&code==EN_KILLFOCUS)||id==14){wchar_t text[32]{};GetWindowTextW(self->position,text,32);wchar_t*end=nullptr;double value=wcstod(text,&end);if(end!=text&&std::isfinite(value))self->change(oscParam(self->vco,3),std::clamp(value/100,0.,1.));self->describe();}
-      if(id==7&&code==CBN_SELENDOK){int index=self->selectedSlot();auto assets=self->owner.readAssets?self->owner.readAssets():table::Document{};if(!assets.slots[index]){SetWindowTextW(self->status,L"EMPTY SLOT SELECTED AS IMPORT TARGET | PLAYBACK UNCHANGED");return 0;}self->change(oscParam(self->vco,2),index/15.);self->tableSource(2);SendMessageW(self->source,CB_SETCURSEL,std::size(romMenu::CategoryNames),0);self->populate();}
-      if(id==10||id==11)self->load(id==10);
-      if(id==12)ShowWindow(w,SW_HIDE);return 0;
+    switch(msg){
+      case WM_ERASEBKGND:return 1;
+      case WM_PAINT:self->paint();return 0;
+      case WM_PRINTCLIENT:self->paintTo(HDC(wp));return 0;
+      case WM_MEASUREITEM:{auto item=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(item&&item->CtlType==ODT_COMBOBOX){item->itemHeight=self->z(14);return TRUE;}break;}
+      case WM_DRAWITEM:{auto item=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(!item)break;
+        if(item->CtlType==ODT_COMBOBOX){const auto&s=self->style();bool sel=item->itemState&ODS_SELECTED;HBRUSH b=HBRUSH(GetStockObject(DC_BRUSH));SetDCBrushColor(item->hDC,ref(sel?s.selectorPressed:s.fieldFace));FillRect(item->hDC,&item->rcItem,b);
+          if(item->itemID!=UINT(-1)){wchar_t t[512]{};SendMessageW(item->hwndItem,CB_GETLBTEXT,item->itemID,LPARAM(t));SetTextColor(item->hDC,ref(sel?s.activePrimary:s.readoutText));SetBkMode(item->hDC,TRANSPARENT);HGDIOBJ old=SelectObject(item->hDC,self->font);RECT r=item->rcItem;r.left+=self->z(6);DrawTextW(item->hDC,t,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);SelectObject(item->hDC,old);}return TRUE;}
+        if(item->CtlType==ODT_BUTTON){wchar_t t[256]{};GetWindowTextW(item->hwndItem,t,256);bool active=self->down(int(item->CtlID));
+          self->drawButton(item->hDC,item->rcItem,t,(item->itemState&ODS_SELECTED)||active,active,!(item->itemState&ODS_DISABLED));return TRUE;}break;}
+      case WM_DPICHANGED:{self->dpi=HIWORD(wp);self->makeFont();self->layout();auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);self->cacheKey=0;InvalidateRect(w,nullptr,FALSE);return 0;}
+      case WM_TIMER:self->timer();return 0;
+      case WM_DROPFILES:{HDROP drop=HDROP(wp);wchar_t path[32768]{};bool ok=DragQueryFileW(drop,0,path,32768)>0;DragFinish(drop);if(ok&&!self->preparing())self->openFile(path);return 0;}
+      case WM_LBUTTONDOWN:{int x=GET_X_LPARAM(lp),y=GET_Y_LPARAM(lp);if(self->tab==Edit&&self->strokeStart(x,y))return 0;if(self->regionStartDrag(x,y))return 0;self->clickStrip(x,y);return 0;}
+      case WM_MOUSEMOVE:if(self->regionDrag){self->regionMove(GET_X_LPARAM(lp));return 0;}if(self->drawing){self->drawPoint(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));return 0;}break;
+      case WM_LBUTTONUP:if(self->regionDrag){self->regionEndDrag(GET_X_LPARAM(lp));return 0;}if(self->drawing){self->strokeEnd(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));return 0;}break;
+      case WM_CANCELMODE:case WM_CAPTURECHANGED:if(self->regionDrag&&msg==WM_CANCELMODE){self->regionDrag=0;ReleaseCapture();InvalidateRect(w,nullptr,FALSE);return 0;}if(self->drawing){self->drawn=self->beforeStroke;self->drawing=false;if(msg==WM_CANCELMODE&&GetCapture()==w)ReleaseCapture();InvalidateRect(w,nullptr,FALSE);return 0;}break;
+      case WM_CTLCOLORLISTBOX:{const auto&s=self->style();SetTextColor(HDC(wp),ref(s.readoutText));SetBkColor(HDC(wp),ref(s.fieldFace));SetDCBrushColor(HDC(wp),ref(s.fieldFace));return LRESULT(GetStockObject(DC_BRUSH));}
+      case WM_CLOSE:ShowWindow(w,SW_HIDE);return 0;
+      case WM_COMMAND:self->command(LOWORD(wp),HIWORD(wp),HWND(lp));return 0;
     }
-    return DefWindowProcW(w,msg,wp,lp);
-  }
+    return DefWindowProcW(w,msg,wp,lp);}
+  // Declared last so it is destroyed first: queued jobs are dropped and the
+  // running one finishes before the futures and window state go away.
+  ProgrammerWorker worker;
 public:
   explicit WaveProgrammer(Editor&o):owner(o){}
-  ~WaveProgrammer(){if(window)DestroyWindow(window);if(instance)UnregisterClassW(L"Xsynth2000WaveProgrammer",instance);if(font)DeleteObject(font);if(background)DeleteObject(background);}
-
-  void refreshTheme(){if(background)DeleteObject(background);auto color=theme::unpack(theme::style(owner.currentTheme()).panelBottom);background=CreateSolidBrush(RGB(int(color.r),int(color.g),int(color.b)));if(window){InvalidateRect(window,nullptr,TRUE);for(HWND c=GetWindow(window,GW_CHILD);c;c=GetWindow(c,GW_HWNDNEXT))InvalidateRect(c,nullptr,TRUE);}}
-  void selectBank(){auto s=owner.read();int family=0;if(s[oscParam(vco,0)]>=.75)family=int(std::size(romMenu::CategoryNames));else{int id=discrete(oscParam(vco,1),s[oscParam(vco,1)]);for(const auto&t:table::factoryBank().tables)if(t.id==id)family=romMenu::category(t);}SendMessageW(source,CB_SETCURSEL,family,0);}
+  ~WaveProgrammer(){if(window)DestroyWindow(window);if(instance)UnregisterClassW(L"Xsynth2000WaveProgrammer",instance);if(font)DeleteObject(font);releasePens();}
+  void refreshTheme(){cacheKey=0;if(window){InvalidateRect(window,nullptr,FALSE);for(auto&c:children)InvalidateRect(c.window,nullptr,FALSE);}}
+  Tab currentTab()const{return tab;}
+#if XS_MORPH_SWEEP
+  // MORPH page BAKE TABLE...: the BAKE tab with MODE: MORPH SWEEP.
+  void openBakeMorph(HWND parent,int oscillator){open(parent,oscillator);SendMessageW(bakeMode,CB_SETCURSEL,4,0);selectTab(Bake);}
+#endif
   void open(HWND parent,int oscillator,bool visible=true){
     vco=oscillator;if(parent&&!IsWindowVisible(parent))visible=false;
-    if(!window){dpi=parent?int(GetDpiForWindow(parent)):96;if(dpi<96)dpi=96;
-      font=CreateFontW(-MulDiv(10,dpi,96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");
-      auto color=theme::unpack(theme::style(owner.currentTheme()).panelBottom);background=CreateSolidBrush(RGB(int(color.r),int(color.g),int(color.b)));
-      WNDCLASSW cls{};cls.lpfnWndProc=proc;GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(&proc),&instance);cls.hInstance=instance;cls.lpszClassName=L"Xsynth2000WaveProgrammer";cls.hCursor=LoadCursor(nullptr,IDC_ARROW);RegisterClassW(&cls);
-      RECT r{0,0,z(480),z(384)};AdjustWindowRectEx(&r,WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU,FALSE,WS_EX_TOOLWINDOW);
-      window=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,L"WAVE PROGRAMMER",WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU,100,100,r.right-r.left,r.bottom-r.top,parent,nullptr,instance,this);
-      child(L"STATIC",L"WAVE PROGRAMMER",0,12,8,456,14,SS_CENTER);
-      target=child(L"BUTTON",L"VCO1",1,12,30,222,18);secondTarget=child(L"BUTTON",L"VCO2",13,246,30,222,18);
-      child(L"STATIC",L"BANK",0,12,56,222,13);child(L"STATIC",L"TABLE",0,246,56,222,13);
-      source=child(L"COMBOBOX",L"",2,12,70,222,220,CBS_DROPDOWNLIST|WS_VSCROLL);for(auto name:romMenu::CategoryNames)SendMessageA(source,CB_ADDSTRING,0,LPARAM(name));SendMessageW(source,CB_ADDSTRING,0,LPARAM(L"USER"));
-      list=child(L"COMBOBOX",L"",3,246,70,222,220,CBS_DROPDOWNLIST|WS_VSCROLL);
-      child(L"STATIC",L"POSITION (%)",0,12,220,222,13);child(L"STATIC",L"FRAME / BLEND",0,246,220,222,13);
-      position=child(L"EDIT",L"0",6,12,234,222,18,WS_BORDER);frameReadout=child(L"STATIC",L"",0,246,234,222,18,SS_CENTER|WS_BORDER);
-      child(L"STATIC",L"SAMPLE",0,12,256,222,13);child(L"STATIC",L"FRAME",0,246,256,222,13);
-      sample=child(L"COMBOBOX",L"",4,12,270,222,100,CBS_DROPDOWNLIST);for(auto x:{L"HOLD",L"LINEAR",L"BAND"})SendMessageW(sample,CB_ADDSTRING,0,LPARAM(x));
-      frame=child(L"COMBOBOX",L"",5,246,270,222,100,CBS_DROPDOWNLIST);for(auto x:{L"STEP",L"MORPH"})SendMessageW(frame,CB_ADDSTRING,0,LPARAM(x));
-      child(L"BUTTON",L"LOAD SINGLE CYCLE...",10,12,300,222,18);child(L"BUTTON",L"LOAD WAVETABLE...",11,246,300,222,18);
-      child(L"STATIC",L"USER SLOT / IMPORT TARGET",0,12,324,222,13);slot=child(L"COMBOBOX",L"",7,12,338,222,180,CBS_DROPDOWNLIST|WS_VSCROLL);for(int i=1;i<=16;++i){std::wstring name=L"USER "+std::to_wstring(i);SendMessageW(slot,CB_ADDSTRING,0,LPARAM(name.c_str()));}
-      child(L"BUTTON",L"CLOSE",12,246,338,222,18);status=child(L"STATIC",L"",0,12,362,456,12,SS_CENTER);
+    if(!window){
+      dpi=parent?int(GetDpiForWindow(parent)):96;if(dpi<96)dpi=96;makeFont();
+      WNDCLASSW cls{};cls.lpfnWndProc=proc;GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(&proc),&instance);
+      cls.hInstance=instance;cls.lpszClassName=L"Xsynth2000WaveProgrammer";cls.hCursor=LoadCursor(nullptr,IDC_ARROW);RegisterClassW(&cls);
+      RECT r{0,0,z(programmerGrid::Width),z(programmerGrid::Height)};AdjustWindowRectEx(&r,WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU,FALSE,WS_EX_TOOLWINDOW|WS_EX_ACCEPTFILES);
+      window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_ACCEPTFILES,cls.lpszClassName,L"WAVE PROGRAMMER",WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN,100,100,r.right-r.left,r.bottom-r.top,parent,nullptr,instance,this);
+      using namespace programmerGrid;const unsigned B=bit(Browse),E=bit(Edit),I=bit(Import),Top=B|E|I;
+      child(L"BUTTON",L"BROWSE",IdTabBrowse,programmerGrid::tab(0),All);child(L"BUTTON",L"EDIT",IdTabEdit,programmerGrid::tab(1),All);child(L"BUTTON",L"IMPORT",IdTabImport,programmerGrid::tab(2),All);child(L"BUTTON",L"BAKE",IdTabBake,programmerGrid::tab(3),All);
+      child(L"BUTTON",L"VCO1",IdVco1,programmerGrid::vco(0),All);child(L"BUTTON",L"VCO2",IdVco2,programmerGrid::vco(1),All);
+      bank=child(L"COMBOBOX",L"",IdBank,programmerGrid::bank(),All);for(auto name:table::FamilyNames)SendMessageA(bank,CB_ADDSTRING,0,LPARAM(name));SendMessageW(bank,CB_ADDSTRING,0,LPARAM(L"USER"));
+      list=child(L"COMBOBOX",L"",IdTable,programmerGrid::table(),All);
+      // BROWSE
+      sample=child(L"COMBOBOX",L"",IdSample,cell(0,4,ToolsY),B);add(sample,{L"SAMPLE: HOLD",L"SAMPLE: LINEAR",L"SAMPLE: BAND"});
+      frame=child(L"COMBOBOX",L"",IdFrame,cell(4,4,ToolsY),B);add(frame,{L"FRAME: STEP",L"FRAME: MORPH"});
+      slot=child(L"COMBOBOX",L"",IdSlot,cell(8,2,ToolsY),B);for(int i=1;i<=16;++i){auto n=L"USER "+std::to_wstring(i);SendMessageW(slot,CB_ADDSTRING,0,LPARAM(n.c_str()));}
+      child(L"BUTTON",L"COPY TO USER",IdCopyTable,cell(10,2,ToolsY),B);
+      child(L"BUTTON",L"PREVIOUS",IdPrevious,cell(0,4,Command1Y),B);child(L"BUTTON",L"NEXT",IdNext,cell(4,4,Command1Y),B);
+      EnableWindow(child(L"BUTTON",L"AUDITION",IdAudition,cell(8,4,Command1Y),B),FALSE);
+      child(L"BUTTON",L"EXPORT WAV...",IdExport,cell(0,4,Command2Y),B);EnableWindow(child(L"BUTTON",L"RENAME",IdRename,cell(4,4,Command2Y),B),FALSE);child(L"BUTTON",L"CLEAR SLOT",IdClear,cell(8,4,Command2Y),B);
+      // EDIT
+      drawTool=child(L"COMBOBOX",L"",IdTool,cell(0,2,ToolsY),E);add(drawTool,{L"TOOL: PENCIL",L"TOOL: LINE",L"TOOL: CURVE",L"TOOL: SMOOTH",L"TOOL: HARMONICS"});
+      drawStamp=child(L"COMBOBOX",L"",IdStamp,cell(2,2,ToolsY),E);add(drawStamp,{L"STAMP...",L"STAMP: SINE",L"STAMP: TRIANGLE",L"STAMP: SAW",L"STAMP: SQUARE",L"STAMP: PULSE",L"STAMP: NOISE",L"STAMP: SILENCE"});
+      drawResolution=child(L"COMBOBOX",L"",IdPoints,cell(4,2,ToolsY),E);add(drawResolution,{L"POINTS: 32",L"POINTS: 64",L"POINTS: 128",L"POINTS: 256"},3);
+      drawFrames=child(L"COMBOBOX",L"",IdDrawFrames,cell(6,2,ToolsY),E);
+      child(L"BUTTON",L"UNDO",IdUndo,cell(8,2,ToolsY),E);child(L"BUTTON",L"REDO",IdRedo,cell(10,2,ToolsY),E);
+      const wchar_t*transforms[]={L"NORMALIZE",L"DC REMOVE",L"INVERT",L"REVERSE",L"ROTATE +1"};for(int i=0;i<5;++i)child(L"BUTTON",transforms[i],IdTransform+i,cell(2*i,2,Command1Y),E);
+      tableOps=child(L"COMBOBOX",L"",IdTableOps,cell(10,2,Command1Y),E);add(tableOps,{L"TABLE...",L"DUPLICATE FRAME",L"DELETE FRAME",L"KEY ON/OFF",L"MORPH FILL"});
+      const wchar_t*shapes[]={L"MIRROR",L"FOLD",L"QUANTIZE",L"CRUSH",L"LOW-PASS"};for(int i=0;i<5;++i)child(L"BUTTON",shapes[i],IdShape+i,cell(2*i,2,Command2Y),E);
+      copyFrame=child(L"BUTTON",L"COPY TO USER",IdCopyFrame,cell(10,2,Command2Y),E);
+      // IMPORT
+      channel=child(L"COMBOBOX",L"",IdChannel,cell(0,2,ToolsY),I);add(channel,{L"CH: AVERAGE",L"CH: LEFT",L"CH: RIGHT"});
+      child(L"BUTTON",L"DC: REMOVE",IdDc,cell(2,2,ToolsY),I);level=child(L"COMBOBOX",L"",IdLevel,cell(4,2,ToolsY),I);add(level,{L"LEVEL: SOURCE",L"LEVEL: FLATTEN"});
+      pitch=child(L"COMBOBOX",L"",IdPitch,cell(6,2,ToolsY),I);add(pitch,{L"PITCH: FOLLOW",L"PITCH: LOCK",L"PITCH: OCT -1",L"PITCH: OCT +1"});phase=child(L"COMBOBOX",L"",IdPhase,cell(8,2,ToolsY),I);add(phase,{L"PHASE: ALIGN",L"PHASE: KEEP",L"PHASE: OFF"});
+      frames=child(L"COMBOBOX",L"",IdFrames,cell(10,2,ToolsY),I);add(frames,{L"FRAMES: 8",L"FRAMES: 16",L"FRAMES: 32",L"FRAMES: 64",L"FRAMES: 128",L"FRAMES: 256"});SendMessageW(frames,CB_SETCURSEL,3,0);
+      for(int i=0;i<3;++i)child(L"BUTTON",L"",IdLayout+i,cell(4*i,4,Command1Y),I);
+      const unsigned K=bit(Bake);
+      bakeNote=child(L"COMBOBOX",L"",IdBakeNote,cell(0,2,ToolsY),K);add(bakeNote,{L"NOTE: C1",L"NOTE: C2",L"NOTE: C3",L"NOTE: C4",L"NOTE: C5",L"NOTE: C6"},2);
+      bakeTime=child(L"COMBOBOX",L"",IdBakeTime,cell(2,2,ToolsY),K);add(bakeTime,{L"TIME: 0.25 S",L"TIME: 0.5 S",L"TIME: 1 S",L"TIME: 2 S",L"TIME: 4 S",L"TIME: 8 S"},3);
+      bakeFrames=child(L"COMBOBOX",L"",IdBakeFrames,cell(4,2,ToolsY),K);add(bakeFrames,{L"FRAMES: 8",L"FRAMES: 16",L"FRAMES: 32",L"FRAMES: 64",L"FRAMES: 128",L"FRAMES: 256"},3);
+      child(L"BUTTON",L"DC: REMOVE",IdBakeDc,cell(6,2,ToolsY),K);bakeLevel=child(L"COMBOBOX",L"",IdBakeLevel,cell(8,2,ToolsY),K);add(bakeLevel,{L"LEVEL: SOURCE",L"LEVEL: FLATTEN"});
+      bakePhase=child(L"COMBOBOX",L"",IdBakePhase,cell(10,2,ToolsY),K);add(bakePhase,{L"PHASE: ALIGN",L"PHASE: KEEP",L"PHASE: OFF"});
+      bakeCapture=child(L"COMBOBOX",L"",IdBakeCapture,cell(0,2,Command1Y),K);child(L"BUTTON",L"FREEZE",IdBakeFreeze,cell(2,2,Command1Y),K);
+      if(table::bake::tapAvailable)add(bakeCapture,{L"CAPTURE: OUTPUT",L"CAPTURE: OSC",L"CAPTURE: FILTER",L"CAPTURE: AMP"});else add(bakeCapture,{L"CAPTURE: OUTPUT"});bakeMode=child(L"COMBOBOX",L"",IdBakeMode,cell(4,4,Command1Y),K);add(bakeMode,{L"MODE: TIMELINE",L"MODE: A>B WAVE",L"MODE: A>B PARAM",L"MODE: KEYFRAMES"});if(XS_MORPH_SWEEP)add(bakeMode,{L"MODE: MORPH SWEEP"});
+      child(L"BUTTON",L"SET A",IdBakeSetA,cell(8,2,Command1Y),K);child(L"BUTTON",L"SET B",IdBakeSetB,cell(10,2,Command1Y),K);
+      child(L"BUTTON",L"BAKE",IdBake,cell(0,4,Command2Y),K);child(L"BUTTON",L"CANCEL",IdBakeCancel,cell(4,2,Command2Y),K);child(L"BUTTON",L"COMPARE",IdBakeCompare,cell(6,2,Command2Y),K);child(L"BUTTON",L"STORE IN USER",IdBakeStore,cell(8,4,Command2Y),K);
+      child(L"BUTTON",L"CHOOSE FILE...",IdChoose,cell(0,4,Command2Y),I);child(L"BUTTON",L"CANCEL",IdCancel,cell(4,2,Command2Y),I);child(L"BUTTON",L"IMPORT NOISE",IdImportNoise,cell(6,2,Command2Y),I);child(L"BUTTON",L"IMPORT",IdImport,cell(8,4,Command2Y),I);
+      (void)Top;showTab();
     }
-    selectBank();populate();ShowWindow(window,visible?SW_SHOW:SW_HIDE);if(visible)SetForegroundWindow(window);
-  }
-  HBITMAP capture(){RECT r;GetClientRect(window,&r);HDC dc=CreateCompatibleDC(nullptr);HDC screen=GetDC(nullptr);HBITMAP bitmap=CreateCompatibleBitmap(screen,r.right,r.bottom);ReleaseDC(nullptr,screen);auto old=SelectObject(dc,bitmap);paint(dc);
-    for(HWND child=GetWindow(window,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){RECT bounds;GetWindowRect(child,&bounds);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&bounds),2);int saved=SaveDC(dc);SetViewportOrgEx(dc,bounds.left,bounds.top,nullptr);SendMessageW(child,WM_PRINT,WPARAM(dc),PRF_CLIENT|PRF_NONCLIENT|PRF_CHILDREN|PRF_ERASEBKGND);
-      // Hidden native combo/edit controls omit their client text in WM_PRINT.
-      // Ask the same production owner-draw handler to paint the selected item.
-      wchar_t kind[32]{};GetClassNameW(child,kind,32);
-
-      if(!_wcsicmp(kind,L"EDIT")){wchar_t text[256]{};GetWindowTextW(child,text,256);RECT r;GetClientRect(child,&r);r.left+=z(3);auto color=theme::unpack(theme::style(owner.currentTheme()).primaryText);SetTextColor(dc,RGB(int(color.r),int(color.g),int(color.b)));SetBkMode(dc,TRANSPARENT);auto oldFont=SelectObject(dc,font);DrawTextW(dc,text,-1,&r,DT_SINGLELINE|DT_VCENTER);SelectObject(dc,oldFont);}
-      RestoreDC(dc,saved);}
+    selectBank();populate();ShowWindow(window,visible?SW_SHOW:SW_HIDE);if(visible)SetForegroundWindow(window);}
+  // Production rendering of the whole window (snapshots, screenshot tests).
+  HBITMAP capture(){RECT r;GetClientRect(window,&r);HDC screen=GetDC(nullptr);HBITMAP bitmap=CreateCompatibleBitmap(screen,r.right,r.bottom);ReleaseDC(nullptr,screen);
+    HDC dc=CreateCompatibleDC(nullptr);auto old=SelectObject(dc,bitmap);paintTo(dc);
+    for(auto&c:children){if(!(c.tabs&bit(tab)))continue;Rect s=zr(c.r);RECT box{s.x,s.y,s.x+s.w,s.y+s.h};
+      if(c.combo)drawCombo(c.window,dc,box);else{wchar_t t[256]{};GetWindowTextW(c.window,t,256);int id=GetDlgCtrlID(c.window);drawButton(dc,box,t,down(id),down(id),IsWindowEnabled(c.window)!=FALSE);}}
     GdiFlush();SelectObject(dc,old);DeleteDC(dc);return bitmap;}
 };
 }

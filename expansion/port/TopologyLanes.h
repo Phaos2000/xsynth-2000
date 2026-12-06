@@ -46,12 +46,12 @@
     bool wa[N]{},wb[N]{};__m128 a,b;bool sync=path%2!=0,reversed=path/2!=0,skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
     auto one=_mm_set1_ps(1.f),zero=_mm_setzero_ps();
     auto read=[&](int o,__m128 frequency,__m128 phaseMod,bool*wrapped,bool silent=false){
-      return sourceKind[o]?table::MemberTableBatch::read<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
+      return sourceKind[o]?table::MemberTableBatch::readCycle<N>(head[o],path,frequency,phaseMod,position[o],sr,wrapped,&note.tables[o].current,silent):analyticBatch<N>(v,o,path,frequency,phaseMod,shape[o],note,wrapped);
     };
     if(!reversed){a=read(0,hz1,zero,wa);
-      if(sync)for(int i=0;i<N;++i)if(wa[i]){v[i]->phase[1]=0;v[i]->tables[1].sync(path);}
+      if(sync){alignas(16)float f1[4],f2[4],av[4];_mm_store_ps(f1,hz1);_mm_store_ps(f2,hz2);_mm_store_ps(av,a);for(int i=0;i<N;++i)if(wa[i]){v[i]->phase[1]=syncPhase(sourceKind[0]?head[0][i]->selection.root():1,sourceKind[0]?head[0][i]->phase[path]:v[i]->phase[0],f1[i],f2[i]*(1+fm*av[i]),false);v[i]->tables[1].sync(path);}}
       b=read(1,_mm_mul_ps(hz2,_mm_add_ps(one,_mm_mul_ps(_mm_set1_ps(fm),a))),_mm_mul_ps(_mm_set1_ps(pm),a),wb,skipB);
-    }else{if(sync)for(int i=0;i<N;++i)if(v[i]->topologyWrapped[path]){v[i]->phase[1]=0;v[i]->tables[1].sync(path);}
+    }else{if(sync){alignas(16)float f1[4],f2[4];_mm_store_ps(f1,hz1);_mm_store_ps(f2,hz2);for(int i=0;i<N;++i)if(v[i]->topologyWrapped[path]){v[i]->phase[1]=syncPhase(sourceKind[0]?head[0][i]->selection.root():1,sourceKind[0]?head[0][i]->phase[path]:v[i]->phase[0],f1[i],f2[i],true);v[i]->tables[1].sync(path);}}
       b=read(1,hz2,zero,wb,skipB);
       a=read(0,_mm_mul_ps(hz1,_mm_add_ps(one,_mm_mul_ps(_mm_set1_ps(fm),b))),_mm_mul_ps(_mm_set1_ps(pm),b),wa);
     }
@@ -64,7 +64,7 @@
       case 1:input=_mm_mul_ps(_mm_set1_ps(.5f),_mm_add_ps(_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*(1-balance))),a),_mm_mul_ps(_mm_set1_ps(std::min(1.f,2*balance)),b)));break;
       case 2:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),b));break;
       case 3:input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_mul_ps(_mm_mul_ps(_mm_set1_ps(balance),a),_mm_add_ps(b,one)),_mm_set1_ps(.5f)));break;
-      case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,one,_mm_set1_ps(-1.f));input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));break;}
+      case 4:{auto sign=_mm_xor_ps(_mm_cmpge_ps(a,zero),_mm_cmpge_ps(b,zero));auto wave=table::MemberTableBatch::select(sign,_mm_set1_ps(xorLevel(note)),_mm_set1_ps(-xorLevel(note)));input=_mm_add_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),wave));break;}
       default:input=_mm_sub_ps(_mm_mul_ps(_mm_set1_ps(1-balance),a),_mm_mul_ps(_mm_set1_ps(balance),b));
     }
     alignas(16)float mixed[4];_mm_store_ps(mixed,input);

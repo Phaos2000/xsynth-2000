@@ -24,7 +24,7 @@ inline constexpr const wchar_t* ProtectNote[] = {
   L"Adds 1.67 ms latency at 48 kHz, even when OFF.",
   L"Host delay compensation aligns playback; live playing retains this delay."
 };
-inline constexpr int CreditY[] = {194, 212, 230, 266, 282, 298, 316, 332, 350, 364, 378, 392, 406};
+inline constexpr int CreditY[] = {194, 212, 230, 266, 284, 300, 320, 336, 356, 372, 388, 404};
 // Bounds are physical pixels: the same integer title scaling as the main logo.
 inline Bounds aboutLogo(int width, double scale) {
   int step = std::max(1, int(std::floor(scale)));

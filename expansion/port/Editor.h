@@ -16,7 +16,6 @@ public:
   std::function<table::Document()> readAssets;
   std::function<uint64_t()> readAssetsRevision;
   std::function<bool(const State&,const table::Document&)> restoreDocument;
-  std::function<bool(int,int)> setMatrixDestination;
   std::function<void(int)> begin, end;
   std::function<void(int, double)> change;
   std::function<bool(const State&)> restorePatch; // Optional atomic controller/processor transaction.

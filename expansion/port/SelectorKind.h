@@ -7,11 +7,10 @@ namespace xs {
 inline constexpr int selectorWheelStep(int delta) { return delta>0?-1:delta<0?1:0; }
 inline int selectorCount(const Control &c, const State &s) {
   int id = effectiveId(c, s);
-  if(id==Voices)return 6;
-  if(lfoBase(id)==LfoPhase)return 7;
+  if(id==Voices)return 8;
   if(id==Eg2Sync)return 5;
   if(id==Loop2)return 2;
-  if(matrixDestination(id))return DestinationCount;
+  if(matrixDestination(id))return RouteDestinationCount;
   if(matrixSource(id))return SourceCount;
   return lfoBase(id) == 26 ? 8 : stepsFor(id) + 1;
 }

@@ -11,7 +11,10 @@
     b.types.select(type,transitionSamples);b.slope.select(stages-1,transitionSamples);
     float tracking=bTrackingBase,hz=v.hz*tuneBend*v.tune;
     float tracked=tracking==1?hz:tracking==0?440:440*std::pow(std::max(.01f,hz/440),tracking);
-    float cutoff=std::clamp(tracked*bCutoffBase*(v.mod[44]!=0?std::exp2(v.mod[44]*4):1.f),0.f,.49f*sr);
+    float matrix=v.mod[44]!=0?std::exp2(v.mod[44]*4):1.f;
+    float cutoff=!bFollow?std::clamp(tracked*bCutoffBase*matrix,0.f,.49f*sr)
+      // Follow A: reuse VCF A's envelope and LFO terms (law-consistent); wheel only in ENV+LFO+WHEEL.
+      :std::clamp(tracked*(bCutoffBase+v.followAdd)*v.followMul*matrix*(bFollow==2?wheelClose(state[31]):1.f),0.f,.49f*sr);
     float nominal=std::clamp(bNominalBase-v.mod[45]*1.5f,.005f,2.f);
     bool law=nominal!=b.cachedDamping||type!=b.cachedFilterType||stages!=b.cachedFilterStages;
     if(law)b.cachedCalibration=highcut::productionRatio(nominal,type,stages);
@@ -56,6 +59,7 @@
     float t=float(transitionSamples-d.remaining)/std::max(1,transitionSamples-1);--d.remaining;return old*(1-t)+fresh*t;
   }
   float networkSample(Voice&v,float input,const Voice*shared=nullptr){
+    if(dcMix(shared?*shared:v))input=dcBlock(v,input);else dcBypass(v,input);
     if(!distortionControl.live())return plainNetworkSample(v,input,shared);
     if(!distortionControl.place)input=distortedSample(v,input);
     float y=plainNetworkSample(v,input,shared);
@@ -85,7 +89,8 @@
     if constexpr(N==4)networkFour(v,p,note,out);else networkThree(v,p,note,out);
   }
   template<int N>void networkBatch(Voice**v,const PreparedVoice*p,const Voice&note,float*out){
+    PreparedVoice dc[N];if(dcMix(note)){for(int i=0;i<N;++i)dc[i]={dcBlock(*v[i],p[i].input),p[i].env1};p=dc;}else for(int i=0;i<N;++i)dcBypass(*v[i],p[i].input);
     if(!distortionControl.live()){plainNetworkBatch<N>(v,p,note,out);return;}
-    if(!distortionControl.place){PreparedVoice q[N];float in[N],shaped[N];for(int i=0;i<N;++i)in[i]=p[i].input;distortedBatch<N>(v,in,shaped);for(int i=0;i<N;++i)q[i]={shaped[i],p[i].env1};plainNetworkBatch<N>(v,q,note,out);}
-    else {float filtered[N];plainNetworkBatch<N>(v,p,note,filtered);distortedBatch<N>(v,filtered,out);}
+    if(!distortionControl.place){PreparedVoice q[N];for(int i=0;i<N;++i)q[i]={distortedSample(*v[i],p[i].input),p[i].env1};plainNetworkBatch<N>(v,q,note,out);}
+    else {plainNetworkBatch<N>(v,p,note,out);for(int i=0;i<N;++i)out[i]=distortedSample(*v[i],out[i]);}
   }

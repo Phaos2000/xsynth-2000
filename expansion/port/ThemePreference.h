@@ -5,9 +5,9 @@
 namespace xs::theme {
 inline constexpr wchar_t PreferenceKey[]=L"Software\\Phaos\\XsynthExpansionDev\\UI";
 inline Id load(const wchar_t *key) {
- if(!key)return Id::Steel;
+ if(!key)return Id::Steel; // keyless editors (preview, tests) keep the STEEL baseline
  DWORD value=0,size=sizeof value;
- if(RegGetValueW(HKEY_CURRENT_USER,key,L"Theme",RRF_RT_REG_DWORD,nullptr,&value,&size)!=ERROR_SUCCESS || !valid(value))return Id::Steel;
+ if(RegGetValueW(HKEY_CURRENT_USER,key,L"Theme",RRF_RT_REG_DWORD,nullptr,&value,&size)!=ERROR_SUCCESS || !valid(value))return Id::Graphite;
  return Id(value);
 }
 inline bool save(const wchar_t *key,Id id) {

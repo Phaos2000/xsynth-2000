@@ -1,6 +1,5 @@
 // GPL-2.0-or-later. Production PCM8/USER reader; immutable prepared storage.
 #pragma once
-#include <limits>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -8,7 +7,6 @@
 #include <vector>
 #include <fstream>
 #include <stdexcept>
-#include "PositionTuning.h"
 #if defined(_MSC_VER)
 #define P8_INLINE __forceinline
 #else
@@ -58,9 +56,7 @@ struct ReadStats {
   uint64_t heads=0,frameSelections=0,frameReads=0,bandSelections=0,addresses=0,loads=0;
 };
 struct FrameChoice {int a=0,b=0;float blend=0;};
-// floor/ceiling: the range of `available` for which a full scan returns the
-// same level pair (floor<=available<ceiling). Pure memo; never changes a value.
-struct BandChoice {const Level*high=nullptr;const Level*low=nullptr;float blend=0;const Table*table=nullptr;double floor=1,ceiling=0;};
+struct BandChoice {const Level*high=nullptr;const Level*low=nullptr;float blend=0;};
 P8_INLINE FrameChoice chooseFrames(const Table&t,float position,Frame frame,ReadStats*s=nullptr){
   if(s)++s->frameSelections;
   float u=std::clamp(position,0.f,1.f)*(t.frames-1);
@@ -70,20 +66,9 @@ P8_INLINE FrameChoice chooseFrames(const Table&t,float position,Frame frame,Read
 P8_INLINE BandChoice chooseBand(const Table&t,double frequency,double sr,ReadStats*s=nullptr){
   if(s)++s->bandSelections;
   double available=frequency==0?1e300:.45*sr/std::abs(frequency);
-  // prefix = smallest harmonic skipped so far; the scan picks the same level
-  // for every available in [harmonic, prefix).
-  double prefix=std::numeric_limits<double>::infinity();
-  for(size_t i=0;i+1<t.levels.size();++i){const auto&a=t.levels[i];if(a.harmonic>available){prefix=std::min(prefix,double(a.harmonic));continue;}
-    return {&a,&t.levels[i+1],float(std::clamp(available/a.harmonic-1.,0.,1.)),&t,double(a.harmonic),prefix};}
-  return {nullptr,&t.levels.back(),0,&t,-std::numeric_limits<double>::infinity(),prefix};
-}
-// Same result as chooseBand, reusing the previous level pair while the
-// frequency stays inside its validity range (pitch modulation, vibrato).
-P8_INLINE BandChoice chooseBandNear(const Table&t,double frequency,double sr,const BandChoice&previous){
-  double available=frequency==0?1e300:.45*sr/std::abs(frequency);
-  if(previous.table==&t&&available>=previous.floor&&available<previous.ceiling){
-    BandChoice b=previous;if(b.high)b.blend=float(std::clamp(available/b.high->harmonic-1.,0.,1.));return b;}
-  return chooseBand(t,frequency,sr);
+  for(size_t i=0;i+1<t.levels.size();++i){const auto&a=t.levels[i];if(a.harmonic>available)continue;
+    return {&a,&t.levels[i+1],float(std::clamp(available/a.harmonic-1.,0.,1.))};}
+  return {nullptr,&t.levels.back(),0};
 }
 struct Address {int a,b;float fraction;};
 P8_INLINE Address address(double wrapped,int length,ReadStats*s=nullptr){
@@ -141,9 +126,8 @@ inline double transfer(double phase,int oldRoot,int newRoot,PhaseTransfer policy
 struct ClockHead {
   Config config{};double phase=0,frequency=0,lastFrequency=-1,lastSr=-1;BandChoice band{};
   double lastRootHz=-1,lastClockSr=-1,increment=0;
-  void assign(Config c,double p){config=c;phase=p;band.table=nullptr;lastFrequency=lastSr=lastRootHz=lastClockSr=-1;}
-  P8_INLINE void clock(double rootHz,double sr,float position=0){
-    rootHz=positionTuning::frequency(config.table->id,rootHz,position);
+  void assign(Config c,double p){config=c;phase=p;lastFrequency=lastSr=lastRootHz=lastClockSr=-1;}
+  P8_INLINE void clock(double rootHz,double sr){
     if(rootHz!=lastRootHz||sr!=lastClockSr){frequency=cycleRate(rootHz,*config.table);increment=frequency/sr;lastRootHz=rootHz;lastClockSr=sr;}
     double advanced=phase+increment;
     // Most audio-rate increments remain inside this already-wrapped cycle.
@@ -153,7 +137,7 @@ struct ClockHead {
   P8_INLINE float evaluate(FrameChoice frames,double sr,ReadStats*s=nullptr){
     if(s)++s->heads;
     if(config.sample==Sample::Band&&(frequency!=lastFrequency||sr!=lastSr)){
-      band=s?chooseBand(*config.table,frequency,sr,s):chooseBandNear(*config.table,frequency,sr,band);lastFrequency=frequency;lastSr=sr;}
+      band=chooseBand(*config.table,frequency,sr,s);lastFrequency=frequency;lastSr=sr;}
     return planned(*config.table,frames,plan(*config.table,phase,config.sample,band,s),s);
   }
 };
@@ -168,7 +152,7 @@ struct ClockTransition {
   void start(Config c){target.assign(c,transfer(current.phase,current.config.table->rootBin,c.table->rootBin,mapping));active=true;progress=0;}
   void request(Config c){if(active){pending=c;hasPending=c!=target.config;return;}if(c!=current.config)start(c);}
   P8_INLINE float next(double rootHz,float position,double sr,ReadStats*s=nullptr){
-    current.clock(rootHz,sr,position);if(active)target.clock(rootHz,sr,position);
+    current.clock(rootHz,sr);if(active)target.clock(rootHz,sr);
     FrameChoice frames=chooseFrames(*current.config.table,position,current.config.frame,s);
     if(!active)return current.evaluate(frames,sr,s);
     float weight=float(progress)/(length-1),value=0;

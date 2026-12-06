@@ -1,6 +1,5 @@
 // GPL-2.0-or-later. Prepared USER data are owned and prepared only off render.
 #pragma once
-#include "ExpansionParameters.h"
 #include "TableReader.h"
 #include <memory>
 #include <string>
@@ -16,7 +15,15 @@ struct UserTable {
   std::string name;
   uint32_t sourceRate=0,transforms=0;
 };
-struct Document {std::array<std::shared_ptr<const UserTable>,UserSlots> slots{};std::array<uint8_t,MatrixSlots> matrixTargets{};};
+// Optional authoring metadata. The audio reader continues to consume only the
+// unchanged FLOAT32 playback tables; the immutable metadata is owned off RT.
+struct DrawFrame {uint16_t index=0,length=256;std::array<int8_t,256> points{};};
+struct DrawSlot {std::array<uint8_t,32> hash{};std::vector<DrawFrame> frames;};
+struct DrawDocument {std::array<DrawSlot,UserSlots> slots{};};
+struct Document {
+  std::array<std::shared_ptr<const UserTable>,UserSlots> slots{};
+  std::shared_ptr<const DrawDocument> draw;
+};
 const Bank& factoryBank(); // Constructed before audio starts; never lazy-called by render.
 std::shared_ptr<const UserTable> prepareUser(std::vector<float> samples,int length,int frames,std::string name,uint32_t sourceRate=0,uint32_t transforms=0);
 }} // namespace xs::table

@@ -12,8 +12,7 @@ struct Panel { int x,y,w,h; const char *label; };
 namespace faceGrid {
 inline constexpr int HeaderHeight=48, TopHeight=141, MiddleWidth=240;
 inline constexpr int ShellInset=1, SurfaceInset=2, HeaderInset=12, HeaderY=4, HeaderH=14;
-inline constexpr int ScrewInset=6,ScrewRadius=3;
-inline constexpr int KnobCenter=15, KnobDiameter=36, RulerRadius=21, LabelHeight=13, AmountHeight=18;
+inline constexpr int KnobCenter=15, KnobDiameter=36, LabelHeight=13, AmountHeight=18;
 constexpr Bounds shell(const Panel &p) {return {p.x+ShellInset,p.y+ShellInset,p.w-2*ShellInset,p.h-2*ShellInset};}
 constexpr Bounds header(const Panel &p) {return {p.x+HeaderInset,p.y+HeaderY,p.w-2*HeaderInset,HeaderH};}
 }
@@ -23,16 +22,9 @@ inline constexpr Panel panels[]={
  {0,141,224,216,"LFO"},{224,141,240,216,"EG1 (VCA)"},{464,141,240,216,"EG2"},{704,141,288,216,"VOICE"},
  {0,MiddleRowBottom,992,163,"MODULATION MATRIX"}
 };
-namespace identityHeader {
-inline constexpr int ButtonHeight=18,Clearance=faceGrid::HeaderInset-faceGrid::ScrewInset-faceGrid::ScrewRadius;
-constexpr int right(const Panel&p){return p.x+p.w-faceGrid::ScrewInset-faceGrid::ScrewRadius-Clearance;}
-constexpr int y(const Panel&p){return p.y+faceGrid::HeaderY-(ButtonHeight-faceGrid::HeaderH)/2;}
-constexpr Bounds bar(const Panel&p,Bounds first){auto b=faceGrid::header(p);b.w=first.x-Clearance-b.x;return b;}
-}
 namespace vcfTabs {
-inline constexpr int Y=identityHeader::y(panels[4]),Height=identityHeader::ButtonHeight,Width=18,Gap=4;
-inline constexpr int Left=identityHeader::right(panels[4])-(2*Width+Gap);
-constexpr Bounds bounds(int index){return {Left+index*(Width+Gap),Y,Width,Height};}
+inline constexpr int Y=2,Height=18,Width=18;
+constexpr Bounds bounds(int index){return {684+index*22,Y,Width,Height};}
 constexpr Bounds hit(int index){auto b=bounds(index);return {b.x-2,b.y-2,b.w+4,b.h+4};}
 }
 // Shared middle-module grid. Coordinates refer to the existing knob's centre
@@ -54,32 +46,9 @@ constexpr Control full(int origin,int y,int id,const char *label){return {id,ori
 constexpr Control centred(int origin,int y,int id,const char *label){auto c=pair(origin,0,y,id,label);c.x=origin+Margin+(content(origin)-c.w)/2;return c;}
 } // namespace moduleGrid
 namespace lfoTabs {
-inline constexpr int Y=identityHeader::y(panels[7]),Height=identityHeader::ButtonHeight,Width=Height,Gap=2;
-inline constexpr int GroupWidth=4*Width+3*Gap,Left=identityHeader::right(panels[7])-GroupWidth;
+inline constexpr int Y=moduleGrid::LastSelectors,Height=moduleGrid::SelectorHeight,Width=Height,Gap=2;
+inline constexpr int GroupWidth=4*Width+3*Gap,Left=(224-GroupWidth)/2;
 constexpr Bounds bounds(int index){return {Left+index*(Width+Gap),Y,Width,Height};}
-inline Bounds pixelBounds(int index,double scale){auto b=bounds(index);return {int(std::round(b.x*scale)),int(std::round((b.y+faceGrid::HeaderHeight)*scale)),int(std::round(b.w*scale)),int(std::round(b.h*scale))};}
-}
-namespace identityHeader {
-constexpr Bounds forPanel(const Panel&p){return p.x==panels[4].x&&p.y==panels[4].y?bar(p,vcfTabs::bounds(0)):p.x==panels[7].x&&p.y==panels[7].y?bar(p,lfoTabs::bounds(0)):faceGrid::header(p);}
-}
-namespace lfoLayout {
-inline constexpr int Gap=identityHeader::Clearance;
-inline constexpr int PrimaryBottom=moduleGrid::TopKnobs+moduleGrid::KnobValueOffset+moduleGrid::ValueHeight;
-inline constexpr int SecondaryY=PrimaryBottom+Gap+faceGrid::RulerRadius-faceGrid::KnobCenter;
-inline constexpr int ModeFirst=SecondaryY+moduleGrid::KnobValueOffset+moduleGrid::ValueHeight+3*Gap;
-inline constexpr int ModeStep=moduleGrid::SelectorHeight+moduleGrid::SelectorGap/3;
-constexpr Control secondary(int slot,int field){auto c=moduleGrid::knob(0,2,slot,SecondaryY,lfoFeature(0,field),"");c.valueWidth=94;return c;}
-constexpr Control modifier(int column,int field,const char *label){
- const int centre=moduleGrid::Margin+(moduleGrid::content(0)-4*50)/2+25+column*50;
- return {lfoFeature(0,field),centre-faceGrid::KnobCenter,SecondaryY,40,label,ControlKind::Knob,48};
-}
-constexpr Bounds assignment(int slot){return {12+106*slot,SecondaryY+35,94,13};}
-constexpr bool mode(int id){int b=lfoBase(id);return b==26||b==LfoClock||b==LfoPhase||b==LfoPolarity;}
-inline const char* modeName(int id){int b=lfoBase(id);return b==26?"WAVE":b==LfoClock?"CLOCK":b==LfoPhase?"RUN":"POLARITY";}
-constexpr Control modeField(int column,int id,const char *label,int width){
- const int centre=moduleGrid::Margin+(moduleGrid::content(0)-4*50)/2+25+column*50;
- return {id,centre-width/2,330,width,label,ControlKind::Selector};
-}
 }
 namespace vcoGrid {
 constexpr int left(int o){return o*288+13;}
@@ -125,14 +94,10 @@ inline constexpr Control mainControls[]={
  moduleGrid::knob(0,3,0,moduleGrid::TopKnobs,4,"Rate"),
  moduleGrid::knob(0,3,1,moduleGrid::TopKnobs,5,"Pitch Depth"),
  moduleGrid::knob(0,3,2,moduleGrid::TopKnobs,6,"Filter Depth"),
- lfoLayout::modifier(0,0,"DELAY"),
- lfoLayout::modifier(1,1,"FADE IN"),
- lfoLayout::modifier(2,2,"SKEW"),
- lfoLayout::modifier(3,3,"PHASE"),
- lfoLayout::modeField(0,LfoClock,"CLOCK",44),
- lfoLayout::modeField(1,LfoPolarity,"POLARITY",48),
- lfoLayout::modeField(2,26,"WAVE",52),
- lfoLayout::modeField(3,LfoPhase,"RUN",48),
+ moduleGrid::pair(0,0,moduleGrid::FirstSelectors,26,"Wave"),
+ moduleGrid::pair(0,1,moduleGrid::FirstSelectors,LfoClock,"Clock"),
+ moduleGrid::pair(0,0,moduleGrid::MiddleSelectors,LfoPhase,"Phase"),
+ moduleGrid::pair(0,1,moduleGrid::MiddleSelectors,LfoPolarity,"Polarity"),
  moduleGrid::knob(224,4,0,moduleGrid::TopKnobs,9,"Attack"),
  moduleGrid::knob(224,4,1,moduleGrid::TopKnobs,10,"Decay"),
  moduleGrid::knob(224,4,2,moduleGrid::TopKnobs,11,"Sustain"),
@@ -169,10 +134,8 @@ constexpr Bounds fieldBounds(const Control &c) {
   : Bounds{c.x,c.y,c.w,c.kind==ControlKind::Selector?moduleGrid::SelectorHeight:faceGrid::AmountHeight};
 }
 constexpr Bounds labelBounds(const Control &c) {
- if(c.kind==ControlKind::Knob&&c.y==lfoLayout::SecondaryY)return {c.x-10,c.y+moduleGrid::KnobLabelOffset,50,faceGrid::LabelHeight};
  if(c.kind==ControlKind::Knob)return {c.x-35,c.y+moduleGrid::KnobLabelOffset,100,faceGrid::LabelHeight};
  if(c.kind==ControlKind::Toggle)return {c.x-14,c.y+31,c.w+28,faceGrid::LabelHeight};
- if(c.kind==ControlKind::Selector&&lfoLayout::mode(c.id))return {c.x,c.y-14,c.w,faceGrid::LabelHeight};
  const int offset=c.y>=faceGrid::TopHeight && c.y<MiddleRowBottom?moduleGrid::KnobValueOffset-moduleGrid::KnobLabelOffset:15;
  return {c.x,c.y-offset,c.w,faceGrid::LabelHeight};
 }
@@ -203,7 +166,8 @@ inline unsigned modulationRoutes(const State &s,int id) {
   int k=matrixId(slot);
   int destination=routeDestination(s,slot);
   if(effectiveSource(s,slot) && s[k+2]!=.5 &&
-      (DestinationParams[destination]==(id==Division?4:id) || (destination==11 && id==6)))mask|=1u<<slot;
+      (destination>=DestinationCount?routeTargetParam(destination)==(lfoBase(id)==Division?id-8:id):
+       DestinationParams[destination]==(id==Division?4:id) || (destination==11 && id==6)))mask|=1u<<slot;
  }
  return mask;
 }

@@ -1,0 +1,71 @@
+// GPL-2.0-or-later. Themed menu: grid layout, placement inside the window, mouse/keyboard,
+// submenus, and the ≡ "changed from default" rule. No Windows.
+#include "ThemedMenu.h"
+#include "ModuleMenus.h"
+#include <iostream>
+using namespace xs::menu; 
+static int failures = 0;
+static void check(bool ok, const char *what) { if (!ok) { std::cerr << "FAIL: " << what << '\n'; ++failures; } }
+struct Measure final : Painter {
+  int texts = 0; bool outside = false;
+  void fill(Rect r, uint32_t) override { if (r.x < 0 || r.y < 0 || r.r() > WindowW || r.b() > WindowH) outside = true; }
+  void gradient(Rect r, uint32_t, uint32_t) override { fill(r, 0); }
+  void bevel(Rect r, bool) override { fill(r, 0); }
+  void text(int, int, const std::string &, int, bool, uint32_t, Align, int) override { ++texts; }
+  int textWidth(const std::string &s, int px, bool) override { return int(s.size()) * (px >= 11 ? 6 : 5); }
+  void star(int, int, int, bool, uint32_t) override {}
+  void dim(Rect, double) override {}
+};
+static Menu sample(bool driveDefault) {
+  return {MenuItem::header("VCF A"), MenuItem::action("Copy", 1, "Ctrl+C"), MenuItem::action("Paste", 2).disabled(), MenuItem::separator(),
+          MenuItem::radio("Classic cutoff", 10, false).sound(true), MenuItem::radio("Hz cutoff", 11, true).sound(true),
+          MenuItem::check("Drive compensation", 12, !driveDefault).sound(driveDefault),
+          MenuItem::submenu("Mutate", {MenuItem::action("5%", 20), MenuItem::action("10%", 21), MenuItem::action("20%", 22)}),
+          MenuItem::separator(), MenuItem::action("Reset", 30)};
+}
+int main() {
+  Measure p; MenuState s;
+  check(!changed(sample(true)) && changed(sample(false)), "≡ tint only when a sound option is off default");
+  Menu nested = {MenuItem::submenu("More", {MenuItem::check("Hidden option", 1, true).sound(false)})};
+  check(changed(nested), "≡ tint looks inside submenus");
+  nested[0].children[0].enabled = false; check(!changed(nested), "disabled options don't tint");
+  s.open(p, sample(true), 100, 100);
+  auto r = s.rect(0);
+  check(r.w % Module == 0 && r.w >= MinWidth && r.x == 100 && r.y == 100, "width snapped to 4 px, at the anchor");
+  check(r.h == 2 * PadY + HeaderH + 7 * RowH + 2 * SeparatorH, "height from row tokens");
+  check(itemRect(r, s.items(0), 1).y == r.y + PadY + HeaderH && itemRect(r, s.items(0), 1).h == RowH, "rows stack on the row tokens");
+  // Mouse: hover the submenu row opens it to the right, aligned with the row.
+  auto sub = itemRect(r, s.items(0), 7);
+  check(s.mouseMove(p, sub.x + 10, sub.y + 5).kind == MenuResult::Redraw && s.depth() == 2, "hover opens submenu");
+  check(s.rect(1).x == r.r() && s.rect(1).y + PadY == sub.y, "submenu sits to the right, first row level with its parent row");
+  auto pick = itemRect(s.rect(1), s.items(1), 1);
+  auto res = s.click(p, pick.x + 5, pick.y + 5); check(res.kind == MenuResult::Picked && res.command == 21 && !s.isOpen(), "click picks from submenu and closes");
+  s.open(p, sample(true), 100, 100); r = s.rect(0);
+  auto dis = itemRect(r, s.items(0), 2); check(s.click(p, dis.x + 5, dis.y + 5).kind == MenuResult::None && s.isOpen(), "disabled item does nothing");
+  auto sep = itemRect(r, s.items(0), 3); check(s.click(p, sep.x + 5, sep.y + 3).kind == MenuResult::None, "separator does nothing");
+  check(s.click(p, 5, 5).kind == MenuResult::Closed && !s.isOpen(), "click outside closes");
+  // Keyboard
+  s.open(p, sample(true), 100, 100);
+  s.key(p, MenuKey::Down); check(s.hover(0) == 1, "Down goes to the first selectable row (header skipped)");
+  s.key(p, MenuKey::Down); check(s.hover(0) == 4, "Down skips disabled and separators");
+  s.key(p, MenuKey::Up); s.key(p, MenuKey::Up); check(s.hover(0) == 9, "Up wraps to the last row");
+  for (int i = 0; i < 5; ++i) s.key(p, MenuKey::Down);
+  check(s.hover(0) == 7, "reach the submenu");
+  s.key(p, MenuKey::Right); check(s.depth() == 2 && s.hover(1) == 0, "Right opens the submenu on its first row");
+  s.key(p, MenuKey::Left); check(s.depth() == 1, "Left closes the submenu");
+  res = s.key(p, MenuKey::Up); s.key(p, MenuKey::Up); res = s.key(p, MenuKey::Enter);
+  check(res.kind == MenuResult::Picked && res.command == 11, "Enter picks");
+  s.open(p, sample(true), 100, 100); check(s.key(p, MenuKey::Escape).kind == MenuResult::Closed, "Escape at the root closes");
+  // Placement near the edges
+  s.open(p, sample(true), 980, 560); r = s.rect(0);
+  check(r.r() <= WindowW && r.b() <= WindowH && r.x == 980 - r.w && r.y == 560 - r.h, "flips left and up at the window edge");
+  sub = itemRect(r, s.items(0), 7); s.mouseMove(p, sub.x + 10, sub.y + 5);
+  check(s.depth() == 2 && s.rect(1).r() == r.x && s.rect(1).b() <= WindowH, "submenu flips to the left near the right edge");
+  drawMenu(p, xs::presets::Palette{}, s); check(!p.outside && p.texts > 5, "menus draw inside the window");
+  // Icon
+  auto box = iconBox(200, 11); check(box.x == 204 && box.w == 16 && box.h == 16 && box.y + box.h / 2 == 11, "≡ icon 4 px after the label, centred on the header");
+  // Module menu contents build against this API for every panel that has one.
+  { auto s = xs::defaults(); for (int panel = 0; panel < 12; ++panel) if (hasModuleMenu(panel)) check(!moduleMenu(panel, s, true).empty(), "module menu is empty"); }
+  if (failures) { std::cerr << failures << " failure(s)\n"; return 1; }
+  std::cout << "themed menu tests passed\n"; return 0;
+}
