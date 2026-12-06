@@ -164,6 +164,8 @@ class Engine : public LegacyEngine {
     return late?since*sd:(since-1)*sd;
   }
   int masterRoot(const table::Oscillator&o)const{return sourceKind[0]&&o.ready?(o.active?o.target:o.current).selection.root():1;}
+  // The master phase in full (double) precision, exactly as the batch lanes read it.
+  double masterPhase(const Voice&path,int t)const{const auto&o=path.tables[0];return sourceKind[0]&&o.ready?(o.active?o.target:o.current).phase[t]:double(path.phase[0]);}
   float oscillator(Voice &v,int o,float hz,float phaseMod,float shape,bool &wrapped,int path=0,bool silent=false,const Voice*noteState=nullptr) {
     int source=sourceKind[o];auto&reader=v.tables[o];
     if(source||reader.ready){
@@ -760,9 +762,9 @@ class Engine : public LegacyEngine {
       auto oscillators=[&](Voice &path,bool reversed,bool sync,float &a,float &b,int t){
         bool wa=false,wb=false;
         bool skipB=sourceKind[1]!=0&&balance==0&&fm==0&&pm==0&&!sync;
-        if(!reversed){a=oscillator(path,0,hz1,0,shape1,wa,t,false,&note);if(sync&&wa){path.phase[1]=syncPhase(masterRoot(path.tables[0]),path.phase[0],hz1,hz2*(1+fm*a),false);path.tables[1].sync(t);}
+        if(!reversed){a=oscillator(path,0,hz1,0,shape1,wa,t,false,&note);if(sync&&wa){path.phase[1]=syncPhase(masterRoot(path.tables[0]),masterPhase(path,t),hz1,hz2*(1+fm*a),false);path.tables[1].sync(t);}
           b=oscillator(path,1,hz2*(1+fm*a),pm*a,shape2,wb,t,skipB,&note);
-        }else{if(sync&&path.masterWrapped){path.phase[1]=syncPhase(masterRoot(path.tables[0]),path.phase[0],hz1,hz2,true);path.tables[1].sync(t);}b=oscillator(path,1,hz2,0,shape2,wb,t,skipB,&note);
+        }else{if(sync&&path.masterWrapped){path.phase[1]=syncPhase(masterRoot(path.tables[0]),masterPhase(path,t),hz1,hz2,true);path.tables[1].sync(t);}b=oscillator(path,1,hz2,0,shape2,wb,t,skipB,&note);
           a=oscillator(path,0,hz1*(1+fm*b),pm*b,shape1,wa,t,false,&note);}
         path.masterWrapped=wa;
       };
