@@ -9,7 +9,7 @@ No engine change: the bake runs a private Engine instance on the worker; the liv
   50 ms preroll, plays the note, renders the timeline, captures the final output (L+R)/2, then builds frames with the
   recording path (pitch followed, phase aligned, DC removed by default). Reports the played vs detected note, capture
   window, output peak, and frames that do not repeat cleanly (detuned voices, noise, effects). Silent patches are refused.
-- port/WaveResynth.h: BakeOptions phase pass-through (same file as phase 2 plus nothing else).
+- port/WaveResynth.h: unchanged from phase 2 (included for completeness).
 - port/WaveProgrammer.h: BAKE tab live. Tools row: NOTE (C1-C6, default C3), TIME (0.25-8 s, default 2 s), FRAMES,
   DC: REMOVE, LEVEL, PHASE. Command rows: CAPTURE: OUTPUT, COMPARE, KEYFRAMES (shown disabled until they exist);
   BAKE, CANCEL, STORE IN USER n. Report and stacked frame view in the canvas, strip previews the result.
