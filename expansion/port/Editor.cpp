@@ -1202,9 +1202,10 @@ struct Editor::Impl {
   void settingsMenu(int section){
     auto s=owner->read();HMENU menu=CreatePopupMenu();
     if(section==4){
-      static const wchar_t*follow[]={L"Off",L"Env + LFO",L"Env + LFO + wheel"};
+      // The wheel no longer closes VCF A (phaos 12-06), so B follows env + LFO only.
+      static const wchar_t*follow[]={L"Off",L"Env + LFO"};
       // Cutoff law switch removed (phaos 12-06): new patches always use the Hz law.
-      choices(menu,L"Filter B follows A modulation",follow,3,110,discrete(VcfBFollow,s[VcfBFollow]));
+      choices(menu,L"Filter B follows A modulation",follow,2,110,std::min(1,discrete(VcfBFollow,s[VcfBFollow])));
     }else{
       static const wchar_t*quality[]={L"Raw",L"Anti-aliased (ADAA)",L"ADAA + 2x oversampling"};
       static const wchar_t*trim[]={L"-12 dB",L"-6 dB",L"-3 dB",L"0 dB",L"+3 dB",L"+6 dB"};static const int trimDb[]={-12,-6,-3,0,3,6};
