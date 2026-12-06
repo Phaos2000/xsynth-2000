@@ -64,6 +64,15 @@ int main(int argc,char**argv){try{
     count=publications;check(!IsWindowEnabled(GetDlgItem(window,24)),"Calibrated multi-cycle ROM copy would change pitch");
     SendMessageW(window,WM_COMMAND,24,0);check(publications==count,"Unsupported ROM copy published");multiCycleChecked=true;break;
   }check(multiCycleChecked,"No calibrated multi-cycle ROM coverage");
+  // EDIT tools: STAMP: SQUARE publishes a square frame; the selector returns to STAMP...
+  {state[oscParam(0,0)]=1;SendMessageW(bank,CB_SETCURSEL,std::size(table::FamilyNames),0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(2,CBN_SELCHANGE),LPARAM(bank));
+   HWND stampBox=GetDlgItem(window,29),toolBox=GetDlgItem(window,28);check(stampBox&&toolBox,"EDIT tool selectors exist");
+   int before=publications;SendMessageW(stampBox,CB_SETCURSEL,4,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(29,CBN_SELENDOK),LPARAM(stampBox));
+   pumpUntil([&]{return IsWindowEnabled(GetDlgItem(window,13))!=FALSE;});
+   check(publications==before+1,"STAMP did not publish");check(SendMessageW(stampBox,CB_GETCURSEL,0,0)==0,"STAMP selector not reset");
+   const auto&pcm=assets.slots[1]->playback.pcm;int L=assets.slots[1]->playback.length;check(pcm[size_t(L/8)]>.9f&&pcm[size_t(5*L/8)]<-.9f,"STAMP: SQUARE shape");
+   SendMessageW(toolBox,CB_SETCURSEL,1,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(28,CBN_SELENDOK),LPARAM(toolBox));check(SendMessageW(toolBox,CB_GETCURSEL,0,0)==1,"TOOL: LINE selected");
+   SendMessageW(toolBox,CB_SETCURSEL,0,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(28,CBN_SELENDOK),LPARAM(toolBox));}
   // A project/import arriving during preparation wins; no stale edit publishes.
   state[oscParam(0,0)]=1;SendMessageW(bank,CB_SETCURSEL,std::size(table::FamilyNames),0);
   SendMessageW(window,WM_COMMAND,MAKEWPARAM(2,CBN_SELCHANGE),LPARAM(bank));
@@ -75,6 +84,7 @@ int main(int argc,char**argv){try{
     RECT a,b;GetWindowRect(GetDlgItem(window,22),&a);GetWindowRect(GetDlgItem(window,23),&b);check(a.top==b.top&&a.bottom==b.bottom&&a.right-a.left==b.right-b.left,"DRAW paired selectors not flush at DPI");
     auto at=[&](int id){RECT r;GetWindowRect(GetDlgItem(window,id),&r);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&r),2);return r;};
     for(int i=0;i<6;++i){RECT r=at(30+i);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::Command1Y),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&r.bottom-r.top==g.h,"DRAW transform button grid");}
+    {const int ids[]={28,29,23,22};for(int i=0;i<4;++i){RECT r=at(ids[i]);auto g=programmerGrid::scaled(programmerGrid::cell(2*i,2,programmerGrid::ToolsY),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w,"EDIT tools row grid");}}
     for(int i=0;i<2;++i){RECT r=at(36+i);auto g=programmerGrid::scaled(programmerGrid::cell(8+2*i,2,programmerGrid::ToolsY),dpi);check(r.left==g.x&&r.top==g.y&&r.right-r.left==g.w&&r.bottom-r.top==g.h,"UNDO/REDO grid");}
   }
   count=publications;SendMessageW(window,WM_COMMAND,30,0);

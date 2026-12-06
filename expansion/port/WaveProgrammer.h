@@ -21,6 +21,7 @@
 #include "FactoryFamilies.h"
 #include "RomMenu.h"
 #include "DrawFrame.h"
+#include "DrawTools.h"
 #include "SelectorGeometry.h"
 #include "ProgrammerGrid.h"
 #include "ProgrammerWorker.h"
@@ -37,7 +38,7 @@ public:
   // Control ids. Stable: tests and the main editor address controls by id.
   enum : int {
     IdVco1=1,IdBank=2,IdTable=3,IdSample=4,IdFrame=5,IdSlot=7,IdChoose=10,IdVco2=13,
-    IdTabBrowse=20,IdTabEdit=21,IdDrawFrames=22,IdPoints=23,IdCopyFrame=24,IdTabImport=25,IdTabBake=26,
+    IdTabBrowse=20,IdTabEdit=21,IdDrawFrames=22,IdPoints=23,IdCopyFrame=24,IdTabImport=25,IdTabBake=26,IdTool=28,IdStamp=29,
     IdTransform=30,IdUndo=36,IdRedo=37,
     IdCopyTable=40,IdPrevious=41,IdNext=42,IdAudition=43,IdExport=44,IdRename=45,IdClear=46,IdPreviousFrame=47,IdNextFrame=48,
     IdChannel=50,IdDc=51,IdLevel=52,IdPitch=53,IdPhase=54,IdFrames=55,IdLayout=60,IdCancel=63,IdImport=64,
@@ -47,7 +48,7 @@ private:
   using Rect=programmerGrid::Rect;
   Editor&owner;HWND window{};HINSTANCE instance{};HFONT font{};
   int vco=0,dpi=96;Tab tab=Browse;
-  HWND bakeMode{},bakeCapture{},bakeNote{},bakeTime{},bakeFrames{},bakeLevel{},bakePhase{},bank{},list{},sample{},frame{},slot{},drawFrames{},drawResolution{},copyFrame{},channel{},level{},pitch{},phase{},frames{};
+  HWND drawTool{},drawStamp{},bakeMode{},bakeCapture{},bakeNote{},bakeTime{},bakeFrames{},bakeLevel{},bakePhase{},bank{},list{},sample{},frame{},slot{},drawFrames{},drawResolution{},copyFrame{},channel{},level{},pitch{},phase{},frames{};
   struct Child{HWND window;Rect r;unsigned tabs;bool combo;};
   std::vector<Child> children;
   std::vector<int> listIds;
@@ -492,6 +493,7 @@ private:
 
   // ------------------------------------------------------------- EDIT (draw)
   bool drawReady=false,drawEditable=false,drawCopySupported=true,drawing=false;
+  draw::Tool tool=draw::Tool::Pencil;std::vector<draw::Point>strokePath;
   draw::Frame drawn{},beforeStroke{};draw::History history;
   int drawnIndex=0,lastPoint=0;double lastAmplitude=0;uint64_t drawnRevision=0;const table::Table*drawContext=nullptr;
   struct DrawPublication{table::Document doc;int slot=0,vco=0;uint64_t revision=0;bool copy=false;};
@@ -608,7 +610,10 @@ public:
       EnableWindow(child(L"BUTTON",L"AUDITION",IdAudition,cell(8,4,Command1Y),B),FALSE);
       child(L"BUTTON",L"EXPORT WAV...",IdExport,cell(0,4,Command2Y),B);EnableWindow(child(L"BUTTON",L"RENAME",IdRename,cell(4,4,Command2Y),B),FALSE);child(L"BUTTON",L"CLEAR SLOT",IdClear,cell(8,4,Command2Y),B);
       // EDIT
-      drawFrames=child(L"COMBOBOX",L"",IdDrawFrames,cell(0,4,ToolsY),E);drawResolution=child(L"COMBOBOX",L"",IdPoints,cell(4,4,ToolsY),E);add(drawResolution,{L"POINTS: 32",L"POINTS: 64",L"POINTS: 128",L"POINTS: 256"},3);
+      drawTool=child(L"COMBOBOX",L"",IdTool,cell(0,2,ToolsY),E);add(drawTool,{L"TOOL: PENCIL",L"TOOL: LINE",L"TOOL: CURVE",L"TOOL: SMOOTH"});
+      drawStamp=child(L"COMBOBOX",L"",IdStamp,cell(2,2,ToolsY),E);add(drawStamp,{L"STAMP...",L"STAMP: SINE",L"STAMP: TRIANGLE",L"STAMP: SAW",L"STAMP: SQUARE",L"STAMP: PULSE",L"STAMP: NOISE"});
+      drawResolution=child(L"COMBOBOX",L"",IdPoints,cell(4,2,ToolsY),E);add(drawResolution,{L"POINTS: 32",L"POINTS: 64",L"POINTS: 128",L"POINTS: 256"},3);
+      drawFrames=child(L"COMBOBOX",L"",IdDrawFrames,cell(6,2,ToolsY),E);
       child(L"BUTTON",L"UNDO",IdUndo,cell(8,2,ToolsY),E);child(L"BUTTON",L"REDO",IdRedo,cell(10,2,ToolsY),E);
       const wchar_t*transforms[]={L"NORMALIZE",L"DC REMOVE",L"INVERT",L"REVERSE",L"ROTATE +1",L"CLEAR"};for(int i=0;i<6;++i)child(L"BUTTON",transforms[i],IdTransform+i,cell(2*i,2,Command1Y),E);
       child(L"BUTTON",L"PREVIOUS FRAME",IdPreviousFrame,cell(0,4,Command2Y),E);child(L"BUTTON",L"NEXT FRAME",IdNextFrame,cell(4,4,Command2Y),E);copyFrame=child(L"BUTTON",L"COPY FRAME TO USER",IdCopyFrame,cell(8,4,Command2Y),E);

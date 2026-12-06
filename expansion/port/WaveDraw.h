@@ -14,7 +14,7 @@
     drawCopySupported=!t||t->rootBin==1;
     drawnRevision=owner.readAssetsRevision?owner.readAssetsRevision():0;
     SendMessageW(drawFrames,CB_RESETCONTENT,0,0);int count=t?t->frames:1;drawnIndex=std::clamp(drawnIndex,0,count-1);
-    for(int f=0;f<count;++f){auto label=L"FRAME: "+std::to_wstring(f+1)+L" / "+std::to_wstring(count);SendMessageW(drawFrames,CB_ADDSTRING,0,LPARAM(label.c_str()));}
+    for(int f=0;f<count;++f){auto label=L"FRAME "+std::to_wstring(f+1)+L"/"+std::to_wstring(count);SendMessageW(drawFrames,CB_ADDSTRING,0,LPARAM(label.c_str()));}
     SendMessageW(drawFrames,CB_SETCURSEL,drawnIndex,0);
     if(!keepHistory){
       drawn={};if(t)drawn=draw::fromSamples(t->pcm.data()+size_t(drawnIndex)*t->length,t->length,256);
@@ -24,7 +24,7 @@
       history.reset(drawn);}
     SendMessageW(drawResolution,CB_SETCURSEL,drawn.length==32?0:drawn.length==64?1:drawn.length==128?2:3,0);
     EnableWindow(GetDlgItem(window,IdUndo),drawEditable&&history.canUndo());EnableWindow(GetDlgItem(window,IdRedo),drawEditable&&history.canRedo());
-    for(int id=IdTransform;id<IdTransform+6;++id)EnableWindow(GetDlgItem(window,id),drawEditable);
+    for(int id=IdTransform;id<IdTransform+6;++id)EnableWindow(GetDlgItem(window,id),drawEditable);EnableWindow(drawTool,drawEditable);EnableWindow(drawStamp,drawEditable);
     EnableWindow(drawResolution,drawReady);EnableWindow(drawFrames,drawReady);EnableWindow(copyFrame,drawCopySupported);
     EnableWindow(GetDlgItem(window,IdPreviousFrame),drawReady&&drawnIndex>0);EnableWindow(GetDlgItem(window,IdNextFrame),drawReady&&drawnIndex+1<count);
     SetWindowTextW(copyFrame,t?L"COPY FRAME TO USER":L"NEW USER FRAME");
@@ -80,13 +80,18 @@
   int logical(int v)const{return int(std::lround(double(v)*96/dpi));}
   void drawPoint(int x,int y){
     int index=programmerGrid::pointAt(logical(x),drawn.length);double amplitude=programmerGrid::levelAt(logical(y));
-    draw::stroke(drawn,lastPoint,lastAmplitude,index,amplitude);lastPoint=index;lastAmplitude=amplitude;
+    switch(tool){
+    case draw::Tool::Pencil:draw::stroke(drawn,lastPoint,lastAmplitude,index,amplitude);lastPoint=index;lastAmplitude=amplitude;break;
+    case draw::Tool::Line:drawn=draw::line(beforeStroke,strokePath.front(),{index,amplitude});break;
+    case draw::Tool::Curve:strokePath.push_back({index,amplitude});drawn=draw::curve(beforeStroke,strokePath);break;
+    case draw::Tool::Smooth:draw::smooth(drawn,index);break;}
     RECT r=win(zr(programmerGrid::canvas()));InvalidateRect(window,&r,FALSE);
   }
   bool strokeStart(int x,int y){
     if(!drawEditable||preparing()||!inPlot(x,y))return false;
     if(owner.readAssetsRevision&&owner.readAssetsRevision()!=drawnRevision){reloadDraw();return true;}
     beforeStroke=drawn;drawing=true;lastPoint=programmerGrid::pointAt(logical(x),drawn.length);lastAmplitude=programmerGrid::levelAt(logical(y));
+    strokePath.assign(1,{lastPoint,lastAmplitude});
     drawPoint(x,y);SetCapture(window);return true;
   }
   void strokeEnd(int x,int y){
@@ -100,6 +105,11 @@
       int choice=int(SendMessageW(drawResolution,CB_GETCURSEL,0,0));
       if(choice>=0&&choice<4){rememberBefore(drawn);drawn=draw::resized(drawn,32<<choice);if(drawEditable){if(!publishDraw(false))restoreBefore();}else reloadDraw(true);}return;}
     if(id==IdCopyFrame){rememberBefore(drawn);publishDraw(true);return;}
+    if(id==IdTool&&code==CBN_SELENDOK){tool=draw::Tool(std::clamp(int(SendMessageW(drawTool,CB_GETCURSEL,0,0)),0,3));return;}
+    if(id==IdStamp&&code==CBN_SELENDOK){int k=int(SendMessageW(drawStamp,CB_GETCURSEL,0,0));SendMessageW(drawStamp,CB_SETCURSEL,0,0);
+      if(k<1||k>6||preparing()||!drawEditable)return;
+      rememberBefore(drawn);drawn=draw::stamp(draw::Stamp(k-1),drawn.length);
+      if(!publishDraw(false)){restoreBefore();InvalidateRect(window,nullptr,FALSE);}return;}
     if(id>=IdTransform&&id<=IdRedo&&!preparing()&&drawEditable){
       rememberBefore(drawn);bool changed=true;
       if(id==IdUndo)changed=history.undo(drawn);else if(id==IdRedo)changed=history.redo(drawn);else draw::transform(drawn,draw::Transform(id-IdTransform));
