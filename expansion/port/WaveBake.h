@@ -27,6 +27,7 @@ struct BakeOptions {
   LevelMode level=LevelMode::Source;
   PhaseMode phase=PhaseMode::Align;
   CapturePoint capture=CapturePoint::Output; // OSC/FILTER/AMP need the engine's capture tap
+  bool freeze=false;        // FREEZE (§5.2): hold all modulation at each frame time, settle, then capture
   // Optional automation (MORPH SWEEP): called every 16 samples with the time from note on
   // (negative during the preroll). It may only call engine.set.
   std::function<void(Engine&,double)> automate;
@@ -83,6 +84,12 @@ template<class E> float capture(E&engine,CapturePoint point,void*tap){
   (void)point;(void)tap;return .5f*(engine.outputLeft()+engine.outputRight());}
 template<class E> void attach(E&engine,typename TapType<E>::type&tap,bool on){
   if constexpr(HasTap<E>::value)engine.capture=on?&tap:nullptr;else{(void)engine;(void)tap;(void)on;}}
+// Engines with the offline FREEZE flag.
+template<class E,class=void> struct HasFreeze:std::false_type{};
+template<class E> struct HasFreeze<E,std::void_t<decltype(std::declval<E&>().freeze)>>:std::true_type{};
+constexpr bool freezeAvailable=HasFreeze<Engine>::value;
+template<class E> void setFreeze(E&engine,bool on){if constexpr(HasFreeze<E>::value)engine.freeze=on;else{(void)engine;(void)on;}}
+template<class E> void expandedPath(E&engine){if constexpr(HasFreeze<E>::value)engine.useExpandedPath();else (void)engine;}
 inline bool performance(int id){return id==30||id==31||id==AllNotesOff||id==AllSoundsOff||id==Pressure||id==Sustain||id==Sostenuto;}
 }
 
@@ -108,7 +115,52 @@ inline std::vector<float> renderPatch(const State&patch,const Document&users,int
   return mono;
 }
 
+// FREEZE: play the note once; at each frame time copy the private engine, hold
+// every envelope, LFO and glide in the copy, let it settle (at least 30 ms and
+// 8 cycles), then take 4 cycles and resynthesize one frame. Frames are aligned
+// in turn. A frame whose last two cycles differ (periodicity error > 1e-3)
+// counts as rough. Fast LFOs and resonant filters give clean frames this way.
+inline Baked bakeFrozen(const State&patch,const Document&users,const BakeOptions&o,const ResynthControl&control={}){
+  if(!bake::freezeAvailable)throw std::runtime_error("This build has no FREEZE");
+  if(o.note<21||o.note>96)throw std::runtime_error("Bake note must be A0-C7");
+  if(!(o.seconds>o.start)||o.seconds>30)throw std::runtime_error("Bake time must be 0-30 s with start before end");
+  if(o.capture!=CapturePoint::Output&&!bake::tapAvailable)throw std::runtime_error("This build has no OSC/FILTER/AMP capture; use OUTPUT");
+  using convert::Complex;const int F=std::clamp(o.frames,1,analyze::MaxFrames),M=o.length,H=M/2-1;const double rate=o.rate,hz=440*std::exp2((o.note-69)/12.);
+  // The engine is not copyable (voice pointers), so each frame replays the note up to its time.
+  auto start=[&]{auto e=std::make_unique<Engine>();e->state=patch;e->setAssets(&factoryBank(),&users,0);e->reset(rate);bake::expandedPath(*e);
+    for(int i=0;i<Count;++i)if(!bake::performance(i))e->set(i,patch[i]);
+    for(size_t i=0,n=size_t(.05*rate);i<n;++i)e->next();e->note(o.note,true,o.velocity);return e;};
+  const size_t settle=size_t(std::max(.03,8/hz)*rate),take=size_t(std::max(.4*rate,std::ceil(16*rate/hz)+8));double span=(o.seconds-o.start)/F;
+  std::vector<std::vector<Complex>>frames;frames.reserve(size_t(F));Baked b;double peak=0;int rough=0;
+  [[maybe_unused]] bake::TapType<Engine>::type tap{};
+  for(int f=0;f<F;++f){
+    if(control.progress)control.progress->store(float(f)/float(F),std::memory_order_relaxed);
+    auto held=start();size_t at=size_t((o.start+(f+.5)*span)*rate);
+    for(size_t i=0;i<at;++i){if((i&16383)==0&&control.cancel&&control.cancel->load(std::memory_order_relaxed))throw std::runtime_error("Cancelled");
+      held->next();peak=std::max(peak,double(std::abs(.5f*(held->outputLeft()+held->outputRight()))));}
+    bake::setFreeze(*held,true);bake::attach(*held,tap,o.capture!=CapturePoint::Output);
+    std::vector<float>x(settle+take);for(auto&v:x){tap={};held->next();v=bake::capture(*held,o.capture,&tap);peak=std::max(peak,double(std::abs(v)));}
+    // Periodicity: the last two cycles at the note's period.
+    size_t per=size_t(std::lround(rate/hz));double e=0,ref=0;for(size_t i=x.size()-per;i<x.size();++i){double d=x[i]-x[i-per];e+=d*d;ref+=double(x[i])*x[i];}
+    // Frames below -60 dBFS RMS (a closed filter) only hold ringing residue; they are not counted.
+    if(ref>per*1e-6&&e/ref>1e-3)++rough;
+    std::vector<float>cycles(x.end()-ptrdiff_t(take),x.end());ResynthOptions r;r.frames=1;r.length=M;r.average=4;r.removeDC=o.removeDC;r.pitch=PitchMode::Lock;r.lockHz=0;r.regionStart=0;r.regionEnd=double(take)/rate;
+    Resynthesized c=resynthesize(cycles,rate,r,control);
+    std::vector<Complex>X(c.samples.begin(),c.samples.end());convert::fft(X,false);
+    if(!frames.empty())resynth::rotate(X,M,H,resynth::alignment(X,frames.back(),M,H));frames.push_back(std::move(X));}
+  if(!(peak>1e-6))throw std::runtime_error("The patch is silent at this note (check the amp envelope, VCA and volume)");
+  std::vector<float>out;out.reserve(size_t(F)*size_t(M));float top=0;
+  for(auto&X:frames){X[size_t(M/2)]=0;X[0]=o.removeDC?0:X[0].real();for(int k=1;k<M/2;++k)X[size_t(M-k)]=std::conj(X[size_t(k)]);convert::fft(X,true);
+    for(int i=0;i<M;++i){float v=float(X[size_t(i)].real());out.push_back(v);top=std::max(top,std::abs(v));}}
+  if(o.level==LevelMode::Flatten||top>1){float g=top>0?.98f/top:1.f;if(top>1||o.level==LevelMode::Flatten){b.gain=g;b.peakFitted=top>1;for(auto&v:out)v*=g;}}
+  b.samples=std::move(out);b.length=M;b.frames=F;b.resampled=true;b.regionStart=o.start;b.regionEnd=o.seconds;b.medianHz=hz;b.outputPeakDb=20*std::log10(peak);b.roughFrames=rough;
+  b.note=resynth::noteName(hz)+" - FROZEN";b.bakeNote=resynth::noteName(hz)+" PLAYED, FROZEN PER FRAME";
+  b.details=std::to_string(F)+" frames x "+std::to_string(M)+" samples, modulation held at each frame time";
+  if(rough)b.details+="; "+std::to_string(rough)+" frame"+(rough==1?" does":"s do")+" not settle to a repeating cycle (noise, unison drift or feedback)";
+  return b;
+}
 inline Baked bakePatch(const State&patch,const Document&users,const BakeOptions&o,const ResynthControl&control={}){
+  if(o.freeze)return bakeFrozen(patch,users,o,control);
   if(!(o.seconds>o.start)||o.seconds>30)throw std::runtime_error("Bake time must be 0-30 s with start before end");
   double peak=0;auto mono=renderPatch(patch,users,o.note,o.velocity,o.seconds,o.rate,o.capture,control,&peak,o.automate);
   ResynthOptions r;r.frames=o.frames;r.length=o.length;r.removeDC=o.removeDC;r.level=o.level;r.regionStart=o.start;r.regionEnd=o.seconds;r.phase=o.phase;
