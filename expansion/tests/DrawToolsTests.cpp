@@ -37,4 +37,10 @@ int main(){
    auto lp2=lp;shape(lp2,Shape::LowPass);int j2=0;for(int i=1;i<256;++i)j2=std::max(j2,std::abs(int(lp2.points[size_t(i)])-int(lp2.points[size_t(i-1)])));
    CHECK(jumps<60&&j2<jumps&&lp.points[64]>80,"low-pass softens edges, again further "<<jumps<<" "<<j2<<" body "<<int(lp.points[64]));
    auto lps=s;shape(lps,Shape::LowPass);int diff=0;for(int i=0;i<64;++i)diff=std::max(diff,int(std::abs(lps.points[size_t(i)]-s.points[size_t(i)]*(1/(1+1/16.)))+.5));CHECK(diff<=1,"low-pass keeps a sine shape (fundamental 6% down) "<<diff);}
+  // Harmonics.
+  {auto s=stamp(Stamp::Sine,64);auto X=spectrum(s);CHECK(std::abs(std::abs(X[1])-127./128)<.01&&std::abs(X[2])<.01,"sine reads one bar at full scale");
+   setHarmonic(X,3,.3);auto f=fromSpectrum(X,64);auto Y=spectrum(f);CHECK(std::abs(std::abs(Y[3])-.3)<.01&&std::abs(std::abs(Y[1])-127./128)<.01,"raise 3rd keeps the 1st");
+   CHECK(std::abs(std::arg(Y[3])+1.5707963)<.05,"new partial in sine phase");
+   auto sq=stamp(Stamp::Square,128);auto Q=spectrum(sq);double ph=std::arg(Q[5]);setHarmonic(Q,5,.05);auto g=spectrum(fromSpectrum(Q,128));CHECK(std::abs(std::arg(g[5])-ph)<.05,"edit keeps phase");
+   setHarmonic(Q,1,0);auto h=spectrum(fromSpectrum(Q,128));CHECK(std::abs(h[1])<.01,"remove fundamental");CHECK(harmonicBars(32)==16&&harmonicBars(256)==32,"bar count");}
   std::cout<<"PASS DrawTools "<<passes<<" passed, "<<fails<<" failed\n";return fails;}

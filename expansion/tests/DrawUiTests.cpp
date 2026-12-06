@@ -74,7 +74,16 @@ int main(int argc,char**argv){try{
    SendMessageW(toolBox,CB_SETCURSEL,1,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(28,CBN_SELENDOK),LPARAM(toolBox));check(SendMessageW(toolBox,CB_GETCURSEL,0,0)==1,"TOOL: LINE selected");
    SendMessageW(toolBox,CB_SETCURSEL,0,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(28,CBN_SELENDOK),LPARAM(toolBox));
    before=publications;SendMessageW(window,WM_COMMAND,93,0);pumpUntil([&]{return IsWindowEnabled(GetDlgItem(window,13))!=FALSE;});
-   check(publications==before+1,"CRUSH did not publish");}
+   check(publications==before+1,"CRUSH did not publish");
+   // HARMONICS: a press on bar 2 at half height sets the 2nd partial to 0.5 and keeps the 1st.
+   SendMessageW(toolBox,CB_SETCURSEL,4,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(28,CBN_SELENDOK),LPARAM(toolBox));
+   before=publications;SendMessageW(window,WM_COMMAND,35,0);pumpUntil([&]{return IsWindowEnabled(GetDlgItem(window,13))!=FALSE;});   // CLEAR first: no clipping
+   before=publications;int bars=std::min(32,int(assets.draw->slots[1].frames[0].length)/2),bx=24+int(1.5*640/bars),by=108+248-124;
+   SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(bx,by));SendMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(bx,by));
+   pumpUntil([&]{return IsWindowEnabled(GetDlgItem(window,13))!=FALSE;});check(publications==before+1,"HARMONICS did not publish");
+   {const auto&h=assets.slots[1]->playback.pcm;int L=assets.slots[1]->playback.length;double re=0,im=0;for(int i=0;i<L;++i){re+=h[size_t(i)]*std::cos(2*Pi*2*i/L);im+=h[size_t(i)]*std::sin(2*Pi*2*i/L);}
+    double a2=2*std::hypot(re,im)/L;static char m2[64];snprintf(m2,64,"HARMONICS 2nd partial %.3f pubs %d",a2,publications-before);check(a2>.4&&a2<.55,m2);}
+   SendMessageW(toolBox,CB_SETCURSEL,0,0);SendMessageW(window,WM_COMMAND,MAKEWPARAM(28,CBN_SELENDOK),LPARAM(toolBox));}
   // A project/import arriving during preparation wins; no stale edit publishes.
   state[oscParam(0,0)]=1;SendMessageW(bank,CB_SETCURSEL,std::size(table::FamilyNames),0);
   SendMessageW(window,WM_COMMAND,MAKEWPARAM(2,CBN_SELCHANGE),LPARAM(bank));

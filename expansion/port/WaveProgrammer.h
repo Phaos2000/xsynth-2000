@@ -467,6 +467,12 @@ private:
   void paintEdit(HDC dc){
     const auto&s=style();if(!drawReady){text(dc,programmerGrid::plot(),L"NO TABLE SELECTED",mix(s.fieldFace,s.readoutText,.6),DT_CENTER);return;}
     Rect p=zr(programmerGrid::plot());HGDIOBJ old=SelectObject(dc,gridPen);int n=drawn.length;
+    if(tool==draw::Tool::Harmonics){                                   // bars for partials 1..K, linear peak amplitude, bottom-up
+      auto X=draw::spectrum(drawn);int K=draw::harmonicBars(n);HBRUSH b=HBRUSH(GetStockObject(DC_BRUSH));int gap=z(2);
+      for(int k=1;k<=K;++k){int x0=p.x+(k-1)*p.w/K,x1=p.x+k*p.w/K;MoveToEx(dc,x1-1,p.y,nullptr);LineTo(dc,x1-1,p.y+p.h);
+        int h=int(std::lround(std::min(1.,std::abs(X[size_t(k)]))*(p.h-1)));if(!h)continue;
+        SetDCBrushColor(dc,ref(drawEditable?s.activePrimary:mix(s.fieldFace,s.readoutText,.6)));RECT r{x0+gap,p.y+p.h-h,x1-1-gap,p.y+p.h};FillRect(dc,&r,b);}
+      SelectObject(dc,old);return;}
     for(int i=0;i<=n;++i){if(n>64&&i%(n/64))continue;int x=i==n?p.x+p.w-1:z(programmerGrid::pointX(i,n));MoveToEx(dc,x,p.y,nullptr);LineTo(dc,x,p.y+p.h);}
     SelectObject(dc,zeroPen);int mid=z(programmerGrid::levelY(0));MoveToEx(dc,p.x,mid,nullptr);LineTo(dc,p.x+p.w,mid);
     std::vector<POINT>pts(size_t(n)+1);for(int i=0;i<=n;++i)pts[size_t(i)]={i==n?p.x+p.w-1:z(programmerGrid::pointX(i,n)),z(programmerGrid::levelY(drawn.points[size_t(i%n)]/128.))};
@@ -493,7 +499,7 @@ private:
 
   // ------------------------------------------------------------- EDIT (draw)
   bool drawReady=false,drawEditable=false,drawCopySupported=true,drawing=false;
-  draw::Tool tool=draw::Tool::Pencil;std::vector<draw::Point>strokePath;
+  draw::Tool tool=draw::Tool::Pencil;std::vector<draw::Point>strokePath;draw::Spectrum strokeSpectrum;
   draw::Frame drawn{},beforeStroke{};draw::History history;
   int drawnIndex=0,lastPoint=0;double lastAmplitude=0;uint64_t drawnRevision=0;const table::Table*drawContext=nullptr;
   struct DrawPublication{table::Document doc;int slot=0,vco=0;uint64_t revision=0;bool copy=false;};
@@ -610,7 +616,7 @@ public:
       EnableWindow(child(L"BUTTON",L"AUDITION",IdAudition,cell(8,4,Command1Y),B),FALSE);
       child(L"BUTTON",L"EXPORT WAV...",IdExport,cell(0,4,Command2Y),B);EnableWindow(child(L"BUTTON",L"RENAME",IdRename,cell(4,4,Command2Y),B),FALSE);child(L"BUTTON",L"CLEAR SLOT",IdClear,cell(8,4,Command2Y),B);
       // EDIT
-      drawTool=child(L"COMBOBOX",L"",IdTool,cell(0,2,ToolsY),E);add(drawTool,{L"TOOL: PENCIL",L"TOOL: LINE",L"TOOL: CURVE",L"TOOL: SMOOTH"});
+      drawTool=child(L"COMBOBOX",L"",IdTool,cell(0,2,ToolsY),E);add(drawTool,{L"TOOL: PENCIL",L"TOOL: LINE",L"TOOL: CURVE",L"TOOL: SMOOTH",L"TOOL: HARMONICS"});
       drawStamp=child(L"COMBOBOX",L"",IdStamp,cell(2,2,ToolsY),E);add(drawStamp,{L"STAMP...",L"STAMP: SINE",L"STAMP: TRIANGLE",L"STAMP: SAW",L"STAMP: SQUARE",L"STAMP: PULSE",L"STAMP: NOISE"});
       drawResolution=child(L"COMBOBOX",L"",IdPoints,cell(4,2,ToolsY),E);add(drawResolution,{L"POINTS: 32",L"POINTS: 64",L"POINTS: 128",L"POINTS: 256"},3);
       drawFrames=child(L"COMBOBOX",L"",IdDrawFrames,cell(6,2,ToolsY),E);

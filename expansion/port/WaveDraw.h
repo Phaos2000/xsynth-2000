@@ -28,7 +28,8 @@
     EnableWindow(drawResolution,drawReady);EnableWindow(drawFrames,drawReady);EnableWindow(copyFrame,drawCopySupported);
     EnableWindow(GetDlgItem(window,IdPreviousFrame),drawReady&&drawnIndex>0);EnableWindow(GetDlgItem(window,IdNextFrame),drawReady&&drawnIndex+1<count);
     SetWindowTextW(copyFrame,t?L"COPY TO USER":L"NEW FRAME");
-    char text[256];std::snprintf(text,sizeof text,"%s | FRAME %d / %d | %d POINTS | %s",drawEditable?"DRAW USER":"READ ONLY",drawnIndex+1,count,drawn.length,drawEditable?"APPLIED WHEN THE STROKE ENDS":"COPY TO A USER SLOT TO DRAW");
+    char text[256];std::snprintf(text,sizeof text,"%s | FRAME %d / %d | %s | %s",drawEditable?"DRAW USER":"READ ONLY",drawnIndex+1,count,
+      tool==draw::Tool::Harmonics?(std::string("HARMONICS 1-")+std::to_string(draw::harmonicBars(drawn.length))).c_str():(std::to_string(drawn.length)+" POINTS").c_str(),drawEditable?"APPLIED WHEN THE STROKE ENDS":"COPY TO A USER SLOT TO DRAW");
     setStatus(drawCopySupported?text:"MULTI-CYCLE ROM FRAME | COPY UNAVAILABLE");InvalidateRect(window,nullptr,FALSE);
   }
   // Returns true when a publication job was started.
@@ -84,7 +85,14 @@
     case draw::Tool::Pencil:draw::stroke(drawn,lastPoint,lastAmplitude,index,amplitude);lastPoint=index;lastAmplitude=amplitude;break;
     case draw::Tool::Line:drawn=draw::line(beforeStroke,strokePath.front(),{index,amplitude});break;
     case draw::Tool::Curve:strokePath.push_back({index,amplitude});drawn=draw::curve(beforeStroke,strokePath);break;
-    case draw::Tool::Smooth:draw::smooth(drawn,index);break;}
+    case draw::Tool::Smooth:draw::smooth(drawn,index);break;
+    case draw::Tool::Harmonics:{auto p=programmerGrid::plot();int K=draw::harmonicBars(drawn.length),lx=logical(x);
+      int bar=std::clamp(1+(lx-p.x)*K/p.w,1,K);double amp=std::clamp(double(p.y+p.h-logical(y))/p.h,0.,1.);
+      int from=lastPoint<1?bar:lastPoint;for(int k=std::min(from,bar);k<=std::max(from,bar);++k){double t=from==bar?1.:double(k-from)/(bar-from);draw::setHarmonic(strokeSpectrum,k,lastAmplitude+(amp-lastAmplitude)*t);}
+      lastPoint=bar;lastAmplitude=amp;drawn=draw::fromSpectrum(strokeSpectrum,drawn.length);
+      double peak=draw::spectrumPeak(strokeSpectrum,drawn.length);wchar_t t[128];
+      if(peak>1)swprintf_s(t,L"HARMONIC %d: %.0f%%  |  CLIPS (PEAK %.2f): LOWER A BAR OR NORMALIZE",bar,amp*100,peak);else swprintf_s(t,L"HARMONIC %d: %.0f%%",bar,amp*100);
+      setStatus(t,peak>1);break;}}
     RECT r=win(zr(programmerGrid::canvas()));InvalidateRect(window,&r,FALSE);
   }
   bool strokeStart(int x,int y){
@@ -92,6 +100,7 @@
     if(owner.readAssetsRevision&&owner.readAssetsRevision()!=drawnRevision){reloadDraw();return true;}
     beforeStroke=drawn;drawing=true;lastPoint=programmerGrid::pointAt(logical(x),drawn.length);lastAmplitude=programmerGrid::levelAt(logical(y));
     strokePath.assign(1,{lastPoint,lastAmplitude});
+    if(tool==draw::Tool::Harmonics){strokeSpectrum=draw::spectrum(drawn);lastPoint=0;}
     drawPoint(x,y);SetCapture(window);return true;
   }
   void strokeEnd(int x,int y){
@@ -107,7 +116,7 @@
     if(id==IdCopyFrame){rememberBefore(drawn);publishDraw(true);return;}
     if(id>=IdShape&&id<IdShape+5&&!preparing()&&drawEditable){rememberBefore(drawn);draw::shape(drawn,draw::Shape(id-IdShape));
       if(!publishDraw(false)){restoreBefore();InvalidateRect(window,nullptr,FALSE);}return;}
-    if(id==IdTool&&code==CBN_SELENDOK){tool=draw::Tool(std::clamp(int(SendMessageW(drawTool,CB_GETCURSEL,0,0)),0,3));return;}
+    if(id==IdTool&&code==CBN_SELENDOK){tool=draw::Tool(std::clamp(int(SendMessageW(drawTool,CB_GETCURSEL,0,0)),0,4));reloadDraw(true);return;}
     if(id==IdStamp&&code==CBN_SELENDOK){int k=int(SendMessageW(drawStamp,CB_GETCURSEL,0,0));SendMessageW(drawStamp,CB_SETCURSEL,0,0);
       if(k<1||k>6||preparing()||!drawEditable)return;
       rememberBefore(drawn);drawn=draw::stamp(draw::Stamp(k-1),drawn.length);

@@ -5,11 +5,12 @@
 #include "DrawFrame.h"
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <vector>
 
 namespace xs::draw {
-enum class Tool {Pencil,Line,Curve,Smooth};
+enum class Tool {Pencil,Line,Curve,Smooth,Harmonics};
 enum class Stamp {Sine,Triangle,Saw,Square,Pulse,Noise};
 struct Point {int index;double level;};
 
@@ -91,5 +92,30 @@ inline void shape(Frame&f,Shape op){
       for(int i=0;i<n;++i)out[size_t(i)]+=g*(re*std::cos(tau*k*i/n)-im*std::sin(tau*k*i/n));}
     v=out;break;}}
   for(int i=0;i<n;++i)f.points[size_t(i)]=quantize(v[size_t(i)]);
+}
+// HARMONICS view (design §4.3): partial k's amplitude is its peak level in the
+// cycle (a full-scale sine reads 1). Editing a bar keeps every partial's phase
+// and the DC; a partial raised from silence starts in sine phase.
+using Spectrum=std::vector<std::complex<double>>;                    // bins 0..n/2, scaled so |X[k]| is peak amplitude
+inline int harmonicBars(int length){return std::min(32,length/2);}
+inline Spectrum spectrum(const Frame&f){
+  const int n=f.length;const double tau=6.283185307179586476925286766559;Spectrum X(static_cast<size_t>(n/2+1));
+  for(int k=0;k<=n/2;++k){std::complex<double>a;for(int i=0;i<n;++i)a+=double(f.points[size_t(i)])/128.*std::polar(1.,-tau*k*i/n);
+    X[size_t(k)]=a*((k==0||2*k==n)?1.:2.)/double(n);}
+  return X;
+}
+inline Frame fromSpectrum(const Spectrum&X,int n){
+  const double tau=6.283185307179586476925286766559;Frame f;f.length=uint16_t(n);
+  for(int i=0;i<n;++i){double v=X[0].real();for(int k=1;k<=n/2;++k)v+=std::real(X[size_t(k)]*std::polar(1.,tau*k*i/n));f.points[size_t(i)]=quantize(v);}
+  return f;
+}
+inline double spectrumPeak(const Spectrum&X,int n){             // before quantize clips it
+  const double tau=6.283185307179586476925286766559;double peak=0;
+  for(int i=0;i<n;++i){double v=X[0].real();for(int k=1;k<=n/2;++k)v+=std::real(X[size_t(k)]*std::polar(1.,tau*k*i/n));peak=std::max(peak,std::abs(v));}
+  return peak;
+}
+inline void setHarmonic(Spectrum&X,int k,double amplitude){
+  if(k<1||k>=int(X.size()))return;amplitude=std::clamp(amplitude,0.,1.);auto&z=X[size_t(k)];
+  z=std::abs(z)>1e-9?z*(amplitude/std::abs(z)):std::polar(amplitude,-1.5707963267948966);   // sine phase
 }
 } // namespace xs::draw
