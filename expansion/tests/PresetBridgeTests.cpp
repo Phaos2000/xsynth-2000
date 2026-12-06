@@ -104,6 +104,29 @@ int main() {
   // Header name menu opens on right-click and closes with Escape.
   bridge.nameMenu(500, 30); check(bridge.active() && bridge.host.menu.isOpen(), "name menu opens");
   bridge.message(WM_KEYDOWN, VK_ESCAPE, 0, r); check(!bridge.active(), "Escape closes the name menu");
+  // MUTATE: sheet opens on the current sound, GENERATE runs on the worker, a tile auditions,
+  // CANCEL restores, KEEP plays the candidate and opens the save sheet noted "Mutated".
+  { namespace L = presets::layout; namespace ms = presets::mutatesheet;
+    ui.state = factory::initState(); ui.state[24] = 1; ui.state[21] = .6; State origin = ui.state;
+    auto click = [&](presets::layout::Rect q) { bridge.message(WM_LBUTTONDOWN, 0, at(q.x + q.w / 2, q.y + q.h / 2), r); };
+    bridge.host.hooks.mutate();
+    check(bridge.host.mode == presets::EditorHost<PresetBridge<FakeUi>::Sound>::Mode::Mutate && bridge.active(), "MUTATE opens the sheet");
+    click(L::mutButton(L::MutGenerate)); check(bridge.mutation.sheet.busy, "GENERATE starts the worker");
+    bridge.message(PresetBridge<FakeUi>::MutateDone, 0, 0, r);
+    check(!bridge.mutation.sheet.busy && bridge.mutation.sheet.ran && !bridge.mutation.sheet.tiles.empty(), "candidates arrive");
+    click(L::mutTile(0)); check(!factory::sameSound(ui.state, origin), "a tile auditions its candidate");
+    click(L::mutButton(L::MutCancel)); check(factory::sameSound(ui.state, origin) && !bridge.active(), "CANCEL restores the source");
+    bridge.host.hooks.mutate(); click(L::mutButton(L::MutGenerate)); bridge.message(PresetBridge<FakeUi>::MutateDone, 0, 0, r);
+    State kept = *bridge.mutation.candidate(0);
+    click(L::mutTile(0)); click(L::mutButton(L::MutKeepButton));
+    check(factory::sameSound(ui.state, kept) && bridge.host.mode == presets::EditorHost<PresetBridge<FakeUi>::Sound>::Mode::Save && bridge.host.sheet.meta.notes.find("Mutated (MUTATE") != std::string::npos, "KEEP plays the candidate and opens the save sheet");
+    bridge.message(WM_KEYDOWN, VK_ESCAPE, 0, r);
+    // INTO MORPH B: the source stays, the differences go into snapshot B, the wheel drives it.
+    ui.state = origin; ui.doc = {}; bridge.host.hooks.mutate(); click(L::mutTarget(1)); click(L::mutButton(L::MutGenerate)); bridge.message(PresetBridge<FakeUi>::MutateDone, 0, 0, r);
+    State cand = *bridge.mutation.candidate(0); click(L::mutTile(0)); click(L::mutButton(L::MutKeepButton));
+    int diffs = 0; for (int id = 0; id < Count; ++id) diffs += cand[id] != origin[id] && morph::kind(id) != morph::Kind::Excluded;
+    check(ui.doc.morph && ui.doc.morph->overlays[0].count == diffs && diffs > 0 && ui.state[21] == origin[21] && morph::sourceIndex(ui.state[MorphSource]) == morph::Wheel, "INTO MORPH B writes snapshot B and keeps the source");
+    bridge.message(WM_KEYDOWN, VK_ESCAPE, 0, r); (void)ms::CandidateCount; }
   (void)at;
 
   std::filesystem::remove_all(root, ec);

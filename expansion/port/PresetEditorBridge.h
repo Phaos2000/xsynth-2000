@@ -9,6 +9,13 @@
 #include "PresetFactoryWin.h"
 #include "PresetGdiPainter.h"
 #include "PresetBrowser.h"
+#include "MutateController.h"
+#include "MutateGuard.h"
+#include <atomic>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <thread>
 #include "UiGeometry.h"
 #include <windowsx.h>
 namespace xs {
@@ -18,7 +25,11 @@ public:
   presets::EditorHost<Sound> host;
   uint64_t revision = 0; // bumps on every overlay change; part of Impl::render's cache key
 
+  static constexpr UINT MutateDone = WM_APP + 0x2D; // the worker finished a GENERATE
+  presets::mutatectl::Session<State> mutation;
+
   explicit PresetBridge(Ui &owner) : editor(owner) {}
+  ~PresetBridge() { stopWorker(); }
   // Call once the window exists (Impl::open). Cheap: no folder scan until the browser opens.
   void start() {
     if (started) return; started = true;
@@ -49,7 +60,12 @@ public:
     h.init = [this] { editor.factoryPreset(factory::Init); };
     h.reveal = [](const std::filesystem::path &p) { presets::win::reveal(p); };
     h.remove = [](const std::filesystem::path &p) { presets::win::recycle(p); };
-    // h.mutate / h.moreLikeThis / h.breed: set by the morph hook-up (xs::mutate).
+    host.mutation = &mutation.sheet;
+    h.mutate = [this] { beginMutate(presets::mutatesheet::Mode::Mutate); };
+    h.moreLikeThis = [this](const presets::Entry &e) { int i = host.lib.find(e.meta.id); if (i >= 0) host.audition(i); beginMutate(presets::mutatesheet::Mode::Nearby); };
+    h.breed = [this](const presets::Entry &e) { beginMutate(presets::mutatesheet::Mode::Breed); setPartner(e); };
+    h.partner = [this](const presets::Entry &e) { setPartner(e); };
+    h.mutateEvent = [this](const presets::mutatesheet::Outcome &o) { mutateEvent(o); };
   }
   bool active() const { return host.isOpen() || host.menu.isOpen(); }
 
@@ -68,6 +84,7 @@ public:
 
   // ---- Input: true when the message was consumed (the overlay is modal) ----
   bool message(UINT msg, WPARAM wp, LPARAM lp, LRESULT &result) {
+    if (msg == MutateDone) { result = 0; finishGenerate(); return true; }
     if (!active()) return false;
     result = 0; presets::GdiPainter p(editor.dc, editor.scale); bool redraw = false;
     int x = editor.unscaled(GET_X_LPARAM(lp)), y = editor.unscaled(GET_Y_LPARAM(lp));
@@ -94,6 +111,94 @@ private:
   std::vector<presets::BankSlice> bank;
   presets::win::CharDecoder chars;
   void changed() { ++revision; if (editor.window) InvalidateRect(editor.window, nullptr, FALSE); }
+
+  // ---- MUTATE: the sheet's state lives in `mutation`; generate() runs on a worker thread ----
+  std::optional<State> partnerState;
+  table::Document originDoc;
+  std::thread worker; std::atomic<bool> cancel{false};
+  std::mutex done; std::optional<mutate::Result> result;
+  void beginMutate(presets::mutatesheet::Mode mode) {
+    start(); stopWorker();
+    originDoc = editor.owner->readAssets ? editor.owner->readAssets() : table::Document{};
+    auto *e = host.currentEntry();
+    mutation.begin(editor.owner->read(), e ? e->meta.name : std::string("Init"));
+    mutation.sheet.mode = mode; partnerState.reset(); mutation.sheet.partner.clear();
+    host.openMutate(); SetFocus(editor.window); changed();
+  }
+  void setPartner(const presets::Entry &e) {
+    State s; table::Document doc;
+    if (decodeEntry(e, s, doc)) { partnerState = s; mutation.sheet.partner = e.meta.name; } else { partnerState.reset(); mutation.sheet.partner.clear(); mutation.failed("PARTNER UNREADABLE"); }
+    changed();
+  }
+  void mutateEvent(const presets::mutatesheet::Outcome &o) {
+    using K = presets::mutatesheet::Outcome;
+    switch (o.kind) {
+    case K::Generate: startGenerate(); break;
+    case K::Stop: cancel = true; break;
+    case K::Undo: mutation.undo(); break;
+    case K::Audition: if (auto *c = mutation.audition(o.tile)) apply(*c, originDoc); break;
+    case K::Keep: stopWorker(); keepCandidate(o.tile); break;
+    case K::Cancel: stopWorker(); if (mutation.auditioning()) apply(mutation.origin(), originDoc); break;
+    default: break;
+    }
+    changed();
+  }
+  void startGenerate() {
+    stopWorker();
+    auto &sheet = mutation.sheet;
+    if (sheet.mode == presets::mutatesheet::Mode::Breed && !partnerState) { mutation.failed("PICK A PARTNER"); return; }
+    State base = mutation.origin();
+    if (sheet.mode == presets::mutatesheet::Mode::Random) { // seeds from a factory preset of the chosen category
+      std::vector<const presets::Entry *> pool;
+      for (auto &e : host.lib.entries) if (e.source == presets::Source::Factory && !presets::isLegacy(e) && (sheet.category.empty() || presets::CategoryNames[int(e.meta.category)] == sheet.category)) pool.push_back(&e);
+      if (!pool.empty()) { std::mt19937_64 r(sheet.seed); table::Document d; State s; if (decodeEntry(*pool[size_t(r() % pool.size())], s, d)) base = s; }
+    }
+    auto request = mutation.start(); mutate::GenerateSpec spec; presets::mutatectl::toSpec(request, spec);
+    cancel = false; auto users = originDoc; std::optional<State> partner = partnerState; HWND window = editor.window;
+    worker = std::thread([this, base, users, spec, partner, window]() mutable {
+      if (partner) spec.partner = &*partner;
+      spec.cancel = &cancel;
+      mutate::Result r;
+      try { r = mutate::generate(base, users, spec); } catch (...) { r = {}; r.cancelled = true; }
+      { std::lock_guard<std::mutex> lock(done); result = std::move(r); }
+      if (window) PostMessageW(window, MutateDone, 0, 0);
+    });
+  }
+  void finishGenerate() {
+    if (worker.joinable()) worker.join();
+    std::optional<mutate::Result> r; { std::lock_guard<std::mutex> lock(done); r.swap(result); }
+    if (r) mutation.accept(*r); else mutation.sheet.busy = false;
+    changed();
+  }
+  void stopWorker() {
+    if (worker.joinable()) { cancel = true; worker.join(); }
+    std::lock_guard<std::mutex> lock(done); result.reset(); mutation.sheet.busy = false;
+  }
+  // KEEP: INTO PATCH plays the candidate as the patch; INTO MORPH B keeps the source and writes
+  // the candidate's differences into morph snapshot B, with the wheel driving A > B if MORPH
+  // had no source yet. The save sheet opens next (EditorHost::saveMutation).
+  void keepCandidate(int tile) {
+    const State *c = mutation.candidate(tile); if (!c) return;
+    if (mutation.sheet.target == presets::mutatesheet::Target::Patch) { apply(*c, originDoc); return; }
+    State s = mutation.origin(); table::Document doc = originDoc;
+    morph::Set set = doc.morph ? *doc.morph : morph::Set{};
+    auto &b = set.overlays[0]; b = {};
+    for (int id = 0; id < Count; ++id) if ((*c)[id] != s[id]) b.put(id, (*c)[id]);
+    doc.morph = std::make_shared<const morph::Set>(set);
+    if (morph::sourceIndex(s[MorphSource]) == morph::Off) { s[MorphSource] = double(morph::Wheel) / (morph::SourceCount - 1); s[MorphDepth] = 1; }
+    apply(s, doc);
+  }
+  bool decodeEntry(const presets::Entry &e, State &s, table::Document &doc) {
+    if (presets::isLegacy(e)) { if (e.factoryIndex < 0 || e.factoryIndex >= factory::Count) return false; s = factory::presetState(e.factoryIndex); return true; }
+    if (e.source == presets::Source::Factory) {
+      if (e.factoryIndex < 0 || e.factoryIndex >= int(bank.size())) return false;
+      auto &slice = bank[size_t(e.factoryIndex)]; return decodeDocument(slice.data, slice.size, s, doc);
+    }
+    std::ifstream in(host.absolute(e), std::ios::binary | std::ios::ate); if (!in) return false;
+    auto size = in.tellg(); if (size < 8 || uint64_t(size) > table::MaxStateBytes) return false;
+    std::vector<uint8_t> b(static_cast<size_t>(size)); in.seekg(0);
+    return in.read(reinterpret_cast<char *>(b.data()), std::streamsize(b.size())) && decodeDocument(b.data(), b.size(), s, doc);
+  }
   // Header while the browser is open: the arrows audition through the list.
   bool header(int x, int y) {
     auto in = [&](Bounds b) { return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h; };
@@ -106,21 +211,8 @@ private:
     return editor.applyPatch(s);
   }
   bool load(const presets::Entry &e, const std::filesystem::path &path) {
-    State s; table::Document doc;
-    if (presets::isLegacy(e)) {
-      if (e.factoryIndex < 0 || e.factoryIndex >= factory::Count) return false;
-      s = factory::presetState(e.factoryIndex);
-    } else if (e.source == presets::Source::Factory) {
-      if (e.factoryIndex < 0 || e.factoryIndex >= int(bank.size())) return false;
-      auto &slice = bank[size_t(e.factoryIndex)];
-      if (!decodeDocument(slice.data, slice.size, s, doc)) return false;
-    } else {
-      std::ifstream in(path, std::ios::binary | std::ios::ate); if (!in) return false;
-      auto size = in.tellg(); if (size < 8 || uint64_t(size) > table::MaxStateBytes) return false;
-      std::vector<uint8_t> b(static_cast<size_t>(size)); in.seekg(0);
-      if (!in.read(reinterpret_cast<char *>(b.data()), std::streamsize(b.size())) || !decodeDocument(b.data(), b.size(), s, doc)) return false;
-    }
-    if (!apply(s, doc)) return false;
+    State s; table::Document doc; (void)path;
+    if (!decodeEntry(e, s, doc) || !apply(s, doc)) return false;
     editor.presets.loaded(editor.owner->read(), e.meta.name);
     return true;
   }

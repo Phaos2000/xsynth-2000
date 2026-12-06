@@ -5,6 +5,7 @@
 // and a Painter; PresetEditorWin.h has the Win32 pieces (folder, keys, atomic write).
 #pragma once
 #include "PresetBrowserView.h"
+#include "PresetMutateSheet.h"
 #include "PresetMenus.h"
 #include "ThemedMenu.h"
 #include <filesystem>
@@ -57,10 +58,14 @@ public:
     std::function<void(const std::string &)> storeSettings;         // favourites/recent/author/folder JSON
     std::function<void(const ScanCache &)> storeIndex;              // scan index after a reload
     std::function<void()> importFile, importDssi, exportFile, init, mutate;
-    std::function<void(const Entry &)> moreLikeThis, breed;         // morph thread (xs::mutate)
+    std::function<void(const Entry &)> moreLikeThis, breed;         // open the MUTATE sheet (NEARBY / BREED)
+    // MUTATE sheet events the host does not handle itself: Generate, Stop, Undo, Audition,
+    // Keep (apply the candidate before the save sheet opens), Cancel (restore the origin).
+    std::function<void(const mutatesheet::Outcome &)> mutateEvent;
+    std::function<void(const Entry &)> partner;                     // BREED partner picked
     std::function<void(const std::filesystem::path &)> reveal, remove;
   };
-  enum class Mode { Closed, Browser, Save };
+  enum class Mode { Closed, Browser, Save, Mutate };
 
   Hooks hooks;
   Library lib;
@@ -71,6 +76,7 @@ public:
   menu::MenuState menu;
   Mode mode = Mode::Closed;
   int current = -1;            // entry whose sound is loaded (-1: none / edited from init)
+  mutatesheet::State *mutation = nullptr; // the MUTATE sheet's state (owned by the editor side)
 
   // Rebuilds the entry list (factory + user folder) and keeps `current` by id.
   void reload() {
@@ -131,11 +137,27 @@ public:
   }
   void closeSave() { mode = before ? Mode::Browser : Mode::Closed; menu.close(); }
 
+  // ---- MUTATE sheet (state and engine on the editor side; see mutateEvent) ----
+  void openMutate() { if (!mutation) return; menu.close(); if (lib.entries.empty()) reload(); mode = Mode::Mutate; }
+  void closeMutate() { mode = before ? Mode::Browser : Mode::Closed; menu.close(); }
+  // After KEEP applied a candidate: the save sheet, based on the source, noted as mutated.
+  void saveMutation(const std::string &note) {
+    auto *e = currentEntry(); int was = current;
+    openSave(true);
+    if (mode == Mode::Save) {
+      if (!sheet.meta.notes.empty()) sheet.meta.notes += "\n";
+      sheet.meta.notes += note;
+      if (e) sheet.meta.name = mutatedName(e->meta.name);
+    }
+    current = was;
+  }
+
   // ---- Input (native 992x568 window coordinates). Each returns true when a redraw is needed. ----
   bool mouseDown(Painter &p, int x, int y, bool doubleClick = false) {
     if (menu.isOpen()) return menuResult(p, menu.click(p, x, y));
     if (mode == Mode::Browser) return browserOutcome(p, browserClick(browser, lib, x, y, doubleClick), x, y);
     if (mode == Mode::Save) return sheetOutcome(p, sheetClick(sheet, x, y));
+    if (mode == Mode::Mutate && mutation) return mutateOutcome(p, mutatesheet::click(*mutation, x, y, doubleClick));
     return false;
   }
   bool rightClick(Painter &p, int x, int y) {
@@ -154,6 +176,7 @@ public:
     }
     if (mode == Mode::Browser) return browserOutcome(p, browserKey(browser, lib, k, ch), 0, 0);
     if (mode == Mode::Save) return sheetOutcome(p, sheetKey(sheet, p, k, ch));
+    if (mode == Mode::Mutate && mutation) return mutateOutcome(p, mutatesheet::key(*mutation, k, ch));
     return false;
   }
   // Right-click (or click on the ▾) on the header preset name.
@@ -164,13 +187,41 @@ public:
 
   void draw(Painter &p, const Palette &c) {
     if (mode == Mode::Browser) drawBrowser(p, c, lib, browser);
+    if (mode == Mode::Mutate && mutation) { if (before) drawBrowser(p, c, lib, browser); mutatesheet::draw(p, c, *mutation); }
     if (mode == Mode::Save) { if (before) drawBrowser(p, c, lib, browser); drawSaveSheet(p, c, sheet); }
     if (menu.isOpen()) menu::drawMenu(p, c, menu);
   }
 
 private:
-  enum class MenuOwner { Row, Name, Category, Folder };
-  enum : int { CategoryCommand = 1000, FolderCommand = 2000 };
+  enum class MenuOwner { Row, Name, Category, Folder, Partner, RandomCategory };
+  enum : int { CategoryCommand = 1000, FolderCommand = 2000, PartnerCommand = 3000, RandomCommand = 6000 };
+  std::vector<int> partnerEntries; // PARTNER menu rows -> entries
+  static std::string mutatedName(const std::string &name) { // "Name m" within the name limit
+    std::string base = name; while (utf8Length(base) + 2 > MaxNameChars) popCodePoint(base);
+    return base + " m";
+  }
+  bool mutateOutcome(Painter &p, const mutatesheet::Outcome &o) {
+    using mutatesheet::Outcome; using menu::MenuItem;
+    switch (o.kind) {
+    case Outcome::None: return false;
+    case Outcome::Redraw: return true;
+    case Outcome::PartnerMenu: { // up to 24 presets from the browser's current list, sorted as shown
+      menu::Menu m; partnerEntries.clear();
+      if (browser.list.empty()) browser.refresh(lib);
+      for (int index : browser.list) { if (int(partnerEntries.size()) == 24) break; if (index == current) continue; partnerEntries.push_back(index); m.push_back(MenuItem::radio(lib.entries[size_t(index)].meta.name, PartnerCommand + int(partnerEntries.size()) - 1, lib.entries[size_t(index)].meta.name == mutation->partner)); }
+      if (m.empty()) m.push_back(MenuItem::action("No presets in the browser list", 0).disabled());
+      menuOwner = MenuOwner::Partner; menu.open(p, m, layout::MutOption.x, layout::MutOption.b()); return true;
+    }
+    case Outcome::CategoryMenu: {
+      menu::Menu m{MenuItem::radio("Any", RandomCommand - 1, mutation->category.empty())};
+      for (int i = 0; i < int(Category::Count); ++i) m.push_back(MenuItem::radio(CategoryNames[i], RandomCommand + i, mutation->category == CategoryNames[i]));
+      menuOwner = MenuOwner::RandomCategory; menu.open(p, m, layout::MutOption.x, layout::MutOption.b()); return true;
+    }
+    case Outcome::Cancel: if (hooks.mutateEvent) hooks.mutateEvent(o); closeMutate(); return true;
+    case Outcome::Keep: if (hooks.mutateEvent) hooks.mutateEvent(o); closeMutate(); saveMutation("Mutated (" + std::string(mutatesheet::ModeNames[int(mutation->mode)]) + ", seed " + std::to_string(mutation->tiles.size() > size_t(o.tile) && o.tile >= 0 ? mutation->tiles[size_t(o.tile)].seed : mutation->seed) + ")."); return true;
+    default: if (hooks.mutateEvent) hooks.mutateEvent(o); return true;
+    }
+  }
   std::optional<Snapshot> before;
   int beforeEntry = -1, menuEntry = -1;
   MenuOwner menuOwner = MenuOwner::Row;
@@ -251,6 +302,13 @@ private:
     int cmd = r.command;
     if (menuOwner == MenuOwner::Category) { if (cmd >= CategoryCommand && cmd < CategoryCommand + int(Category::Count)) sheet.meta.category = Category(cmd - CategoryCommand); return true; }
     if (menuOwner == MenuOwner::Folder) { if (cmd >= FolderCommand && cmd < FolderCommand + int(sheet.folders.size())) sheet.folder = cmd - FolderCommand; return true; }
+    if (menuOwner == MenuOwner::Partner && mutation) {
+      int i = cmd - PartnerCommand; if (i < 0 || i >= int(partnerEntries.size())) return true;
+      auto &e = lib.entries[size_t(partnerEntries[size_t(i)])]; mutation->partner = e.meta.name; if (hooks.partner) hooks.partner(e); return true;
+    }
+    if (menuOwner == MenuOwner::RandomCategory && mutation) {
+      int i = cmd - RandomCommand; mutation->category = i >= 0 && i < int(Category::Count) ? CategoryNames[i] : std::string(); return true;
+    }
     const Entry *e = menuEntry >= 0 && menuEntry < int(lib.entries.size()) ? &lib.entries[size_t(menuEntry)] : nullptr;
     switch (cmd) {
     case menus::Browse: openBrowser(); break;
