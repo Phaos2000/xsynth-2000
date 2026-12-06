@@ -6,6 +6,19 @@ namespace xs::arp {
 inline constexpr bool chunkRelevant(int id) {
   return arpParameter(id)||id==Sustain||id==AllNotesOff||id==AllSoundsOff||id==MorphSnapshots; // may activate a MORPH plan targeting ARP settings
 }
+// One physical pedal, routed to exactly one consumer. On ARP -> direct
+// the new direct pedal becomes active only after generated notes are released.
+struct SustainRouter {
+  bool physical=false,arpDown=false;
+  void reset(bool down=false){physical=down;arpDown=false;}
+  struct Route {bool arpChanged,arpValue,directValue,deferDirect;};
+  Route prepare(bool enabled,bool enteringDirect){
+    const bool arpValue=enabled&&physical;
+    const Route route{arpDown!=arpValue,arpValue,!enabled&&physical,enteringDirect};
+    arpDown=arpValue;
+    return route;
+  }
+};
 // Called after applying automation at sample. Split before future ARP-affecting
 // events; continuous ramps must be sampled until their next point.
 template<class Lane> int chunkSamples(const Lane*lanes,int count,int sample,int remaining) {

@@ -141,7 +141,7 @@ struct Input {
   int offset; uint8_t pitch; bool down; float velocity; int32_t noteId = -1; Kind kind = Note;   // Sustain: down = pedal
 };
 struct Out {
-  enum Kind : uint8_t { NoteOff, NoteOn, ModA, ModB };
+  enum Kind : uint8_t { NoteOff, NoteOn, ModA, ModB, ToDirect }; // pedal transfer barrier, before direct MIDI
   enum Flag : uint8_t { Accent = 1, Glide = 2 };
   int offset; Kind kind; uint8_t pitch; float value; int32_t noteId = -1;   // value: velocity 0..1 or mod -1..1
   uint8_t flags = 0;                                                       // NoteOn: Accent, Glide (play legato)
@@ -198,6 +198,7 @@ class Engine {
   // Read-outs for the editor (copy them out of the audio thread with an atomic).
   int playingStep() const { return lastTrig; }
   bool running() const { return run; }
+  bool enteringDirect() const { return settings.state == State::Off && prevState != State::Off; }
   int heldCount() const { return nHeld; }
   // LEARN: store the keys held right now (2..7 notes) as user chord k (0..UserChords-1), relative to the lowest.
   bool learn(int k) {
@@ -297,7 +298,7 @@ class Engine {
     for(int i = 1; i < oc; ++i) {
       Out x = o[i]; int j = i - 1;
       // an off never moves before the on of its own pitch (a note can start and end on one sample)
-      auto before = [](const Out &a, const Out &b) { return a.offset < b.offset || (a.offset == b.offset && a.kind == Out::NoteOff && b.kind != Out::NoteOff && !(b.kind == Out::NoteOn && b.pitch == a.pitch)); };
+      auto before = [](const Out &a, const Out &b) { return a.offset < b.offset || (a.offset == b.offset && a.kind == Out::NoteOff && b.kind != Out::NoteOff && b.kind != Out::ToDirect && !(b.kind == Out::NoteOn && b.pitch == a.pitch)); };
       while(j >= 0 && before(x, o[j])) { o[j + 1] = o[j]; --j; }
       o[j + 1] = x;
     }
@@ -394,6 +395,7 @@ class Engine {
     } else if(s == State::Off) {           // back to plain playing: release the arp, sound the keys still down
       releaseAll(0); mods(0, 0, 0); run = false;
       rebuildHeldFromPhysical();
+      emit(0, Out::ToDirect, 0, 0); // generated offs precede this; direct notes follow
       for(int p = 0; p < 128; ++p) if(physical[p] && emit(0, Out::NoteOn, uint8_t(p), physVel[p])) ++pass[p];
     } else if(prevState == State::Latch && s == State::On) {   // latched notes that are no longer down go away
       rebuildHeldFromPhysical(); if(!nHeld) stop();

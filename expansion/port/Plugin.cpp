@@ -73,8 +73,8 @@ class Processor : public AudioEffect {
   std::array<xs::arp::Out,xs::arp::MinOutCapacity> arpOut{};
   std::array<xs::arp::Input,512> arpIn{};
   int arpOutCount=0,arpOutNext=0,arpChunkStart=0,arpChunkEnd=0,arpSlot=-1;
-  bool arpSustain=false,arpPendingSustain=false,arpSustainChanged=false;
-  void arpReset(){arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;arpSustain=arpPendingSustain=arpSustainChanged=false;engine.setArpMods(0,0);}
+  xs::arp::SustainRouter sustainRouter;
+  void arpReset(){arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;sustainRouter.reset();engine.setArpMods(0,0);}
   void arpSettings(){
     using namespace xs; const auto &s=engine.state; auto &a=arp.settings;
     a.state=arp::State(discrete(ArpState,s[ArpState]));a.order=arp::Order(discrete(ArpOrder,s[ArpOrder]));
@@ -198,7 +198,7 @@ public:
     if(states.audioRestore(restored,restoredAssets,assetOwner)) {
       if(restored.applyParameters){engine.setAssets(factory,restoredAssets,assetOwner);for(int i=0;i<xs::Count;++i)if(!restored.preservePerformance || (i!=30&&i!=31&&i!=xs::AllNotesOff&&i!=xs::AllSoundsOff&&i!=xs::Pressure&&i!=xs::Sustain&&i!=xs::Sostenuto))engine.set(i,restored.value[i]);
         morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);
-        arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);arpSustain=arpPendingSustain=arpSustainChanged=false;
+        arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);sustainRouter.reset(restored.preservePerformance?sustainRouter.physical:restored.value[xs::Sustain]>=.5);
         if(restoredAssets&&restoredAssets->arp)arp.restorePatch(*restoredAssets->arp,arpSlot);
         else arp.restorePatch(xs::arp::Patch{},arpSlot);}
       else if(restoredAssets)engine.setMatrixTargets(restoredAssets->matrixTargets);
@@ -212,7 +212,7 @@ public:
       arpClock.barPpq=c.barPositionMusic;arpClock.barValid=(c.state&ProcessContext::kBarPositionValid)!=0;
       if(c.state&ProcessContext::kTimeSigValid){arpClock.sigNum=c.timeSigNumerator;arpClock.sigDen=c.timeSigDenominator;}
       bool playing=(c.state&ProcessContext::kPlaying)!=0;
-      if(wasPlaying && !playing){engine.allOff();numericChanged=true;}
+      if(wasPlaying && !playing){engine.allOff();if(xs::discrete(xs::ArpState,engine.state[xs::ArpState])==0)sustainRouter.reset();numericChanged=true;}
       wasPlaying=playing;
       if((c.state&ProcessContext::kTempoValid)&&std::isfinite(c.tempo)&&c.tempo>0)editorTempo.store(c.tempo,std::memory_order_relaxed);
       engine.transport(c.tempo,(c.state&ProcessContext::kTempoValid)!=0,
@@ -248,9 +248,9 @@ public:
         auto &lane=lanes[q];
         if(lane.priority!=pass||!lane.available)continue;
         while(lane.available && lane.offset<=sample) {
-          if(lane.id==AllNotesOff){engine.allOff();arp.panic();arpSustain=arpPendingSustain=arpSustainChanged=false;numericChanged=true;}
-          else if(lane.id==AllSoundsOff){engine.reset(processSetup.sampleRate);protection.reset();arp.panic();arpSustain=arpPendingSustain=arpSustainChanged=false;numericChanged=true;}
-          else if(lane.id==xs::Sustain&&xs::discrete(xs::ArpState,engine.state[xs::ArpState])!=0){arpPendingSustain=lane.value>=.5;arpSustainChanged=true;}   // the pedal holds the arp's keys, not the voices
+          if(lane.id==AllNotesOff){engine.allOff();arp.panic();sustainRouter.reset();numericChanged=true;}
+          else if(lane.id==AllSoundsOff){engine.reset(processSetup.sampleRate);protection.reset();arp.panic();sustainRouter.reset();numericChanged=true;}
+          else if(lane.id==xs::Sustain){sustainRouter.physical=lane.value>=.5;numericChanged=true;} // routed after all same-sample automation
           else {if(!morph.write(lane.id,lane.value,engine))engine.set(lane.id,lane.value);numericChanged=true;}
           lane.previousValue=lane.value;lane.previousOffset=lane.offset;lane.advance();
         }
@@ -265,8 +265,12 @@ public:
     auto runArp=[&](int start,int n) {
       arpSettings();
       int inCount=0;
-      if(arpSustainChanged&&arpPendingSustain!=arpSustain&&inCount<int(arpIn.size())){arpIn[inCount++]={0,0,arpPendingSustain,0.f,-1,xs::arp::Input::Sustain};arpSustain=arpPendingSustain;}
-      arpSustainChanged=false;
+      const auto route=sustainRouter.prepare(arp.settings.state!=xs::arp::State::Off,arp.enteringDirect());
+      if(route.arpChanged)arpIn[inCount++]={0,0,route.arpValue,0.f,-1,xs::arp::Input::Sustain};
+      // Never let a held direct pedal catch generated note-offs. On ARP -> direct
+      // the ToDirect barrier re-engages the pedal after releasing generated notes.
+      const bool directDown=route.directValue&&!route.deferDirect;
+      if((engine.state[xs::Sustain]>=.5)!=directDown)engine.set(xs::Sustain,directDown?1.:0.);
       while(eventReady && (n==0 || event.sampleOffset<start+n || start+n>=data.numSamples)) {
         if(inCount<int(arpIn.size())){
           const int off=std::clamp(int(event.sampleOffset)-start,0,std::max(0,n-1));
@@ -291,11 +295,16 @@ public:
           case xs::arp::Out::NoteOff:engine.note(o.pitch,false,0,o.noteId);break;
           case xs::arp::Out::ModA:engine.setArpMods(o.value,engine.arpMod(1));break;
           case xs::arp::Out::ModB:engine.setArpMods(engine.arpMod(0),o.value);break;
+          case xs::arp::Out::ToDirect:if((engine.state[xs::Sustain]>=.5)!=sustainRouter.physical)engine.set(xs::Sustain,sustainRouter.physical?1.:0.);break;
         }
       }
     };
+    auto publishState=[&]{
+      if(morph.isActive()||(engine.state[xs::Sustain]>=.5)!=sustainRouter.physical){auto published=engine.state;morph.publish(published);published[xs::Sustain]=sustainRouter.physical?1.:0.;states.audioPublish(published,stateGeneration,engine.assetOwners(),numericChanged);}
+      else states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);
+    };
     morph.setAudition(morphAuditionPoint.load(std::memory_order_relaxed));morph.setTempo(editorTempo.load(std::memory_order_relaxed));
-    if(data.numSamples==0){apply(0);runArp(0,0);applyArp(0);if(morph.isActive()){auto published=engine.state;morph.publish(published);states.audioPublish(published,stateGeneration,engine.assetOwners(),numericChanged);return kResultOk;}states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);return kResultOk;}
+    if(data.numSamples==0){apply(0);runArp(0,0);applyArp(0);publishState();return kResultOk;}
     bool silent=true;
     const bool protecting=protectEnabled.load(std::memory_order_relaxed);
     arpChunkEnd=0;arpOutCount=arpOutNext=0;
@@ -317,8 +326,7 @@ public:
         }
     }
     if(data.numOutputs>0 && data.outputs)data.outputs[0].silenceFlags=silent?((uint64(1)<<data.outputs[0].numChannels)-1):0;
-    if(morph.isActive()){auto published=engine.state;morph.publish(published);states.audioPublish(published,stateGeneration,engine.assetOwners(),numericChanged);}
-    else states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);
+    publishState();
     morphShown.store(morph.isActive()?morph.position():-1.,std::memory_order_relaxed);morphShownY.store(morph.positionY(),std::memory_order_relaxed);
     return kResultOk;
   }

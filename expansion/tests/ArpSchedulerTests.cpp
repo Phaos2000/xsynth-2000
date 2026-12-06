@@ -1,4 +1,5 @@
 // GPL-2.0-or-later. Host chunk-boundary decisions and exact note times.
+#include "Core.h"
 #include "ArpScheduler.h"
 #include "Arp.h"
 #include <iostream>
@@ -38,6 +39,85 @@ static std::vector<Event> replay(int hostBlock,int enableAt){
   }
   return notes;
 }
+// Inspect real voice gates: a generated note-off must not be caught by a pedal
+// owned by the direct engine, and newly direct MIDI must inherit the held pedal.
+namespace xs {struct StealProbe {
+  static int gates(const Engine&e,int pitch){int count=0;for(const auto&v:e.pool)count+=v.active&&v.gate&&v.note==pitch;return count;}
+};}
+struct PedalHost {
+  std::unique_ptr<xs::Engine> synth=std::make_unique<xs::Engine>();
+  ar::Engine arp;ar::SustainRouter router;int sample=0;
+  explicit PedalHost(){
+    synth->set(VoiceMode,1);synth->set(Voices,1);synth->set(Unison,0);synth->reset(48000);synth->next();
+    for(auto&step:arp.pattern.steps)step.note=12;
+    arp.settings.collectMs=0;
+  }
+  int gates(int p){return StealProbe::gates(*synth,p);}
+  void run(ar::State mode,bool pedal,const ar::Input*input=nullptr,bool old=false){
+    arp.settings.state=mode;
+    std::array<ar::Input,2>in{};int n=0;
+    const bool changed=router.physical!=pedal;router.physical=pedal;
+    if(old){ // original routing: a host pedal point updates only one consumer
+      if(changed&&mode==ar::State::Off)synth->set(Sustain,pedal?1.:0.);
+      else if(changed&&router.arpDown!=pedal){in[n++]={0,0,pedal,0.f,-1,ar::Input::Sustain};router.arpDown=pedal;}
+    } else {
+      const auto route=router.prepare(mode!=ar::State::Off,arp.enteringDirect());
+      if(route.arpChanged)in[n++]={0,0,route.arpValue,0.f,-1,ar::Input::Sustain};
+      if((synth->state[Sustain]>=.5)!=(route.directValue&&!route.deferDirect))synth->set(Sustain,route.directValue&&!route.deferDirect?1.:0.);
+    }
+    if(input)in[n++]=*input;
+    std::array<ar::Out,ar::MinOutCapacity>out{};
+    ar::Clock clock;clock.playing=true;clock.ppqValid=true;clock.sampleRate=48000;clock.bpm=120;clock.ppq=double(sample)/24000.;
+    const int count=arp.process(clock,1,in.data(),n,out.data(),out.size());
+    for(int k=0;k<count;++k){
+      const auto&e=out[k];
+      if(e.kind==ar::Out::ToDirect&&!old)synth->set(Sustain,router.physical?1.:0.);
+      if(e.kind==ar::Out::NoteOn||e.kind==ar::Out::NoteOff)synth->note(e.pitch,e.kind==ar::Out::NoteOn,e.value,e.noteId);
+    }
+    synth->next();++sample;
+  }
+};
+static void pedalTransition(){
+  ar::Input down48{0,48,true,1.f},up48{0,48,false,0.f},down60{0,60,true,1.f},up60{0,60,false,0.f};
+  {
+    PedalHost h;
+    h.run(ar::State::Off,true,&down48);h.run(ar::State::Off,true,&up48);
+    check(h.gates(48)==1,"direct pedal did not hold released note");
+    h.run(ar::State::On,true,&down60);
+    check(h.synth->state[Sustain]==0&&h.gates(48)==0&&h.gates(72)==1,"held direct pedal was not transferred to ARP");
+    h.run(ar::State::On,true,&up60);
+    check(h.arp.heldCount()==1,"held pedal failed to hold ARP key");
+    h.run(ar::State::On,false);
+    check(h.arp.heldCount()==0,"pedal release failed to release ARP key");
+    // The previously generated note reaches its grid gate, not infinite sustain.
+    for(int i=0;i<3100;++i)h.run(ar::State::On,false);
+    check(h.gates(72)==0,"generated note still sustained after its grid gate");
+  }
+  {
+    PedalHost h;
+    h.run(ar::State::On,true,&down60);
+    check(h.gates(72)==1,"generated note never started");
+    h.run(ar::State::Off,true,&up60); // mode switch and physical note-off on same sample
+    check(h.gates(72)==0&&h.gates(60)==1&&h.synth->state[Sustain]==1,"direct handoff caught generated off or lost same-sample direct release");
+    h.run(ar::State::Off,false);
+    check(h.gates(60)==0,"direct pedal release left stuck gate");
+  }
+  // Reproduce the old routing bug with the same two actual engine transitions.
+  {
+    PedalHost h;
+    h.run(ar::State::Off,true,&down48,true);h.run(ar::State::Off,true,&up48,true);
+    h.run(ar::State::On,true,&down60,true);
+    check(h.synth->state[Sustain]==1&&h.gates(48)==1,"the old route must reproduce the stranded direct gate");
+    h.run(ar::State::On,false,&up60,true);
+    check(h.synth->state[Sustain]==1&&h.gates(48)==1,"old ARP pedal release must reproduce the stranded direct gate");
+  }
+  {
+    PedalHost h;
+    h.run(ar::State::On,true,&down60,true);
+    h.run(ar::State::Off,true,&up60,true);
+    check(h.synth->state[Sustain]==0&&h.gates(60)==0,"old reverse route must reproduce lost held pedal");
+  }
+}
 int main(){try{
   check(ar::chunkSamples<Lane>(nullptr,0,0,512)==64,"normal chunk changed");
   check(ar::chunkSamples<Lane>(nullptr,0,0,17)==17,"short block changed");
@@ -57,6 +137,7 @@ int main(){try{
     check(ref==expected,"note leaked through muted ARP or was delayed at a boundary");
     for(int block:{7,17,64,127,256})check(replay(block,offset)==ref,"automation timing depended on host block size");
   }
+  pedalTransition();
   std::cout<<"PASS ARP scheduler "<<checks<<" checks; exact on/off/panic at samples 101/137/138, block sizes 1,7,17,64,127,256\n";
   return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}
