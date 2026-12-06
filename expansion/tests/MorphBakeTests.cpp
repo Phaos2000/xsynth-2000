@@ -1,0 +1,36 @@
+// MORPH -> TABLE: the morph sweep bakes one exact morph state per frame.
+#include "MorphBake.h"
+#include "NewInstanceDefaults.h"
+#include <iostream>
+#include <vector>
+using namespace xs;using namespace xs::table;
+static int fails=0,passes=0;
+#define CHECK(c,m) do{if(c)++passes;else{++fails;std::cerr<<"FAIL "<<__LINE__<<": "<<m<<"\n";}}while(0)
+static const float*frame(const Baked&b,int f){return b.samples.data()+size_t(f)*b.length;}
+static double bright(const Baked&b,int f){const float*x=frame(b,f);double d=0,e=0;for(int i=0;i<b.length;++i){double v=x[i],p=x[(i+b.length-1)%b.length];d+=(v-p)*(v-p);e+=v*v;}return d/std::max(e,1e-12);}
+// Harmonic magnitudes (a frame is one cycle, so DFT bin k is harmonic k): phase-independent,
+// because PHASE: ALIGN lines each frame up with its neighbours.
+static double corr(const Baked&a,int fa,const Baked&b,int fb){
+  auto mags=[](const float*x,int n){std::vector<double>m(32);for(int k=1;k<=32;++k){double re=0,im=0;for(int i=0;i<n;++i){double w=6.283185307179586*k*i/n;re+=x[i]*std::cos(w);im-=x[i]*std::sin(w);}m[k-1]=std::hypot(re,im);}return m;};
+  auto x=mags(frame(a,fa),a.length),y=mags(frame(b,fb),b.length);double xy=0,xx=0,yy=0;for(int k=0;k<32;++k){xy+=x[k]*y[k];xx+=x[k]*x[k];yy+=y[k]*y[k];}return xy/std::sqrt(std::max(xx*yy,1e-24));}
+int main(){
+  auto s=newInstanceState();s[24]=1; /* VCO1 saw: harmonics for the filter to move */Document users;BakeOptions o;o.frames=8;o.seconds=1.5;
+  morph::Set m;m.overlays[0].put(21,.3); /* B: filter cutoff moved */
+  auto swept=morph::bakeMorph(s,users,m,o);
+  auto a=bakePatch(s,users,o);auto sb=s;sb[21]=.3;auto b=bakePatch(sb,users,o);
+  std::cout<<swept.bakeNote<<" | "<<swept.details<<"\n";
+  CHECK(swept.frames==8&&swept.length==2048,"shape");
+  CHECK(corr(swept,0,a,0)>.999,"frame 0 is A: "<<corr(swept,0,a,0));
+  CHECK(corr(swept,7,b,7)>.999,"last frame is B: "<<corr(swept,7,b,7));
+  double first=bright(swept,0),last=bright(swept,7),mid=bright(swept,4);
+  std::cout<<"brightness A "<<first<<" mid "<<mid<<" B "<<last<<" | plain A "<<bright(a,0)<<".."<<bright(a,7)<<"\n";
+  CHECK((first-mid)*(mid-last)>0&&std::max(first,last)>2*std::min(first,last),"brightness moves steadily A > B");
+  CHECK(std::abs(bright(a,0)-bright(a,7))<.5*bright(a,0),"plain bake stays put");
+  // VECTOR XY: A corner to D corner.
+  auto x=s;x[MorphSnapshots]=1;morph::Set v;v.overlays[0].put(21,.6);v.overlays[2].put(21,.3);
+  auto xy=morph::bakeMorph(x,users,v,o);auto xd=x;xd[21]=.3;auto d=bakePatch(xd,users,o);
+  CHECK(xy.bakeNote.find("XY")!=std::string::npos&&corr(xy,7,d,7)>.999,"XY last frame is D: "<<corr(xy,7,d,7));
+  // The live patch and the morph set are untouched; an empty morph is refused.
+  CHECK(s[21]==newInstanceState()[21]&&m.overlays[0].count==1,"inputs untouched");
+  bool threw=false;try{morph::bakeMorph(s,users,morph::Set{},o);}catch(const std::runtime_error&){threw=true;}CHECK(threw,"empty morph refused");
+  std::cout<<passes<<" passed, "<<fails<<" failed\n";return fails?1:0;}

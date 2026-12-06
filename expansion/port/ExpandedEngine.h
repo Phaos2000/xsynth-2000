@@ -203,7 +203,7 @@ class Engine : public LegacyEngine {
     for(int i=36;i<PreWavetableCount;++i) if(i!=Detune && state[i]!=extraDefault(i))expansionBits=1;
     for(int o=0;o<2;++o)if(state[oscParam(o,0)]!=0||state[RasterFirst+o]>=.5)expansionBits=1;
     if(state[VcfRoute]!=0||(state[Eg2Sync]!=0&&state[Loop2]!=0)||state[DistMode]!=0||state[VoicesExtension]!=0)expansionBits=1;
-    for(int i=PreAuditCount;i<Count;++i)if(i!=DistLaw&&i!=DistQuality&&i!=DistOutput&&state[i]!=extraDefault(i))expansionBits=1;
+    for(int i=PreAuditCount;i<PreMorphCount;++i)if(i!=DistLaw&&i!=DistQuality&&i!=DistOutput&&state[i]!=extraDefault(i))expansionBits=1;
     expanded=expansionBits!=0;
   }
   int highest() const { for(int n=96;n>=21;--n)if(held[n])return n; return 0; }
@@ -1118,6 +1118,18 @@ class Engine : public LegacyEngine {
 
 
 public:
+  float morphLfo(int lfo) const {return lfoValues[std::clamp(lfo,0,3)];} // MORPH source (LFO 1..4 global value)
+  // MORPH source (M2): the newest sounding note's envelope, scaled by velocity
+  // sensitivity exactly as the matrix EG sources are. Shared unison groups read
+  // their leader voice. Read-only; called every 16 samples only for EG sources.
+  float morphEnvelope(int k) const {
+    k=std::clamp(k,0,1);const Voice*newest=nullptr;
+    for(int i=0;i<renderEnd();++i){const auto&v=pool[i];if(v.active&&!v.retiring&&(!newest||v.age>newest->age))newest=&v;}
+    if(!newest)return 0;
+    const auto&note=newest->group>=0&&groups[newest->group].noteShared?pool[newest->group*groupSize]:*newest;
+    const float sensitivity=note.selection[k?19:15]<0?velocitySensitivity[k]:note.egVelocity[k];
+    return float(note.eg[k].value*(1-sensitivity+sensitivity*note.velocity));
+  }
   Engine(){resetDistortion();}
   // Offline bake capture points (wavetable design §5.2a): oscillator mix,
   // filter output, after the amp envelope, summed over voices. Null in the
