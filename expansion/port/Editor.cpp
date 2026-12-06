@@ -19,6 +19,8 @@
 #include "NewInstanceDefaults.h"
 #include <commdlg.h>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <filesystem>
 #include <objidl.h>
@@ -414,7 +416,12 @@ struct Editor::Impl {
     if(matrixSource(id)){std::snprintf(out,size,"%s",Sources[effectiveSource(s,matrixSlot(id))]);return;}
     if(matrixDestination(id)){std::snprintf(out,size,"%s",Destinations[routeDestination(s,matrixSlot(id))]);return;}
     if(id>=ExtraLfoFirst&&id<NewMatrixFirst){State proxy=s;int l=(id-ExtraLfoFirst)/9+1;for(int f=0;f<9;++f)proxy[LfoBaseIds[f]]=s[lfoParam(l,f)];valueText(lfoBase(id),proxy,out,size);return;}
-    if(id<24||id==VcfBCutoff){if(text::format(id,s[id],text::context(s),out,size))return;}
+    if(id<24||id==VcfBCutoff){if(text::format(id,s[id],text::context(s),out,size)){
+      // The 54 px knob field fits about 9 characters: keytracked cutoff uses a compact
+      // "2.30k@A4" / "440@A4" form (the host text keeps the long "2.30 kHz @A4").
+      if((id==21||id==VcfBCutoff)&&std::strstr(out," @A4")){double hz=std::atof(out)*(std::strstr(out,"kHz")?1000:1);
+        if(hz>=10000)std::snprintf(out,size,"%.1fk@A4",hz/1000);else if(hz>=1000)std::snprintf(out,size,"%.2fk@A4",hz/1000);else std::snprintf(out,size,"%.0f@A4",hz);}
+      return;}}
     // Keep fine depth edits visible without rounding the stored/automated value.
     if(id==5 || id==6 || id==13 || id==14 || id==19 || id==20) {
       std::snprintf(out,size,"%.1f%%",s[id]*100);return;
