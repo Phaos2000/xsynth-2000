@@ -2,7 +2,7 @@ name: GUI tests (Windows, MSVC)
 on:
   push:
     branches: [ 'claude/project-thread-0i2fwr' ]
-    paths: [ 'expansion/port/**', 'expansion/tests/**', 'expansion/ci/gui/**', '.github/workflows/gui-windows.yml' ]
+    paths: [ 'expansion/port/**', 'expansion/tests/**', 'expansion/ci/gui/**', 'expansion/assets/**', '.github/workflows/gui-windows.yml' ]
   workflow_dispatch:
 jobs:
   gui:
@@ -14,6 +14,11 @@ jobs:
         run: cmake -S expansion/ci/gui -B build-gui -A x64 "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Zi /DNDEBUG" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG"
       - name: Build (Release, one job)
         run: cmake --build build-gui --config Release --parallel 1
+      - name: Generate self-made DSSI test bank (licensed banks are not in the repo)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force expansion/tests/dssi/banks | Out-Null
+          python expansion/ci/gui/make-test-bank.py expansion/tests/dssi/banks/XsynthBank1
       - name: Test
         run: ctest --test-dir build-gui -C Release --output-on-failure --timeout 300
       - name: Crash stack for failed interactions (diagnostic)
