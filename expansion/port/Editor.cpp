@@ -862,7 +862,7 @@ struct Editor::Impl {
     for(int i=0;i<count;++i){v[i]=stepped(id,morphPlan.value[r][i]);lo=std::min(lo,v[i]);hi=std::max(hi,v[i]);}
     const double a=v[0],now=editing?v[editing]:stepped(id,live[id]);
     Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    const float cx=float((c.x+15)*scale),cy=float((c.y+15+48)*scale),radius=float(morphUi::Ring*scale);
+    const float cx=float((c.x+faceGrid::KnobCenter)*scale),cy=float((c.y+faceGrid::KnobCenter+faceGrid::HeaderHeight)*scale),radius=float(morphUi::Ring*scale);
     auto point=[&](double n,float&x,float&y){double t=(1.25-n*1.5)*Pi;x=cx+radius*float(std::cos(t));y=cy-radius*float(std::sin(t));};
     auto arc=[&](double n0,double n1,uint32_t rgb){if(n1-n0<1e-6)return;Gdiplus::Pen pen(gdi(rgb),float(morphUi::RingStroke*scale));
       g.DrawArc(&pen,cx-radius,cy-radius,2*radius,2*radius,float(270*n0-225),float(270*(n1-n0)));};
@@ -879,7 +879,8 @@ struct Editor::Impl {
     if(editing&&((morphPlan.explicitMask[r]>>editing)&1)){
       // The needle moves to the snapshot value, in morph colour.
       double angle=(1.25-now*1.5)*Pi;Gdiplus::Pen pen(gdi(k.accent),float(2*scale));
-      g.DrawLine(&pen,float((c.x+15+3*std::cos(angle))*scale),float((c.y+48+15-3*std::sin(angle))*scale),float((c.x+15+13*std::cos(angle))*scale),float((c.y+48+15-13*std::sin(angle))*scale));
+      const double kx=c.x+faceGrid::KnobCenter,ky=c.y+faceGrid::HeaderHeight+faceGrid::KnobCenter;
+      g.DrawLine(&pen,float((kx+morphUi::NeedleInner*std::cos(angle))*scale),float((ky-morphUi::NeedleInner*std::sin(angle))*scale),float((kx+morphUi::NeedleOuter*std::cos(angle))*scale),float((ky-morphUi::NeedleOuter*std::sin(angle))*scale));
     }
     const Control geometry{id,c.x,c.y,40,c.label,ControlKind::Knob,c.valueWidth};const auto field=fieldBounds(geometry);
     well(field.x,field.y,field.w,field.h);char value[64]{};valueText(id,editing?s:live,value,sizeof value);
@@ -906,8 +907,8 @@ struct Editor::Impl {
     if(owner->morphPage==0)for(const auto&c:routes)if(c.kind==ControlKind::Amount){
       int r=morphPlan.rowOf[c.id];if(r<0)continue;const auto k=morphColours();
       if(!owner->morphEdit)amount(c,live);morphTag(c.x,c.y,c.w);
-      double target=morphPlan.value[r][morphPlan.pointCount-1];int x=c.x+5+int(std::round(target*(c.w-10)));
-      fillRaw(x,c.y+12,1,6,k.accent);
+      double target=morphPlan.value[r][morphPlan.pointCount-1];int x=c.x+morphUi::AmountBarInset+int(std::round(target*(c.w-2*morphUi::AmountBarInset)));
+      fillRaw(x,c.y+morphUi::AmountBarY,1,morphUi::AmountBarH,k.accent); // inside the amount bar band
     }
   }
   void morphChip(double position,double positionY=0){
@@ -916,42 +917,51 @@ struct Editor::Impl {
     char label[32]{};
     if(editing)std::snprintf(label,sizeof label,"EDITING %c",char('A'+owner->morphEdit));
     else if(active&&morphPlan.xy)std::snprintf(label,sizeof label,"XY %d / %d",int(std::round(position*100)),int(std::round(positionY*100)));
-    else if(active)std::snprintf(label,sizeof label,"MORPH %d %%",int(std::round(position*100)));
+    else if(active)std::snprintf(label,sizeof label,"MORPH %d%%",int(std::round(position*100)));
     else std::snprintf(label,sizeof label,"MORPH");
     const COLORREF colour=!active&&!editing?ref(style().secondaryText):morphUi::textOnButtons(themeId)?ref(k.text):ref(style().primaryText);
-    if(!active){textRaw(b.x,y+4,b.w,16,label,colour);return;}
-    textRaw(b.x,y+1,b.w,morphUi::ChipTextBand-2,label,colour);
-    const int left=b.x+morphUi::ChipInset,w=b.w-2*morphUi::ChipInset,top=y+morphUi::ChipTextBand,count=morphPlan.xy?2:morphPlan.pointCount;
-    fillRaw(left,top,w,morphUi::ChipTrackH,k.dim);
+    textRaw(b.x,y+morphUi::ChipTextY,b.w,morphUi::ChipTextH,label,colour);if(!active)return;
+    const int left=b.x+morphUi::ChipInset,w=b.w-2*morphUi::ChipInset,top=y+morphUi::ChipTrackY,count=morphPlan.xy?2:morphPlan.pointCount;
+    const int bar=top+(morphUi::ChipMarkH-morphUi::ChipTrackH)/2;fillRaw(left,bar,w,morphUi::ChipTrackH,k.dim);
     const double shownAt=editing?(morphPlan.xy?double(owner->morphEdit&1):double(owner->morphEdit)/(count-1)):position; // XY: the chip track shows X
-    fillRaw(left,top,int(std::round(shownAt*w)),morphUi::ChipTrackH,k.accent);
-    for(int i=0;i<count;++i)fillRaw(left+int(std::round(i*(w-1)/double(count-1))),top-1,1,morphUi::ChipTrackH+2,k.text);
-    fillRaw(left+int(std::round(shownAt*(w-1)))-1,top-1,3,morphUi::ChipTrackH+2,k.live);
+    fillRaw(left,bar,int(std::round(shownAt*(w-1)))+1,morphUi::ChipTrackH,k.accent);
+    for(int i=0;i<count;++i)fillRaw(left+int(std::round(i*(w-1)/double(count-1))),top,1,morphUi::ChipMarkH,k.text);
+    fillRaw(left+int(std::round(shownAt*(w-1)))-morphUi::LiveW/2,top,morphUi::LiveW,morphUi::ChipMarkH,k.live);
   }
   void morphTabs(){
-    const auto k=morphColours();const char*names[]={"MATRIX","MORPH"};
+    const char*names[]={"MATRIX","MORPH"};
     for(int i=0;i<2;++i){auto b=morphUi::tab(i);bool on=owner->morphPage==i;
       gradient(b.x,b.y,b.w,b.h,{139,153,150},{52,82,88});bevel(b.x,b.y,b.w,b.h,on);
-      COLORREF colour=on?(i==1&&morphUi::textOnButtons(themeId)?ref(k.text):ref(style().activePrimary)):ref(style().primaryText);
-      textRaw(b.x,b.y+2+(on?1:0),b.w,b.h-4,names[i],colour);
-      if(on&&i==1)fillRaw(b.x+3,b.y+b.h-4,b.w-6,2,k.accent);
+      const int v=selector::TextVerticalPadding;textRaw(b.x,b.y+v,b.w,b.h-2*v,names[i],ref(style().activePrimary)); // same treatment as the VCF A|B tabs
     }
   }
   void morphButton(Bounds b,const char*label,bool pressed,bool enabled,bool morphy=true){
     const auto k=morphColours();
     gradient(b.x,b.y,b.w,b.h,{139,153,150},{52,82,88});bevel(b.x,b.y,b.w,b.h,pressed);
     COLORREF colour=!enabled?ref(style().secondaryText):pressed&&morphy&&morphUi::textOnButtons(themeId)?ref(k.text):pressed?ref(style().activePrimary):ref(style().primaryText);
-    textRaw(b.x+2,b.y+2+(pressed?1:0),b.w-4,b.h-4,label,colour);
-    if(pressed&&morphy)fillRaw(b.x+3,b.y+b.h-4,b.w-6,2,k.accent);
+    const int in=morphUi::TextInset,v=selector::TextVerticalPadding;textRaw(b.x+in,b.y+v+(pressed?1:0),b.w-2*in,b.h-2*v,label,colour);
+    if(pressed&&morphy)fillRaw(b.x+in,b.y+b.h-v-morphUi::TrackH,b.w-2*in,morphUi::TrackH,k.accent);
   }
   void morphAmount(const Control&c,const State&s){
     fill(c.x,c.y,c.w,faceGrid::AmountHeight,RGB(245,245,235));bevel(c.x,c.y,c.w,faceGrid::AmountHeight,true);
-    char value[32]{};valueText(c.id,s,value,sizeof value);text(c.x+2,c.y+1,c.w-4,14,value,RGB(0,0,0));
-    const bool bipolar=c.id==MorphDepth;const int left=c.x+5,span=c.w-10,start=bipolar?c.x+c.w/2:left,end=left+int(std::round(s[c.id]*span));
-    if(end!=start){if(c.id==MorphPosition||c.id==MorphYPosition)fillRaw(std::min(start,end),c.y+14,std::abs(end-start),3,morphColours().accent);else fill(std::min(start,end),c.y+14,std::abs(end-start),3,ref(style().activePrimary));}
-    if(bipolar)line(start,c.y+14,start,c.y+17,RGB(0,0,0));
+    char value[32]{},shown[40]{};valueText(c.id,s,value,sizeof value);
+    // VECTOR XY: the two position fields carry their axis letter, like the X / Y tracks.
+    const char*axis=morphPlan.xy&&c.id==MorphPosition?"X":morphPlan.xy&&c.id==MorphYPosition?"Y":nullptr;(void)shown;
+    if(axis){const int side=morphUi::TrackInset+morphUi::AxisW;textRaw(c.x+morphUi::TrackInset,c.y,morphUi::AxisW,moduleGrid::SelectorHeight,axis,ref(morphColours().text)); /* same letter as the X / Y tracks */text(c.x+side,c.y+1,c.w-2*side,14,value,RGB(0,0,0));}
+    else text(c.x+2,c.y+1,c.w-4,14,value,RGB(0,0,0));
+    const bool bipolar=c.id==MorphDepth;const int left=c.x+morphUi::AmountBarInset,span=c.w-2*morphUi::AmountBarInset,start=bipolar?c.x+c.w/2:left,end=left+int(std::round(s[c.id]*span));
+    if(end!=start){if(c.id==MorphPosition||c.id==MorphYPosition)fillRaw(std::min(start,end),c.y+morphUi::AmountBarY,std::abs(end-start),morphUi::AmountBarH,morphColours().accent);else fill(std::min(start,end),c.y+morphUi::AmountBarY,std::abs(end-start),morphUi::AmountBarH,ref(style().activePrimary));}
+    if(bipolar)line(start,c.y+morphUi::AmountBarY,start,c.y+morphUi::AmountBarY+morphUi::AmountBarH,RGB(0,0,0));
   }
   std::vector<int> morphRows() const {std::vector<int> ids;for(int id=0;id<Count;++id)if(morphPlan.rowOf[id]>=0)ids.push_back(id);return ids;}
+  // One track drawing for the page and XY tracks: TrackH bar, TickH ticks at every snapshot, LiveW x LiveH marker.
+  void morphTrack(int left,int w,int mid,double at,int ticks){
+    const auto k=morphColours();const int end=int(std::round(at*(w-1)));
+    fillRaw(left,mid-morphUi::TrackH/2,w,morphUi::TrackH,k.dim);
+    if(morphActive())fillRaw(left,mid-morphUi::TrackH/2,end+1,morphUi::TrackH,k.accent);
+    for(int i=0;i<ticks;++i)fillRaw(left+int(std::round(i*(w-1)/double(ticks-1))),mid-morphUi::TickH/2,1,morphUi::TickH,k.text);
+    if(morphActive())fillRaw(left+end-morphUi::LiveW/2,mid-morphUi::LiveH/2,morphUi::LiveW,morphUi::LiveH,k.live);
+  }
   void morphPageDraw(const State&a,const State&s,const State&live,double position,double positionY=0){
     const auto k=morphColours();const int count=morphPlan.pointCount,editing=owner->morphEdit;const bool xy=morphPlan.xy;
     const char*chains[]={"A > B","A > B > C","A > B > C > D"};const char*chain=xy?"VECTOR XY":chains[count-2];
@@ -968,21 +978,14 @@ struct Editor::Impl {
       for(int i=0;i<2;++i){
         const auto b=morphUi::axisTrack(i,0);well(b.x,b.y,b.w,b.h);
         const int left=b.x+3*morphUi::TrackInset,w=b.w-4*morphUi::TrackInset,mid=b.y+b.h/2;
-        textRaw(b.x+morphUi::TrackInset,b.y,morphUi::AxisW,b.h,axis[i],ref(k.text));fillRaw(left,mid-1,w,3,k.dim);
-        if(morphActive())fillRaw(left,mid-1,int(std::round(at[i]*w)),3,k.accent);
-        fillRaw(left,mid-4,1,9,k.text);fillRaw(left+w-1,mid-4,1,9,k.text);
-        if(morphActive())fillRaw(left+int(std::round(at[i]*(w-1)))-1,mid-3,3,7,k.live);
+        textRaw(b.x+morphUi::TrackInset,b.y,morphUi::AxisW,b.h,axis[i],ref(k.text));morphTrack(left,w,mid,at[i],2);
       }
     } else {
     const int left=track.x+morphUi::TrackInset,w=track.w-2*morphUi::TrackInset,mid=track.y+track.h/2;
-    fillRaw(left,mid-1,w,3,k.dim);
-    const double shownAt=editing?double(editing)/(count-1):position;
-    if(morphActive())fillRaw(left,mid-1,int(std::round(shownAt*w)),3,k.accent);
-    for(int i=0;i<count;++i){int x=left+int(std::round(i*(w-1)/double(count-1)));fillRaw(x,mid-4,1,9,k.text);}
-    if(morphActive())fillRaw(left+int(std::round(shownAt*(w-1)))-1,mid-3,3,7,k.live);
+    morphTrack(left,w,mid,editing?double(editing)/(count-1):position,count);
     }
     // Rows 2, 4, 5: snapshot, command and hold buttons.
-    for(int i=0;i<4;++i){char label[2]={char('A'+i),0};morphButton(morphUi::sub(i,1),label,i==editing,i<count);}
+    for(int i=0;i<4;++i){char label[2]={char('A'+i),0};morphButton(morphUi::sub(i,1),label,editing>0&&i==editing,i<count);}
     morphButton(morphUi::field(0,2,1),"DONE",false,editing>0,false);
     const char*commands[]={"COPY","SWAP","CLEAR","TO A"};
     for(int i=0;i<4;++i)morphButton(morphUi::sub(i,3),commands[i],morphPressed==31+i,i<3?editing>0:(!editing&&morphActive()),false);
@@ -1000,13 +1003,13 @@ struct Editor::Impl {
       if(rows.empty())std::snprintf(status,sizeof status,"XY   press B, C or D and turn knobs");
       else if(held)std::snprintf(status,sizeof status,"XY   %d switch%s held at A",discreteRows,discreteRows==1?"":"es");
       else std::snprintf(status,sizeof status,"XY   %d move%s   %d switch%s%s",int(rows.size()),rows.size()==1?"":"s",discreteRows,discreteRows==1?"":"es",editing?"   EDIT":"");
-      auto st=morphUi::field(0,1,5);well(st.x,st.y,st.w,st.h);textRaw(st.x+6,st.y,st.w-12,st.h,status,held?morphColours().accent:ref(style().readoutText),DT_LEFT);
+      auto st=morphUi::field(0,1,5);well(st.x,st.y,st.w,st.h);textRaw(st.x+morphUi::TextInset,st.y,st.w-2*morphUi::TextInset,st.h,status,held?morphColours().accent:ref(style().readoutText),DT_LEFT);
     } else {
     if(rows.empty())std::snprintf(status,sizeof status,"%s   No parameter moves yet: press B and turn knobs, or Alt-drag a knob",chain);
     // HOLD A keeps every switch at A, so a switch stored in B/C/D would be silently unused: say so.
     else if(held)std::snprintf(status,sizeof status,"%s   %d switch%s held at A: set SWITCH to AT 50%%",chain,discreteRows,discreteRows==1?"":"es");
     else std::snprintf(status,sizeof status,"%s   %d parameter%s move   %d switch%s (%s)   Source %s%s",chain,int(rows.size()),rows.size()==1?"":"s",discreteRows,discreteRows==1?"":"es",policy,source,editing?"   EDITING":"");
-    auto st=morphUi::status();well(st.x,st.y,st.w,st.h);textRaw(st.x+6,st.y,st.w-12,st.h,status,held?morphColours().accent:ref(style().readoutText),DT_LEFT);
+    auto st=morphUi::status();well(st.x,st.y,st.w,st.h);textRaw(st.x+morphUi::TextInset,st.y,st.w-2*morphUi::TextInset,st.h,status,held?morphColours().accent:ref(style().readoutText),DT_LEFT);
     }
     // Right half: every parameter that moves.
     morphScroll=std::clamp(morphScroll,0,std::max(0,int(rows.size())-morphUi::ListRows));
@@ -1015,17 +1018,17 @@ struct Editor::Impl {
       well(nameField.x,nameField.y,nameField.w,nameField.h);well(bar.x,bar.y,bar.w,bar.h);well(now.x,now.y,now.w,now.h);
       int index=morphScroll+line;if(index>=int(rows.size()))continue;
       int id=rows[index],r=morphPlan.rowOf[id];char name[48]{},value[64]{};morphUi::name(id,name,sizeof name);
-      textRaw(nameField.x+3,nameField.y,nameField.w-6,nameField.h,name,ref(style().readoutText));
-      const int bl=bar.x+morphUi::TrackInset,bw=bar.w-2*morphUi::TrackInset,bm=bar.y+bar.h/2;fillRaw(bl,bm,bw,1,k.dim);
+      textRaw(nameField.x+morphUi::TextInset,nameField.y,nameField.w-2*morphUi::TextInset,nameField.h,name,ref(style().readoutText));
+      const int bl=bar.x+morphUi::TrackInset,bw=bar.w-2*morphUi::TrackInset,bm=bar.y+bar.h/2;fillRaw(bl,bm-morphUi::TrackH/2,bw,morphUi::TrackH,k.dim);
       for(int i=0;i<count;++i){int x=bl+int(std::round(stepped(id,morphPlan.value[r][i])*(bw-1)));bool held=i==0||((morphPlan.explicitMask[r]>>i)&1);
-        fillRaw(x,bm-3,1,7,i==0?style().secondaryText:held?k.accent:k.dim);}
-      double nowValue=editing?s[id]:live[id];int x=bl+int(std::round(stepped(id,nowValue)*(bw-1)));fillRaw(x-1,bm-2,3,5,k.live);
-      valueText(id,editing?s:live,value,sizeof value);textRaw(now.x+3,now.y,now.w-6,now.h,value,ref(k.text));
+        fillRaw(x,bm-morphUi::TickH/2,1,morphUi::TickH,i==0?style().secondaryText:held?k.accent:k.text);}
+      double nowValue=editing?s[id]:live[id];int x=bl+int(std::round(stepped(id,nowValue)*(bw-1)));fillRaw(x-morphUi::LiveW/2,bm-morphUi::LiveH/2,morphUi::LiveW,morphUi::LiveH,k.live);
+      valueText(id,editing?s:live,value,sizeof value);textRaw(now.x+morphUi::TextInset,now.y,now.w-2*morphUi::TextInset,now.h,value,ref(k.text));
     }
     if(int(rows.size())>morphUi::ListRows){
-      const int top=matrixGrid::row(0),height=matrixGrid::row(morphUi::ListRows-1)+moduleGrid::SelectorHeight-top;
+      const int top=matrixGrid::row(0),height=matrixGrid::row(morphUi::ListRows-1)+moduleGrid::SelectorHeight-top-morphUi::ScrollEndGap;
       fillRaw(morphUi::ScrollX,top,morphUi::ScrollW,height,k.dim);
-      int thumb=std::max(8,height*morphUi::ListRows/int(rows.size())),offset=(height-thumb)*morphScroll/std::max(1,int(rows.size())-morphUi::ListRows);
+      int thumb=std::max(morphUi::ScrollThumbMin,height*morphUi::ListRows/int(rows.size())),offset=(height-thumb)*morphScroll/std::max(1,int(rows.size())-morphUi::ListRows);
       fillRaw(morphUi::ScrollX,top+offset,morphUi::ScrollW,thumb,k.accent);
     }
   }
@@ -1123,7 +1126,8 @@ struct Editor::Impl {
       gradient(0,-48,NativeWidth,NativeHeight,{62,98,106},{25,56,62});
       for(const auto &p:panels) {
         gradient(p.x+2,p.y+2,p.w-4,p.h-4,{49,83,91},{23,58,67});
-        const auto shell=faceGrid::shell(p),headerRect=faceGrid::header(p);
+        const auto shell=faceGrid::shell(p);auto headerRect=faceGrid::header(p);
+        if(p.y==MiddleRowBottom)headerRect.w=morphUi::tab(0).x-morphUi::TabGap-headerRect.x; // ends before MATRIX|MORPH, as VCF's ends before A|B
         bevel(shell.x,shell.y,shell.w,shell.h);
         headerMaterial(headerRect.x,headerRect.y,headerRect.w,headerRect.h);
         text(headerRect.x,headerRect.y,headerRect.w,headerRect.h,p.label,ref(style().headerText),true);
