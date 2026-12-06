@@ -359,8 +359,9 @@ private:
     SelectObject(dc,wavePen);Polyline(dc,pts.data(),int(pts.size()));SelectObject(dc,old);}
   // --------------------------------------------------------------- bake
   struct BakeResult{table::Converted converted;std::string played,details;double peakDb=-120,start=0,end=0,meanDiff=0,worstDiff=0;std::vector<double>diff;int rough=0,point=0,worstFrame=0;bool keyframes=false,waveMorph=false;bool ready=false;std::string error;} baked;
-  std::future<BakeResult> baking;bool bakeDc=true,bakeCompare=false;std::optional<State>keyA,keyB;
-  int bakeModeIndex()const{return std::clamp(int(SendMessageW(bakeMode,CB_GETCURSEL,0,0)),0,XS_MORPH_SWEEP?3:2);}
+  std::future<BakeResult> baking;bool bakeDc=true,bakeCompare=false;std::optional<State>keyA,keyB;std::vector<State>keyList;
+  int bakeModeIndex()const{return std::clamp(int(SendMessageW(bakeMode,CB_GETCURSEL,0,0)),0,XS_MORPH_SWEEP?4:3);}
+  bool listMode()const{return bakeModeIndex()==3;}
   bool abMode()const{int m=bakeModeIndex();return m==1||m==2;}
   static constexpr int BakeNotes[]={24,36,48,60,72,84};static constexpr double BakeTimes[]={.25,.5,1,2,4,8};
   bool bakeReady()const{return baked.ready&&!baking.valid()&&!preparation.valid();}
@@ -371,6 +372,12 @@ private:
     o.level=SendMessageW(bakeLevel,CB_GETCURSEL,0,0)==1?table::LevelMode::Flatten:table::LevelMode::Source;o.removeDC=bakeDc;
     int ph=int(SendMessageW(bakePhase,CB_GETCURSEL,0,0));auto phaseMode=ph==1?table::PhaseMode::Coherent:ph==2?table::PhaseMode::Off:table::PhaseMode::Align;
     o.phase=phaseMode;int mode=bakeModeIndex();
+    if(mode==3){if(keyList.size()<2){setStatus(L"KEYFRAMES: ADD AT LEAST TWO PANELS FIRST",true);return;}
+      table::KeyframeOptions k;k.frames=o.frames;k.note=o.note;k.capture=table::CapturePoint(std::clamp(int(SendMessageW(bakeCapture,CB_GETCURSEL,0,0)),0,3));k.removeDC=o.removeDC;
+      auto list=keyList;auto users=owner.readAssets?owner.readAssets():table::Document{};
+      baking=worker.submit([list,users,k]{BakeResult r;try{auto x=table::bakeKeyframeList(list,users,k);r.played=std::to_string(list.size())+" KEYFRAMES AT "+table::resynth::noteName(440*std::exp2((k.note-69)/12.));r.details=x.details;r.point=int(k.capture);r.keyframes=true;r.waveMorph=true;
+          r.converted=std::move(static_cast<table::Converted&>(x));r.ready=true;}catch(const std::exception&e){r.error=e.what();}return r;});
+      baked={};describeBake(false);setStatus(L"RENDERING THE KEYFRAMES OFFLINE (PRIVATE ENGINE, LIVE SOUND UNTOUCHED)...");SetTimer(window,1,40,nullptr);return;}
     if((mode==1||mode==2)&&(!keyA||!keyB)){setStatus(L"A TO B: SET A AND SET B FROM THE PANEL FIRST",true);return;}o.capture=table::CapturePoint(std::clamp(int(SendMessageW(bakeCapture,CB_GETCURSEL,0,0)),0,3));State patch=owner.read();auto users=owner.readAssets?owner.readAssets():table::Document{};
     if(mode==1||mode==2){table::KeyframeOptions k;k.frames=std::max(5,o.frames);k.note=o.note;k.capture=o.capture;k.removeDC=o.removeDC;k.method=mode==1?table::MorphMethod::Wave:table::MorphMethod::Param;
       auto a=*keyA,b=*keyB;
@@ -378,7 +385,7 @@ private:
           r.converted=std::move(static_cast<table::Converted&>(x));r.ready=true;}catch(const std::exception&e){r.error=e.what();}return r;});
       baked={};describeBake(false);setStatus(L"RENDERING A AND B OFFLINE (PRIVATE ENGINE, LIVE SOUND UNTOUCHED)...");SetTimer(window,1,40,nullptr);return;}
 #if XS_MORPH_SWEEP
-    const bool sweep=mode==3;
+    const bool sweep=mode==4;
     if(sweep&&!(users.morph&&!users.morph->empty())){setStatus(L"MORPH SWEEP: THE PATCH HAS NO MORPH",true);return;}
     baking=worker.submit([patch,users,o,sweep]{BakeResult r;try{auto b=sweep?morph::bakeMorph(patch,users,*users.morph,o):table::bakePatch(patch,users,o);
 #else
@@ -397,8 +404,9 @@ private:
     bool busy=baking.valid()||preparation.valid();int target=importTarget();
     bool ab=abMode();
     for(HWND c:{bakeNote,bakeFrames,bakeLevel,bakePhase,bakeMode})EnableWindow(c,!busy);EnableWindow(bakeTime,!busy&&!ab);
-    for(int id:{IdBakeSetA,IdBakeSetB}){HWND h=GetDlgItem(window,id);EnableWindow(h,!busy&&ab);bool set=id==IdBakeSetA?keyA.has_value():keyB.has_value();
-      SetWindowTextW(h,id==IdBakeSetA?(set?L"A: SET":L"SET A"):(set?L"B: SET":L"SET B"));InvalidateRect(h,nullptr,FALSE);}EnableWindow(bakeCapture,!busy&&table::bake::tapAvailable);EnableWindow(GetDlgItem(window,IdBakeDc),!busy);EnableWindow(GetDlgItem(window,IdBake),!busy);
+    bool list=listMode();
+    for(int id:{IdBakeSetA,IdBakeSetB}){HWND h=GetDlgItem(window,id);EnableWindow(h,!busy&&(ab||(list&&(id==IdBakeSetA?keyList.size()<16:!keyList.empty()))));bool set=id==IdBakeSetA?keyA.has_value():keyB.has_value();
+      if(list)SetWindowTextW(h,id==IdBakeSetA?L"ADD PANEL":L"CLEAR");else SetWindowTextW(h,id==IdBakeSetA?(set?L"A: SET":L"SET A"):(set?L"B: SET":L"SET B"));InvalidateRect(h,nullptr,FALSE);}EnableWindow(bakeCapture,!busy&&table::bake::tapAvailable);EnableWindow(GetDlgItem(window,IdBakeDc),!busy);EnableWindow(GetDlgItem(window,IdBake),!busy);
     EnableWindow(GetDlgItem(window,IdBakeCancel),!busy&&(baked.ready||!baked.error.empty()));EnableWindow(GetDlgItem(window,IdBakeCompare),!busy&&baked.ready&&!baked.diff.empty());
     wchar_t label[64];swprintf_s(label,L"STORE IN USER %d",target+1);HWND go=GetDlgItem(window,IdBakeStore);SetWindowTextW(go,label);EnableWindow(go,bakeReady());
     for(int id:{IdBakeDc,IdBake,IdBakeCancel,IdBakeCompare,IdBakeStore})InvalidateRect(GetDlgItem(window,id),nullptr,FALSE);
@@ -455,6 +463,12 @@ private:
     SelectObject(dc,old);}
   void paintBake(HDC dc){
     const auto&s=style();auto lines=bakeReport();
+    if(lines.empty()&&listMode()){text(dc,programmerGrid::canvasLine(0),L"KEYFRAMES  -  ONE TABLE THAT MORPHS THROUGH SEVERAL PANELS",s.primaryText,DT_LEFT,0);
+      if(keyList.empty())text(dc,programmerGrid::canvasLine(1),L"LOAD A PRESET, PRESS ADD PANEL; REPEAT FOR EACH KEYFRAME, THEN BAKE.",s.readoutText,DT_LEFT,0);
+      for(size_t i=0;i<keyList.size()&&i<7;++i){int differs=0;if(i)for(int k=0;k<Count;++k)differs+=keyList[i][k]!=keyList[i-1][k];
+        wchar_t t[128];if(i)swprintf_s(t,L"KEY %d   PANEL %d   -  %d CONTROLS DIFFER FROM KEY %d",int(i+1),int(i+1),differs,int(i));else swprintf_s(t,L"KEY 1   PANEL 1");
+        text(dc,programmerGrid::canvasLine(int(i)+1),i==6&&keyList.size()>7?std::wstring(L"... ")+std::to_wstring(keyList.size()-6)+L" MORE":std::wstring(t),s.readoutText,DT_LEFT,0);}
+      if(baking.valid())text(dc,programmerGrid::canvasLine(std::min<int>(8,int(keyList.size())+2)),L"RENDERING...",s.readoutText,DT_LEFT,0);return;}
     if(lines.empty()){text(dc,programmerGrid::canvasLine(0),L"PATCH TO TABLE",s.primaryText,DT_LEFT,0);
       text(dc,programmerGrid::canvasLine(1),L"PLAYS ONE NOTE OF THE CURRENT PATCH ON A PRIVATE ENGINE AND TURNS ITS SOUND OVER TIME INTO FRAMES.",s.readoutText,DT_LEFT,0);
       text(dc,programmerGrid::canvasLine(2),table::bake::tapAvailable?L"CAPTURE AT THE OSCILLATOR MIX, FILTER OUTPUT, AFTER THE AMP ENVELOPE, OR THE FINAL OUTPUT.":L"CAPTURE IS THE FINAL OUTPUT IN THIS BUILD.",mix(s.fieldFace,s.readoutText,.6),DT_LEFT,0);
@@ -559,8 +573,10 @@ private:
       case IdImport:startImport();return;
       case IdBake:startBake();return;case IdBakeStore:storeBake();return;case IdBakeCancel:baked={};bakeCompare=false;describeBake();return;case IdBakeCompare:bakeCompare=!bakeCompare;describeBake();InvalidateRect(window,nullptr,FALSE);return;
       case IdBakeDc:bakeDc=!bakeDc;InvalidateRect(from,nullptr,FALSE);return;
-      case IdBakeMode:if(code==CBN_SELCHANGE)describeBake();return;
-      case IdBakeSetA:case IdBakeSetB:(id==IdBakeSetA?keyA:keyB)=owner.read();describeBake(false);
+      case IdBakeMode:if(code==CBN_SELCHANGE){describeBake();InvalidateRect(window,nullptr,FALSE);}return;
+      case IdBakeSetA:case IdBakeSetB:if(listMode()){if(id==IdBakeSetA)keyList.push_back(owner.read());else keyList.clear();describeBake(false);InvalidateRect(window,nullptr,FALSE);
+          setStatus(L"KEYFRAMES: "+std::to_wstring(keyList.size())+(id==IdBakeSetA?L" PANELS  |  LOAD THE NEXT PRESET, THEN ADD PANEL AGAIN":L" PANELS"));return;}
+        (id==IdBakeSetA?keyA:keyB)=owner.read();describeBake(false);
         setStatus(id==IdBakeSetA?L"A SET FROM THE CURRENT PANEL  |  CHANGE THE PANEL, THEN SET B":L"B SET FROM THE CURRENT PANEL  |  PRESS BAKE");return;
     }
     drawCommand(id,code);}
@@ -604,7 +620,7 @@ public:
   Tab currentTab()const{return tab;}
 #if XS_MORPH_SWEEP
   // MORPH page BAKE TABLE...: the BAKE tab with MODE: MORPH SWEEP.
-  void openBakeMorph(HWND parent,int oscillator){open(parent,oscillator);SendMessageW(bakeMode,CB_SETCURSEL,3,0);selectTab(Bake);}
+  void openBakeMorph(HWND parent,int oscillator){open(parent,oscillator);SendMessageW(bakeMode,CB_SETCURSEL,4,0);selectTab(Bake);}
 #endif
   void open(HWND parent,int oscillator,bool visible=true){
     vco=oscillator;if(parent&&!IsWindowVisible(parent))visible=false;
@@ -650,7 +666,7 @@ public:
       child(L"BUTTON",L"DC: REMOVE",IdBakeDc,cell(6,2,ToolsY),K);bakeLevel=child(L"COMBOBOX",L"",IdBakeLevel,cell(8,2,ToolsY),K);add(bakeLevel,{L"LEVEL: SOURCE",L"LEVEL: FLATTEN"});
       bakePhase=child(L"COMBOBOX",L"",IdBakePhase,cell(10,2,ToolsY),K);add(bakePhase,{L"PHASE: ALIGN",L"PHASE: KEEP",L"PHASE: OFF"});
       bakeCapture=child(L"COMBOBOX",L"",IdBakeCapture,cell(0,4,Command1Y),K);
-      if(table::bake::tapAvailable)add(bakeCapture,{L"CAPTURE: OUTPUT",L"CAPTURE: OSC",L"CAPTURE: FILTER",L"CAPTURE: AMP"});else add(bakeCapture,{L"CAPTURE: OUTPUT"});bakeMode=child(L"COMBOBOX",L"",IdBakeMode,cell(4,4,Command1Y),K);add(bakeMode,{L"MODE: TIMELINE",L"MODE: A>B WAVE",L"MODE: A>B PARAM"});if(XS_MORPH_SWEEP)add(bakeMode,{L"MODE: MORPH SWEEP"});
+      if(table::bake::tapAvailable)add(bakeCapture,{L"CAPTURE: OUTPUT",L"CAPTURE: OSC",L"CAPTURE: FILTER",L"CAPTURE: AMP"});else add(bakeCapture,{L"CAPTURE: OUTPUT"});bakeMode=child(L"COMBOBOX",L"",IdBakeMode,cell(4,4,Command1Y),K);add(bakeMode,{L"MODE: TIMELINE",L"MODE: A>B WAVE",L"MODE: A>B PARAM",L"MODE: KEYFRAMES"});if(XS_MORPH_SWEEP)add(bakeMode,{L"MODE: MORPH SWEEP"});
       child(L"BUTTON",L"SET A",IdBakeSetA,cell(8,2,Command1Y),K);child(L"BUTTON",L"SET B",IdBakeSetB,cell(10,2,Command1Y),K);
       child(L"BUTTON",L"BAKE",IdBake,cell(0,4,Command2Y),K);child(L"BUTTON",L"CANCEL",IdBakeCancel,cell(4,2,Command2Y),K);child(L"BUTTON",L"COMPARE",IdBakeCompare,cell(6,2,Command2Y),K);child(L"BUTTON",L"STORE IN USER",IdBakeStore,cell(8,4,Command2Y),K);
       child(L"BUTTON",L"CHOOSE FILE...",IdChoose,cell(0,4,Command2Y),I);child(L"BUTTON",L"CANCEL",IdCancel,cell(4,4,Command2Y),I);child(L"BUTTON",L"IMPORT",IdImport,cell(8,4,Command2Y),I);

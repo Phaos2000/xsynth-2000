@@ -36,5 +36,13 @@ int main(){
    A=a;B=a;A[DistMode]=0;A[DistDrive]=.7;B[DistMode]=2./10;B[DistDrive]=.6;m=keyframe::interpolate(A,B,.5,h);
    CHECK(m[DistMode]==B[DistMode]&&std::abs(m[DistDrive]-.3)<1e-12&&h==0,"OFF end adopts B's distortion and ramps drive from 0");
    A=a;B=a;A[22]=.5;B[22]=1;m=keyframe::interpolate(A,B,1,h);CHECK(std::abs(m[22]-.98)<1e-9,"resonance clamped at .98 "<<m[22]);}
+  // Keyframe list: three patches, keys land exactly on their frames, segments morph.
+  {auto k0=a,k1=a,k2=a;k1[24]=.4;k2[24]=.8;KeyframeOptions q;q.frames=17;auto L=bakeKeyframeList({k0,k1,k2},users,q);
+   CHECK(L.frames==17,"list shape");auto one=bakeKeyframes(k0,k1,users,q);
+   double c0=corr(&L.samples[0],&one.samples[0],2048);CHECK(c0>.999,"first key = A of the A>B bake "<<c0);
+   double w2=1;for(int f=1;f<17;++f)w2=std::min(w2,corr(&L.samples[size_t((f-1)*2048)],&L.samples[size_t(f*2048)],2048));CHECK(w2>.85,"list smooth "<<w2);
+   bool refused=false;KeyframeOptions few;few.frames=9;try{bakeKeyframeList({k0,k1,k2,k0},users,few);}catch(const std::runtime_error&){refused=true;}CHECK(refused,"too few frames per segment refused");
+   refused=false;try{bakeKeyframeList({k0},users,q);}catch(const std::runtime_error&){refused=true;}CHECK(refused,"one key refused");
+   std::cout<<"LIST: "<<L.details<<" | worst neighbour "<<w2<<"\n";}
   bool threw=false;o.frames=3;try{bakeKeyframes(a,b,users,o);}catch(const std::runtime_error&){threw=true;}CHECK(threw,"too few frames");
   std::cout<<passes<<" passed, "<<fails<<" failed\n";return fails;}

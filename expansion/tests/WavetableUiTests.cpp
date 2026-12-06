@@ -85,6 +85,12 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
   check(IsWindowEnabled(GetDlgItem(programmer,83))!=FALSE,"COMPARE not offered after a timeline bake");SendMessageW(programmer,WM_COMMAND,83,0);UpdateWindow(programmer);SendMessageW(programmer,WM_COMMAND,83,0);
   SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=before;}),"bake not stored");
   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"bake became 16 x 2048");
+  // KEYFRAMES: ADD PANEL three times with different waves, BAKE, STORE.
+  {HWND mode=GetDlgItem(programmer,82);SendMessageW(mode,CB_SETCURSEL,3,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
+   for(double wv:{0.,.4,.8}){state[24]=wv;SendMessageW(programmer,WM_COMMAND,77,0);}
+   auto prior=assets.slots[0];SendMessageW(programmer,WM_COMMAND,79,0);check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"keyframes not ready");
+   SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"keyframes not stored");
+   check(assets.slots[0]->playback.frames==16,"keyframes became 16 frames");SendMessageW(programmer,WM_COMMAND,78,0);state[24]=0;}
   // A TO B (WAVE): SET A from the panel, change the wave, SET B, BAKE, STORE.
   HWND mode=GetDlgItem(programmer,82);SendMessageW(mode,CB_SETCURSEL,1,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
   check(IsWindowEnabled(GetDlgItem(programmer,77))&&!IsWindowEnabled(GetDlgItem(programmer,71)),"A/B buttons on, TIME off");
