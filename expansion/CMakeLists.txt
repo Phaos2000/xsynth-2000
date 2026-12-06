@@ -495,7 +495,7 @@ target_compile_definitions(xsynth_programmer_tests PRIVATE NOMINMAX WIN32_LEAN_A
 target_link_libraries(xsynth_programmer_tests PRIVATE gdiplus comdlg32 shell32 advapi32)
 add_test(NAME wave_programmer COMMAND xsynth_programmer_tests)
 # Wave Programmer phases 2-3e and the EDT editor-data container (portable; xsynth_table_assets links below).
-foreach(xsynth_wave_test edit_data:EditorDataTests resynth:ResynthTests bake:BakeTests capture_tap:CaptureTapTests keyframes:KeyframeTests draw_tools:DrawToolsTests table_ops:TableOpsTests)
+foreach(xsynth_wave_test edit_data:EditorDataTests themed_menu:ThemedMenuTests resynth:ResynthTests bake:BakeTests capture_tap:CaptureTapTests keyframes:KeyframeTests draw_tools:DrawToolsTests table_ops:TableOpsTests)
  string(REPLACE ":" ";" xsynth_wave_pair ${xsynth_wave_test})
  list(GET xsynth_wave_pair 0 xsynth_wave_name)
  list(GET xsynth_wave_pair 1 xsynth_wave_source)
