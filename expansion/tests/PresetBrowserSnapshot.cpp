@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Renders the preset browser and save sheet with the real GDI painter
 // (Tahoma, Graphite colours) to BMP files for visual review. Usage: snapshot <out-dir>
 #include "PresetGdiPainter.h"
+#include "ThemedMenu.h"
 #include <cstdio>
 #include <string>
 using namespace xs::presets;
@@ -34,7 +35,7 @@ int main(int argc, char **argv) {
   std::string out = argc > 1 ? argv[1] : ".";
   auto lib = sample(); auto pal = graphite();
   for (int scale : {1, 2}) {
-    for (int which = 0; which < 2; ++which) {
+    for (int which = 0; which < 3; ++which) {
       int w = 992 * scale, h = 568 * scale; BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
       HDC dc = CreateCompatibleDC(nullptr); void *bits = nullptr; HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); auto old = SelectObject(dc, bmp);
       {
@@ -44,6 +45,25 @@ int main(int argc, char **argv) {
         if (which == 0) {
           BrowserState s; s.query.scope = Scope::Factory; s.query.category = int(Category::Pad); s.query.tags = {"Evolving", "Alien"}; s.refresh(lib); s.selected = 1;
           drawBrowser(p, pal, lib, s);
+        } else if (which == 2) {
+          using namespace xs::menu;
+          for (int y = 48; y < 568; y += 40) p.gradient({0, y, 992, 40}, 0x2A2E32, 0x1F2226);
+          struct Mod { int x, w; const char *label; bool changed; } mods[] = {{538, 198, "VCF A >", true}, {736, 144, "DISTORTION", false}, {224, 240, "EG1 (VCA)", false}};
+          for (auto &m : mods) {
+            Rect bar{m.x + 12, 52, m.w - 24, 14}; p.gradient(bar, 0x3A4048, 0x23272C);
+            int tw = p.textWidth(m.label, 10, true); int cx = bar.x + bar.w / 2;
+            p.text(cx, bar.y + 7, m.label, 10, true, 0xBFD4E6, Align::Center);
+            drawIcon(p, pal, iconBox(cx + tw / 2, bar.y + 7), m.changed, false);
+          }
+          Menu items = {MenuItem::header("VCF A"), MenuItem::action("Copy", 1, "Ctrl+C"), MenuItem::action("Paste", 2, "Ctrl+V"), MenuItem::action("Paste to VCF B", 3).disabled(),
+                        MenuItem::separator(), MenuItem::radio("Classic cutoff", 10, false).sound(true), MenuItem::radio("Hz cutoff", 11, true).sound(true),
+                        MenuItem::check("Drive compensation", 12, true).sound(false), MenuItem::check("Key-follow resonance", 13, false).sound(true),
+                        MenuItem::submenu("Mutate", {MenuItem::action("5%", 20), MenuItem::action("10%", 21), MenuItem::action("20%", 22), MenuItem::action("40%", 23)}),
+                        MenuItem::separator(), MenuItem::action("Reset", 30), MenuItem::action("Randomize", 31)};
+          static MenuState menu; menu.open(p, items, 700, 70);
+          auto row = itemRect(menu.rect(0), menu.items(0), 9); menu.mouseMove(p, row.x + 10, row.y + 5);
+          auto sub = itemRect(menu.rect(1), menu.items(1), 1); menu.mouseMove(p, sub.x + 10, sub.y + 5);
+          drawMenu(p, pal, menu);
         } else {
           for (int y = 48; y < 568; y += 40) p.gradient({0, y, 992, 40}, 0x2A2E32, 0x1F2226);   // stand-in face
           SaveSheetState sheet; sheet.meta = derive(lib.entries[1].meta, lib.entries[2].meta.id, "someone", "2026-12-21", false);
@@ -53,7 +73,7 @@ int main(int argc, char **argv) {
         }
       }
       GdiFlush();
-      auto name = out + "/" + (which ? "preset-save" : "preset-browser") + (scale == 2 ? "@2x" : "") + ".bmp";
+      auto name = out + "/" + (which == 2 ? "themed-menu" : which ? "preset-save" : "preset-browser") + (scale == 2 ? "@2x" : "") + ".bmp";
       bool ok = save(name, w, h, static_cast<uint32_t *>(bits));
       SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc);
       if (!ok) { std::fprintf(stderr, "could not write %s\n", name.c_str()); return 1; }
