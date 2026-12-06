@@ -1,0 +1,28 @@
+#include "WaveKeyframes.h"
+#include "NewInstanceDefaults.h"
+#include <iostream>
+using namespace xs;using namespace xs::table;
+static int fails=0,passes=0;
+#define CHECK(c,m) do{if(c)++passes;else{++fails;std::cerr<<"FAIL "<<__LINE__<<": "<<m<<"\n";}}while(0)
+static double rms(const float*x,int n){double e=0;for(int i=0;i<n;++i)e+=double(x[i])*x[i];return std::sqrt(e/n);}
+static double corr(const float*a,const float*b,int n){double ab=0,aa=0,bb=0;for(int i=0;i<n;++i){ab+=a[i]*b[i];aa+=a[i]*a[i];bb+=b[i]*b[i];}return ab/std::sqrt(aa*bb);}
+int main(){
+  auto a=newInstanceState();Document users;auto b=a;
+  // B: a different (bright) oscillator wave, found as the one farthest from A.
+  {double low=2;for(double w:{.2,.4,.6,.8,1.}){auto t=a;t[24]=w;KeyframeOptions q;q.frames=5;auto r=bakeKeyframes(a,t,users,q);double c=corr(&r.samples[0],&r.samples[4*2048],2048);if(c<low){low=c;b=t;}}}
+  KeyframeOptions o;o.frames=17;
+  auto w=bakeKeyframes(a,b,users,o);
+  CHECK(w.frames==17&&w.length==2048,"shape");
+  double cEnds=corr(&w.samples[0],&w.samples[16*2048],2048);CHECK(cEnds<.95,"ends differ "<<cEnds);
+  // Midpoint keeps power (no crossfade dip): RMS within 0.3 dB of the ends' power mean.
+  double r0=rms(&w.samples[0],2048),r1=rms(&w.samples[16*2048],2048),rm=rms(&w.samples[8*2048],2048);
+  double expect=std::sqrt(.5*(r0*r0+r1*r1));double dip=20*std::log10(rm/expect);CHECK(std::abs(dip)<.3,"midpoint level "<<dip<<" dB");
+  // Neighbouring frames are close (smooth sweep).
+  double worst=1;for(int f=1;f<17;++f)worst=std::min(worst,corr(&w.samples[(f-1)*2048],&w.samples[f*2048],2048));CHECK(worst>.9,"smooth "<<worst);
+  std::cout<<"WAVE: ends corr "<<cEnds<<", mid dip "<<dip<<" dB, worst neighbour "<<worst<<"\n";
+  // PARAM: cutoff sweep A->B, the switch difference (wave) is held and reported.
+  auto c=a;c[21]=.15;auto d=a;d[21]=.9;d[24]=b[24];o.method=MorphMethod::Param;o.frames=9;
+  auto p=bakeKeyframes(c,d,users,o);CHECK(p.held>=1,"held switches "<<p.held);CHECK(p.details.find("at A")!=std::string::npos,"held reported");
+  std::cout<<"PARAM: "<<p.details<<"\n";
+  bool threw=false;o.frames=3;try{bakeKeyframes(a,b,users,o);}catch(const std::runtime_error&){threw=true;}CHECK(threw,"too few frames");
+  std::cout<<passes<<" passed, "<<fails<<" failed\n";return fails;}
