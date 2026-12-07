@@ -847,22 +847,26 @@ class Engine : public LegacyEngine {
       updateFilterControl(v,lfoSample,none.data(),float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
       return;
     }
-    // The lower half receives stepped sources, then the combined values.
-    // The upper half receives continuous sources. Compilation selected each
-    // slot's exact index; additions still run in the original slot order.
-    std::array<float,2*DestinationCount> destinations{};
+    // Windows code-generation experiment: separate scratch banks; retain
+    // slot order and the compiled route's continuous/stepped classification.
+    std::array<float,DestinationCount> destinations{},continuous{};
     float sensitivity0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0];
     float sensitivity1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
     const float source[]={0,lfoSample,float(v.eg[0].value*(1-sensitivity0+sensitivity0*v.velocity)),
       float(v.eg[1].value*(1-sensitivity1+sensitivity1*v.velocity)),v.velocity,(v.note-60)/36.f,
       float(state[31]),float(state[Pressure]),float(state[30]*2-1),v.random,1,XS_LFOV(v,1),XS_LFOV(v,2),XS_LFOV(v,3),XS_LFOV(v,4),XS_LFOV(v,5)};
 #ifdef XSYNTH_TEST_EAGER_VOICE_SUMS
-    if(useEagerVoiceSums)eagerVoiceSums(destinations,source);
-    else
+    if(useEagerVoiceSums){
+      std::array<float,2*DestinationCount> sums{};
+      eagerVoiceSums(sums,source);
+      std::copy_n(sums.data(),DestinationCount,destinations.data());
+      std::copy_n(sums.data()+DestinationCount,DestinationCount,continuous.data());
+    }else
 #endif
     for(int i=0;i<routeCount;++i) {
       const auto &route=activeRoutes[i];
-      destinations[route.sumIndex]+=source[route.source]*route.amount;
+      auto& bank=route.sumIndex>=DestinationCount?continuous:destinations;
+      bank[route.destination]+=source[route.source]*route.amount;
     }
     v.modSmoothing=false;
     // Removed routes retain their original eight-sample step tails. Each
@@ -888,7 +892,7 @@ class Engine : public LegacyEngine {
           v.modSmoothing=true;v.controlDestinations|=uint64_t(1)<<i;
         }else v.stepValue[i]=v.stepTarget[i];
       }
-      destinations[i]=std::clamp(destinations[DestinationCount+i]+v.stepValue[i],-4.f,4.f);
+      destinations[i]=std::clamp(continuous[i]+v.stepValue[i],-4.f,4.f);
       if(!controlRateMatrix)v.mod[i]=destinations[i];
     }
 #ifdef XSYNTH_TEST_EAGER_VOICE_SUMS
