@@ -446,6 +446,9 @@ class Engine {
   // Start the pattern at song time t: KEY anchors at t; BAR/SONG anchor on the grid, and a start a
   // little after a grid line (up to 1/8 step) still gets that step at t.
   void startAt(double t) {
+    // Starting a new grid discards any outstanding rolled-chord replay,
+    // including one accepted by a zero-frame control flush.
+    replayCollectedStep = false;
     override = -1;
     if(settings.restart == Restart::Key) { anchor = t; nextG = 0; return; }
     anchor = settings.restart == Restart::Bar ? barStart(t) : 0;
@@ -465,7 +468,6 @@ class Engine {
     return rate != std::clamp(settings.stepBeats, 1. / 64, 4.) || swing != std::clamp(settings.swing, .5, .75);
   }
   void startGrid() {
-    replayCollectedStep = false;
     const bool wasModulated = pairClock;
     const double rate = desiredStep();
     committedSwing = desiredSwing();
@@ -824,7 +826,7 @@ class Engine {
   static int fold(int p) { while(p > MaxPitch) p -= 12; while(p < MinPitch) p += 12; return p; }
 
   void fire(int64_t g, double t, int off) {
-    const bool replay = replayCollectedStep;
+    bool replay = replayCollectedStep;
     replayCollectedStep = false;
     if(queuedSlot >= 0 && (g - gBegin) % pattern.len(Trig) == 0) {
       const double oldSwing=settings.swing;
@@ -848,7 +850,7 @@ class Engine {
         while(sampleOf(stepTime(first))<off)++first;
         gBegin+=first-oldG;
         if(sampleOf(stepTime(first))>off){nextG=first;return;} // no new-grid event at the old loop boundary
-        g=first;t=stepTime(g);nextG=g+1; // coincident sample consumed once, using new rate/gate/swing
+        g=first;t=stepTime(g);nextG=g+1;replay=false; // coincident new-grid step is consumed once
       }
     }
     if(!pairClock) committedSwing = std::clamp(settings.swing, .5, .75);

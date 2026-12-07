@@ -147,8 +147,8 @@ struct GridScene {
   int source=6,baseDivision=7,frames=31000,secondKey=-1,slotRequest=-1,explicitRate=-1,explicitSwing=-1,seek=-1;
   int keyUp=-1,stopAt=-1,resumeAt=-1;
   double sampleRate=48000.,tempo=120.,baseSwing=.5,depth=2./11.,swingDepth=1.;
-  bool tagged=true,flush=false,freeClock=false;
-  double authoredRate=.125,seekBeats=3.15;
+  bool tagged=true,flush=false,freeClock=false,collectInFlush=false;
+  double authoredRate=.125,seekBeats=3.15,startPpq=0.;
   GridScene(){pattern.length=8;}
 };
 static double controlAt(const GridScene&s,int sample){
@@ -203,20 +203,24 @@ static std::vector<Event> gridTrace(const GridScene&scene,int block){
       // As in PerformanceRenderer, a direct LFO route can only see an already rendered sample.
       const auto lfo=[&](int){return controlAt(scene,pos-1);};
       bridge.values=am::evaluate(state,targets,mask,lfo);
+      ar::Clock clock{scene.tempo,true,scene.startPpq+pos*scene.tempo/(60.*scene.sampleRate),true,scene.sampleRate};
+      if(scene.seek>=0&&pos>=scene.seek)clock.ppq+=scene.seekBeats;
+      if(scene.freeClock){clock.valid=false;clock.ppqValid=false;clock.playing=false;clock.bpm=0.;}
+      if(scene.stopAt>=0&&pos>=scene.stopAt&&(scene.resumeAt<0||pos<scene.resumeAt))clock.playing=false;
+      clock.sigNum=7;clock.sigDen=8;
+      if(scene.collectInFlush&&pos==scene.secondKey){
+        const ar::Input key{0,65,true,1.f,42};
+        record(pos,arp.process(clock,0,&key,1,out.data(),int(out.size())));
+      }
       bridge.explicitWrites=pos==scene.explicitRate?ar::slotPlayBit(ArpRate):0;
       if(bridge.explicitWrites)arp.settings.stepBeats=scene.authoredRate;
       if(pos==scene.explicitSwing)arp.settings.swing=.75;
       bridge.values.setGrid(arp.settings);
       if(pos==scene.slotRequest)arp.selectSlot(1);
-      ar::Clock clock{scene.tempo,true,pos*scene.tempo/(60.*scene.sampleRate),true,scene.sampleRate};
-      if(scene.seek>=0&&pos>=scene.seek)clock.ppq+=scene.seekBeats;
-      if(scene.freeClock){clock.valid=false;clock.ppqValid=false;clock.playing=false;clock.bpm=0.;}
-      if(scene.stopAt>=0&&pos>=scene.stopAt&&(scene.resumeAt<0||pos<scene.resumeAt))clock.playing=false;
-      clock.sigNum=7;clock.sigDen=8;
       if(scene.flush)record(pos,arp.process(clock,0,nullptr,0,out.data(),int(out.size())));
       std::array<ar::Input,4>in{};int count=0;
       if(pos==0)in[count++]={0,60,true,1.f,41};
-      if(scene.secondKey>=pos&&scene.secondKey<pos+n)in[count++]={scene.secondKey-pos,65,true,1.f,42};
+      if(!scene.collectInFlush&&scene.secondKey>=pos&&scene.secondKey<pos+n)in[count++]={scene.secondKey-pos,65,true,1.f,42};
       if(scene.keyUp>=pos&&scene.keyUp<pos+n)in[count++]={scene.keyUp-pos,60,false,0.f,41};
       if(scene.frames-1>=pos&&scene.frames-1<pos+n)in[count++]={scene.frames-1-pos,0,false,0,-1,ar::Input::Panic};
       watching=true;
@@ -299,6 +303,12 @@ static void gridOracles(){
   auto renumbered=gridTrace(scene,1);
   check(times(renumbered,ar::Out::NoteOn)==std::vector<int>{0,6000,12000,24000,32000},"a regridded SONG downbeat was mistaken for a collected chord replay");
   partitioned(scene,renumbered);
+  scene=GridScene{};scene.restart=ar::Restart::Song;scene.startPpq=.75;
+  scene.secondKey=scene.explicitRate=100;scene.collectInFlush=true;scene.authoredRate=.5;
+  scene.gestures={{6000,1.},{6001,0.}};scene.swingDepth=0.;scene.frames=14500;
+  auto flushRegrid=gridTrace(scene,1);
+  check(times(flushRegrid,ar::Out::NoteOn)==std::vector<int>{0,6000,14000},"discarded flush replay suppressed the new SONG pair");
+  partitioned(scene,flushRegrid);
   scene=GridScene{};scene.pattern.steps[1].slide=true;scene.pattern.steps[2].note=7;scene.frames=12510;
   auto slide=gridTrace(scene,1);std::vector<int> released60;
   for(const auto&e:slide)if(e.kind==ar::Out::NoteOff&&e.pitch==60)released60.push_back(e.sample);
