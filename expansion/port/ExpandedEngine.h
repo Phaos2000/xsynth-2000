@@ -835,14 +835,17 @@ class Engine : public LegacyEngine {
       else updateFilterControl(v,lfoSample,v.mod.data(),float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
       return;
     }
-    // CPU cut 2026-12-05: no matrix routes and no step tails. Between full
-    // evaluations of the same prepare generation every value below except the
-    // filter control is constant (choices, curves, depths, rates; pitch and
-    // envelope-rate steps are zero), so only the filter recursion runs.
-    // Bit-identical; any prepare() changes the generation and forces the full path.
-    if(routeCount==0&&v.controlDestinations==0&&v.control&&!v.firstSample&&v.choicesGeneration==choicesGeneration){
-      static const std::array<float,DestinationCount> none{};
+    // With no routes or pending tails, the selectors and control targets stay
+    // fixed until prepare(). Keep grouped and departing unison voices on the
+    // full tick. Ordinary voices still renew their eight-sample interpolation.
+    bool reuseUnroutedTick=!groupLive&&v.group<0;
+#ifdef XSYNTH_TEST_EAGER_STATIC_CHOICES
+    reuseUnroutedTick&=!eagerStaticChoices;
+#endif
+    if(routeCount==0&&v.controlDestinations==0&&(v.control||reuseUnroutedTick)&&!v.firstSample&&v.choicesGeneration==choicesGeneration){
+      static constexpr std::array<float,DestinationCount> none{};
       v.modSmoothing=false;
+      if(!v.control)updatePitchAndEnvelopeSteps<false>(v,none.data(),false);
       float s0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],s1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
       updateFilterControl(v,lfoSample,none.data(),float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
       return;
@@ -985,19 +988,23 @@ class Engine : public LegacyEngine {
     v.tune=destinations[40]==0?1.f:std::exp2((n(MasterTune,40)-float(state[MasterTune]))/6.f);
     float glide=destinations[39]==0?p[8]:float(physical(8,n(8,39)));
     v.glideRate=destinations[39]==0?glideCoefficient:glide>=1?1:float(-std::expm1(std::log1p(-glide)*44100/(256*sr)));
+    updatePitchAndEnvelopeSteps<true>(v,destinations.data(),ramp);
+    updateFilterControl(v,lfoSample,destinations.data(),source[2],source[3]);
+  }
+  template<bool Routed>
+  void updatePitchAndEnvelopeSteps(Voice&v,const float*destinations,bool ramp){
     for(int e=0;e<2;++e){
-      float modulation=destinations[e?3:0];
+      float modulation=Routed?destinations[e?3:0]:0.f;
       float ratio=tuneBend*p[e?2:0]*(modulation!=0?std::exp2(modulation*4):1.f)*v.tune;
       // Matrix pitch can stack to +/-16 octaves. Optional (default off, phaos likes the
       // aliasing): keep the oscillator below 0.45 x sample rate.
       if(pitchLimit)ratio=std::min(ratio,.45f*sr/std::max(v.targetHz,1.f));
       if(sampleControl&&!ramp){v.pitchRatio[e]=ratio;v.pitchStep[e]=0;}else v.pitchStep[e]=(ratio-v.pitchRatio[e])*.125f;
-      for(int j=0;j<3;++j){float amount=destinations[(e?15:12)+j];
+      for(int j=0;j<3;++j){float amount=Routed?destinations[(e?15:12)+j]:0.f;
         float rate=std::clamp(baseRates[e][j]*(amount!=0?std::exp2(-4*amount):1.f),0.f,1.f);
         if(sampleControl&&!ramp){v.envelopeRate[e][j]=rate;v.envelopeStep[e][j]=0;}else v.envelopeStep[e][j]=(rate-v.envelopeRate[e][j])*.125f;
       }
     }
-    updateFilterControl(v,lfoSample,destinations.data(),source[2],source[3]);
   }
   void updateFilterControl(Voice&v,float lfoSample,const float*destinations,float envSource1,float envSource2){
     float hz=v.hz*tuneBend*v.tune;
@@ -1656,6 +1663,20 @@ public:
       if(distortionSources&(1u<<source))distortionNeedsEvaluation=true;
       if(widthSources&(1u<<source))widthNeedsEvaluation=true;
       if(ampSources&(1u<<source))ampNeedsEvaluation=true;
+    }
+    // A lone cutoff edit in a prepared, ungrouped expanded voice patch changes
+    // only the authored A cutoff. Preserve the prepare generation: even after
+    // a route is removed, a retained voice can still be finishing its control ramp.
+    // Group sharing, sample-rate routes, pending edits and generation wrap use prepare().
+    if(id==21&&!changed&&expandedLive&&!groupLive&&!sampleControl&&!filterRoute&&!dualControlFrames
+       &&choicesGeneration!=UINT32_MAX){
+      LegacyEngine::set(id,value);
+      p[21]=float(physical(21,state[21]));
+      cutoffBaseA=hzLaw?float(cutoffHzLaw(state[21])/440):p[21];
+      ++choicesGeneration;
+      lfoFeedbackMayExist|=lfoFeedbackEverRouted;
+      requestWidthTargets();
+      return;
     }
     // Spread is read per sample; it does not invalidate unrelated control caches.
     if(id==Detune){LegacyEngine::set(id,value);return;}
