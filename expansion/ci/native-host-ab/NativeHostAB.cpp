@@ -27,6 +27,9 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+#include <memory>
+#endif
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -295,7 +298,11 @@ uint64_t cpuCycles() {
     return cycles;
 }
 
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+int processThreads(std::vector<DWORD>* ids = nullptr) {
+#else
 int processThreads() {
+#endif
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     require(snapshot != INVALID_HANDLE_VALUE, "thread snapshot failed");
     THREADENTRY32 entry{};
@@ -304,7 +311,12 @@ int processThreads() {
     int threads = 0;
     if (Thread32First(snapshot, &entry)) {
         do {
-            if (entry.th32OwnerProcessID == pid) ++threads;
+            if (entry.th32OwnerProcessID == pid) {
+                ++threads;
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+                if (ids) ids->push_back(entry.th32ThreadID);
+#endif
+            }
         } while (Thread32Next(snapshot, &entry));
     }
     CloseHandle(snapshot);
@@ -385,7 +397,28 @@ void writePcm(const fs::path& path, const Pcm& pcm) {
     require(bool(file), "PCM write failed: " + path.string());
 }
 
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+struct ActivationThread {
+    DWORD tid = 0;
+    std::unique_ptr<void, decltype(&CloseHandle)> handle{nullptr, &CloseHandle};
+    ULONG64 before = 0, after = 0;
+    bool haveBefore = false, haveAfter = false;
+};
+struct CallbackTrace {
+    LARGE_INTEGER qpcBegin{}, qpcEnd{};
+    ULONG64 threadCycles = 0;
+    bool qpcValid = false, cyclesValid = false;
+};
+#endif
+
 struct Measurement {
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+    std::array<CallbackTrace, timedBlocks> traces{};
+    std::vector<ActivationThread> newThreads;
+    LARGE_INTEGER qpcHz{};
+    DWORD pid = 0, tid = 0;
+    int expectedHelpers = 0;
+#endif
     std::array<double, timedBlocks> callbackUs{};
     uint64_t process100ns = 0, processCycles = 0;
     int inactiveThreads = 0, activeThreads = 0;
@@ -395,9 +428,22 @@ Measurement timeScene(const Module& module, HostApplication& host, Input& input,
                       std::vector<uint8_t>& state, int expectedParameterCount, int expectedHelpers) {
     Runtime runtime(module);
     Measurement result;
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+    std::vector<DWORD> inactive, active;
+    result.inactiveThreads = processThreads(&inactive);
+    runtime.open(host, state, expectedParameterCount);
+    result.activeThreads = processThreads(&active);
+    for (const auto id : active) {
+        if (std::find(inactive.begin(), inactive.end(), id) != inactive.end()) continue;
+        auto& entry = result.newThreads.emplace_back();
+        entry.tid = id;
+        entry.handle.reset(OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, id));
+    }
+#else
     result.inactiveThreads = processThreads();
     runtime.open(host, state, expectedParameterCount);
     result.activeThreads = processThreads();
+#endif
     require(result.activeThreads >= result.inactiveThreads + expectedHelpers,
             "requested candidate helper was not observed during activation");
     for (int block = 0; block < warmBlocks; ++block) {
@@ -405,9 +451,43 @@ Measurement timeScene(const Module& module, HostApplication& host, Input& input,
         require(runtime.processor->process(runtime.data) == kResultOk, "warm-up callback failed");
     }
 
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+    result.pid = GetCurrentProcessId();
+    result.tid = GetCurrentThreadId();
+    result.expectedHelpers = expectedHelpers;
+    if (!QueryPerformanceFrequency(&result.qpcHz)) result.qpcHz.QuadPart = 0;
+    HANDLE thread = GetCurrentThread();
+    for (auto& entry : result.newThreads) {
+        entry.haveBefore = entry.handle && QueryThreadCycleTime(entry.handle.get(), &entry.before);
+    }
+#endif
     const auto cycleStart = cpuCycles();
     const auto timeStart = cpuTime100ns();
     bool ok = true;
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+    // Keep formatting, disk I/O, and thread discovery outside the measured loop.
+    // Thread cycles bracket the QPC interval. They are not elapsed CPU microseconds.
+    for (int block = 0; block < timedBlocks; ++block) {
+        input.prepare(runtime, warmBlocks + block);
+        auto& trace = result.traces[block];
+        ULONG64 before = 0, after = 0;
+        const bool haveBefore = QueryThreadCycleTime(thread, &before) != 0;
+        const auto fallbackStart = WallClock::now();
+        const bool haveBegin = QueryPerformanceCounter(&trace.qpcBegin) != 0;
+        const auto status = runtime.processor->process(runtime.data);
+        const bool haveEnd = QueryPerformanceCounter(&trace.qpcEnd) != 0;
+        const auto fallbackEnd = WallClock::now();
+        const bool haveAfter = QueryThreadCycleTime(thread, &after) != 0;
+        trace.qpcValid = haveBegin && haveEnd && result.qpcHz.QuadPart > 0 &&
+                         trace.qpcEnd.QuadPart >= trace.qpcBegin.QuadPart;
+        trace.cyclesValid = haveBefore && haveAfter && after >= before;
+        if (trace.cyclesValid) trace.threadCycles = after - before;
+        result.callbackUs[block] = trace.qpcValid
+            ? (trace.qpcEnd.QuadPart - trace.qpcBegin.QuadPart) * 1.e6 / result.qpcHz.QuadPart
+            : std::chrono::duration<double, std::micro>(fallbackEnd - fallbackStart).count();
+        ok &= status == kResultOk;
+    }
+#else
     for (int block = 0; block < timedBlocks; ++block) {
         input.prepare(runtime, warmBlocks + block);
         const auto start = WallClock::now();
@@ -415,8 +495,14 @@ Measurement timeScene(const Module& module, HostApplication& host, Input& input,
         result.callbackUs[block] = std::chrono::duration<double, std::micro>(WallClock::now() - start).count();
         ok &= status == kResultOk;
     }
+#endif
     result.process100ns = cpuTime100ns() - timeStart;
     result.processCycles = cpuCycles() - cycleStart;
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+    for (auto& entry : result.newThreads) {
+        entry.haveAfter = entry.handle && QueryThreadCycleTime(entry.handle.get(), &entry.after);
+    }
+#endif
     require(ok, "timed callback failed");
     require(result.processCycles > 0, "process cycle counter did not advance");
     return result;
@@ -440,6 +526,29 @@ void reportTiming(const Scene& scene, int pair, int order, const char* version,
                   << timing.callbackUs[i] << '\n';
     }
 }
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+void reportDiagnostics(const Scene& scene, int pair, int order, const char* version,
+                       const Measurement& result, std::ostream& callbacks, std::ostream& threads) {
+    for (size_t block = 0; block < result.traces.size(); ++block) {
+        const auto& trace = result.traces[block];
+        callbacks << scene.name << ',' << pair << ',' << order << ',' << version << ',' << block
+                  << ',' << result.callbackUs[block] << ',' << result.expectedHelpers << ',' << result.pid
+                  << ',' << result.tid << ',' << result.qpcHz.QuadPart << ',';
+        if (trace.qpcValid) callbacks << trace.qpcBegin.QuadPart;
+        callbacks << ',';
+        if (trace.qpcValid) callbacks << trace.qpcEnd.QuadPart;
+        callbacks << ',';
+        if (trace.cyclesValid) callbacks << trace.threadCycles;
+        callbacks << '\n';
+    }
+    for (const auto& entry : result.newThreads) {
+        threads << scene.name << ',' << pair << ',' << order << ',' << version << ',' << result.expectedHelpers
+                << ',' << result.pid << ',' << entry.tid << ',';
+        if (entry.haveBefore && entry.haveAfter && entry.after >= entry.before) threads << entry.after - entry.before;
+        threads << '\n';
+    }
+}
+#endif
 } // namespace
 
 int main(int argc, char** argv) {
@@ -472,11 +581,22 @@ int main(int argc, char** argv) {
         trials << std::setprecision(17)
                << "scene,pair,order,version,note_ons,unison,sample_rate,block,warm_blocks,timed_blocks,process_cpu_100ns,process_cycles,mean_callback_us,median_callback_us,p95_callback_us,max_callback_us,overruns,threads_before_activation,threads_active\n";
         callbacks << std::setprecision(17) << "scene,pair,order,version,timed_block,callback_us\n";
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+        std::ofstream diagnostics(out / "diagnostics.csv"), threads(out / "activation-threads.csv");
+        require(diagnostics && threads, "could not open diagnostic CSVs");
+        diagnostics << std::setprecision(17)
+                    << "scene,pair,order,version,timed_block,callback_us,helpers,pid,tid,qpc_frequency,qpc_start,qpc_end,thread_cycles\n";
+        threads << "scene,pair,order,version,helpers,pid,new_tid,thread_cycles\n";
+        std::cout << "Instrumented diagnostic timing; unavailable QPC or cycle samples are blank.\n";
+#endif
         HostApplication host;
         const std::array<Module::Ptr, 2> modules{loadModule(argv[1]), loadModule(argv[2])};
         constexpr const char* versions[] = {"baseline", "candidate"};
         bool allPcmPassed = true;
         for (const auto& scene : scenes) {
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+            if (std::strcmp(scene.name, "poly-32") && std::strcmp(scene.name, "unison-4x8")) continue;
+#endif
             auto state = sharedState(scene);
             Input input(scene);
             const auto baseline = capture(*modules[0], host, scene, input, state, sharedCount);
@@ -492,8 +612,16 @@ int main(int argc, char** argv) {
                                                   version == 0 ? sharedCount : xs::Count,
                                                   version == 0 ? 0 : candidateHelpers);
                     reportTiming(scene, pair + 1, order + 1, versions[version], timing, trials, callbacks);
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+                    reportDiagnostics(scene, pair + 1, order + 1, versions[version], timing, diagnostics, threads);
+#endif
                 }
             }
+#ifdef XSYNTH_CALLBACK_DIAGNOSTICS
+            diagnostics.flush();
+            threads.flush();
+            require(diagnostics && threads, "diagnostic CSV write failed");
+#endif
             audio.flush();
             trials.flush();
             callbacks.flush();

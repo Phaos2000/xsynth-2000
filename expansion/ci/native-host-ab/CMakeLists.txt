@@ -29,3 +29,12 @@ target_compile_definitions(xsynth_native_host_ab PRIVATE NOMINMAX WIN32_LEAN_AND
 target_compile_options(xsynth_native_host_ab PRIVATE /EHsc)
 target_link_options(xsynth_native_host_ab PRIVATE /STACK:8388608)
 target_link_libraries(xsynth_native_host_ab PRIVATE sdk_hosting shell32 ole32 uuid)
+
+option(XSYNTH_CALLBACK_DIAGNOSTICS "Build a host with per-callback Windows scheduler diagnostics" OFF)
+if(XSYNTH_CALLBACK_DIAGNOSTICS)
+  target_compile_definitions(xsynth_native_host_ab PRIVATE XSYNTH_CALLBACK_DIAGNOSTICS=1)
+  add_executable(xsynth_scheduler_trace SchedulerTrace.cpp)
+  target_compile_definitions(xsynth_scheduler_trace PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_compile_options(xsynth_scheduler_trace PRIVATE /EHsc)
+  target_link_libraries(xsynth_scheduler_trace PRIVATE advapi32)
+endif()

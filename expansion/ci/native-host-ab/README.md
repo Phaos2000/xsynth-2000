@@ -49,3 +49,29 @@ runner metadata, and scheduling mode are recorded with the CSVs. A failure of a
 PCM gate fails the job while retaining the timing and PCM evidence. The Linux
 engine and the isolated fold oracle provide separate evidence for individual
 changes. These native measurements compare the complete revisions.
+
+## Callback diagnostics
+
+A separate host build with `XSYNTH_CALLBACK_DIAGNOSTICS` defined runs `poly-32` and
+`unison-4x8`. Use the same DLLs, arguments and worker settings as the clean host.
+Give each diagnostic invocation its own output directory. It retains the original
+PCM replay, warm-up, pair order and trial length.
+
+`diagnostics.csv` records the calling process and thread IDs, QPC frequency in
+ticks per second, and raw QPC timestamps immediately around each plug-in call.
+The `thread_cycles` column brackets that interval with Windows thread-cycle
+queries. Both queries include some host measurement overhead. An empty field
+indicates unavailable data. Callback wall time falls back to the host steady
+clock if its raw QPC interval is unavailable.
+
+`activation-threads.csv` records the cycle delta across each 512-callback trial
+for each newly observed thread ID between the preactivation and active snapshots.
+A zero records no observed cycle increase. A missing delta records a failed cycle
+query. There is no row when no new thread was observed. Use the process and
+thread IDs with a scheduler trace in the same clock domain to identify off-CPU
+intervals. Thread cycles alone cannot establish elapsed off-CPU time. Use clean
+host trials for acceptance figures.
+
+Configure this host with the CMake option `-DXSYNTH_CALLBACK_DIAGNOSTICS=ON` to build both the instrumented host and `xsynth_scheduler_trace`. For a diagnostic pass, run `xsynth_scheduler_trace capture TRACE.etl HOST.exe BASELINE_DLL CANDIDATE_DLL OUTPUT_DIR CANDIDATE_HELPERS` with a fresh trace path and the full path to the host. Set `XSYNTH_WORKERS` to the same helper count. After the process exits, run `xsynth_scheduler_trace correlate TRACE.etl OUTPUT_DIR/diagnostics.csv OUTPUT_DIR/scheduler.csv`. Keep the capture sidecar beside the ETL through correlation. Keep the machine-wide trace private.
+
+A valid scheduled interval means Windows reported the callback thread as current. It can include interrupt service or time unavailable to the guest. The descheduled interval sums the time between matching switch-out and switch-in events. The correlator leaves durations blank if it cannot establish coverage.
