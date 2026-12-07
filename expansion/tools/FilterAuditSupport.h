@@ -36,7 +36,7 @@ namespace xs {struct DspValidationProbe {
  static auto&first(Engine&e){return e.pool[0];}
  static float request(const Engine&e){return e.pool[0].cachedCutoff;}
  static float lfo(const Engine&e){return e.lfoValue;}
- static void controlOnce(Engine&e,Voice&v,float lfo,float eg1,float eg2,const std::array<float,DestinationCount>&dest){e.updateFilterControl(v,lfo,dest,eg1,eg2);}
+ static void controlOnce(Engine&e,Voice&v,float lfo,float eg1,float eg2,const std::array<float,DestinationCount>&dest){e.updateFilterControl(v,lfo,dest.data(),eg1,eg2);}
  static void prepare(Engine&e){e.prepare();}
  static void advanceCoefficients(ProductionVoice&v){v.damping=std::clamp(v.damping+v.dampingStep,-.04f,2.f);v.resonanceStrength=std::clamp(v.resonanceStrength+v.resonanceStep,0.f,1.f);v.highG=std::max(0.f,v.highG+v.highStep);}
  static float raw(float p,int w,float pw){return Engine::raw(p,w,pw);}
