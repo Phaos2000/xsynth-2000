@@ -10,7 +10,10 @@
 #include <mutex>
 #include <thread>
 #include <vector>
-#include <xmmintrin.h>
+#include "Simd.h"
+#if defined(__aarch64__) || defined(_M_ARM64)
+#include <cfenv>
+#endif
 namespace xs {
 class PortableWorkers final:public GroupRunner {
 public:
@@ -26,7 +29,13 @@ public:
   ~PortableWorkers()override{shutdown();}
   int shares()const override{return helpers+1;}
   void run(Job f,void*context)override{
-    job=f;argument=context;csr=_mm_getcsr();remaining.store(helpers,std::memory_order_relaxed);
+    job=f;argument=context;
+#if defined(__aarch64__) || defined(_M_ARM64)
+    std::fegetenv(&floatEnvironment);
+#else
+    csr=_mm_getcsr();
+#endif
+    remaining.store(helpers,std::memory_order_relaxed);
     // Publish first, then look for sleepers (a helper registers as a sleeper
     // before its last look at the generation), so no wake-up is lost.
     generation.fetch_add(1,std::memory_order_seq_cst);
@@ -49,7 +58,11 @@ private:
         sleepers.fetch_sub(1,std::memory_order_seq_cst);start=std::chrono::steady_clock::now();
       }
       seen=now;if(stop.load())break;
+#if defined(__aarch64__) || defined(_M_ARM64)
+      std::fesetenv(&floatEnvironment);
+#else
       if(_mm_getcsr()!=csr)_mm_setcsr(csr);
+#endif
       job(argument,share);
       remaining.fetch_sub(1,std::memory_order_release);
     }
@@ -60,7 +73,12 @@ private:
   alignas(64) std::atomic<int> sleepers{0};
   std::atomic<bool> stop{false};
   std::mutex m;std::condition_variable cv;
-  Job job=nullptr;void*argument=nullptr;unsigned csr=0;
+  Job job=nullptr;void*argument=nullptr;
+#if defined(__aarch64__) || defined(_M_ARM64)
+  std::fenv_t floatEnvironment{};
+#else
+  unsigned csr=0;
+#endif
   Counter faults[MaxHelpers+1];
   std::vector<std::thread> threads;
 };

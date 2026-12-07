@@ -6,12 +6,23 @@
 #include "ArpSlotHost.h"
 #include "ArpMatrixModulation.h"
 #include "Simd.h"
+#if defined(__aarch64__) || defined(_M_ARM64)
+#include <cfenv>
+#endif
 
 namespace xs {
 struct PerformanceDenormals {
+#if defined(__aarch64__) || defined(_M_ARM64)
+ // The pinned SSE2NEON MXCSR helpers only change rounding. Set ARM's flush
+ // mode explicitly and restore the host's control and exception flags.
+ std::fenv_t previous{};
+ PerformanceDenormals(){std::fegetenv(&previous);_MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);}
+ ~PerformanceDenormals(){std::fesetenv(&previous);}
+#else
  unsigned previous=_mm_getcsr();
  PerformanceDenormals(){_mm_setcsr(previous|0x8040);}
  ~PerformanceDenormals(){_mm_setcsr(previous);}
+#endif
 };
 
 struct PerformanceLane {

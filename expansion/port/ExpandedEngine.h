@@ -14,7 +14,9 @@
 #include "GroupRunner.h"
 #ifdef XSYNTH_WORKER_THREADS
 #include <atomic>
-#if !defined(_MSC_VER)
+#if defined(__aarch64__) || defined(_M_ARM64)
+#include <chrono>
+#elif !defined(_MSC_VER)
 #include <x86intrin.h>
 #endif
 #endif
@@ -35,7 +37,7 @@
 #define XS_FAULTS numericalFaults
 #define XS_THREAD_ALIGN
 #endif
-#include <emmintrin.h>
+#include "Simd.h"
 #if defined(_MSC_VER)
 #include <intrin.h>
 #endif
@@ -1818,9 +1820,17 @@ public:
   // out costliest first (last sub-block's time) to whichever share is free.
   std::array<unsigned long long,MemberCapacity> groupCost{};
   unsigned&faultCounter(){if(workerFaultSink)return *workerFaultSink;return numericalFaults;}
+  // Only the relative cost of groups is used to schedule the next sub-block.
+  static unsigned long long groupClock(){
+#if defined(__aarch64__) || defined(_M_ARM64)
+    return std::chrono::steady_clock::now().time_since_epoch().count();
+#else
+    return __rdtsc();
+#endif
+  }
   static void blockShare(void*context,int){auto&j=*static_cast<BlockJob*>(context);
     for(int q;(q=j.next.fetch_add(1,std::memory_order_relaxed))<j.groupCount;){const int g=j.order[q];
-      const unsigned long long start=__rdtsc();j.engine->renderGroupBlock(g,j.count);j.engine->groupCost[g]=__rdtsc()-start;}}
+      const unsigned long long start=groupClock();j.engine->renderGroupBlock(g,j.count);j.engine->groupCost[g]=groupClock()-start;}}
   static bool distortionSteady(const distortion::Control&c){
     return !c.live()||(c.drive.remaining==0&&c.mix.remaining==0&&c.trim.remaining==0&&c.placementGain.remaining==0&&c.placementPhase==0&&c.requestedPlace==c.place&&c.fadeRemaining==0&&c.pending==c.mode[c.active]&&c.pendingLaw==c.law[c.active]&&c.pendingQuality==c.quality[c.active]);}
   // Every condition is decided from the state at the start of the sub-block and

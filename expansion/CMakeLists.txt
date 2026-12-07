@@ -4,6 +4,10 @@ string(REGEX REPLACE "^#define XSYNTH_VERSION \"([^\"]+)\".*" "\\1" XSYNTH_PRODU
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/port/Version.h" XSYNTH_NAME_LINE REGEX "^#define XSYNTH_PRODUCT_NAME \"")
 string(REGEX REPLACE "^#define XSYNTH_PRODUCT_NAME \"([^\"]+)\".*" "\\1" XSYNTH_PRODUCT_NAME "${XSYNTH_NAME_LINE}")
 project(Xsynth2000 VERSION ${XSYNTH_PRODUCT_VERSION} LANGUAGES CXX)
+if(UNIX AND NOT WIN32)
+ include(NativeUnix.cmake)
+ return()
+endif()
 # Worker threads (phaos 2026-12-06: on, 2 threads by default): note groups render on one
 # helper thread in 64-sample sub-blocks; output bit-identical to the serial engine.
 option(XSYNTH_WORKER_THREADS "Render note groups on helper threads (64-sample sub-blocks)" ON)

@@ -26,7 +26,11 @@
     }
     // Comparing bits also distinguishes a subnormal input when DAZ is enabled.
     // MXCSR bits 13..15 and 6 control rounding, flush-to-zero and denormals.
+#if defined(__aarch64__) || defined(_M_ARM64)
+    const unsigned mode=_MM_GET_ROUNDING_MODE()|_MM_GET_FLUSH_ZERO_MODE();
+#else
     const unsigned mode=_mm_getcsr()&0xe040u;
+#endif
     if(ampLevelBits==bits&&ampFloatMode==mode)return;
     gain=std::pow(level,float(1/(2*std::log10(2.))));
     ampLevelBits=bits;ampFloatMode=mode;

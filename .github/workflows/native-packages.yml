@@ -1,0 +1,70 @@
+name: Xsynth 2000 native package tests
+on:
+  push:
+    branches: [port/native-consolidated-20261207]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    name: ${{ matrix.os }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, arch: x86_64}
+          - {os: ubuntu-22.04, arch: i686}
+          - {os: macos-15-intel, arch: x86_64}
+          - {os: macos-15, arch: arm64}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare architecture and SDKs
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+            git clone https://github.com/apple/AudioUnitSDK external/AudioUnitSDK
+            git -C external/AudioUnitSDK checkout 922446d46881a6cde84dcaf0a94d7aad319b7213
+            if [[ "${{ matrix.arch }}" == arm64 ]]; then
+              git clone https://github.com/DLTcollab/sse2neon external/sse2neon
+              git -C external/sse2neon checkout ab5599bc7bd07a7eb2d515679eb11d1d6e552ab5
+            fi
+          elif [[ "${{ matrix.arch }}" == i686 ]]; then
+            sudo apt-get update
+            sudo apt-get install -y gcc-multilib g++-multilib
+          fi
+      - name: Configure, build and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p native-output/evidence
+          prefix=()
+          if [[ "${{ matrix.arch }}" == i686 ]]; then prefix=(linux32); fi
+          case "$RUNNER_OS-${{ matrix.arch }}" in
+            macOS-*) cmake -S expansion -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DSMTG_BUILD_UNIVERSAL_BINARY=OFF -DXSYNTH_AU=ON -DSMTG_AUDIOUNIT_SDK_PATH="$PWD/external/AudioUnitSDK" ;;
+            Linux-i686) linux32 cmake -S expansion -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=-m32 -malign-double -msse2 -mfpmath=sse" "-DCMAKE_C_FLAGS=-m32 -malign-double -msse2 -mfpmath=sse" -DCMAKE_EXE_LINKER_FLAGS=-m32 -DCMAKE_SHARED_LINKER_FLAGS=-m32 -DCMAKE_MODULE_LINKER_FLAGS=-m32 ;;
+            *) cmake -S expansion -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ;;
+          esac
+          "${prefix[@]}" cmake --build build --config Release --parallel 2 2>&1 | tee native-output/evidence/build.log
+          hosts=(xsynth_vst3_package_host validator)
+          if [[ "$RUNNER_OS" == macOS ]]; then hosts+=(Xsynth2000AU xsynth_au_package_host); fi
+          "${prefix[@]}" cmake --build build --config Release --parallel 2 --target "${hosts[@]}" 2>&1 | tee native-output/evidence/hosts-build.log
+          "${prefix[@]}" ctest --test-dir build -C Release --output-on-failure --no-tests=error 2>&1 | tee native-output/evidence/ctest.log
+      - name: Qualify extracted packages
+        shell: bash
+        run: |
+          prefix=()
+          if [[ "${{ matrix.arch }}" == i686 ]]; then prefix=(linux32); fi
+          "${prefix[@]}" bash expansion/tools/test_native_package.sh "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xsynth-native-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            native-output/evidence/
+            native-output/xsynth-2000-*.tar.gz
+            native-output/xsynth-2000-*.zip
+          if-no-files-found: warn
+          retention-days: 14

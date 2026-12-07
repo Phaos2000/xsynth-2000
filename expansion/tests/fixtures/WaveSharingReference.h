@@ -13,7 +13,7 @@
 #include "PhaseWrap.h"
 #include "LfoMotion.h"
 #include "DiscreteDiagnostics.h"
-#include <emmintrin.h>
+#include "Simd.h"
 #if defined(_MSC_VER)
 #include <intrin.h>
 #endif

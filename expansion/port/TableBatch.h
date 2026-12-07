@@ -1,7 +1,7 @@
 // GPL-2.0-or-later. Exact SSE2 member table lanes; independent clocks and histories.
 #pragma once
 #include "TableOscillator.h"
-#include <emmintrin.h>
+#include "Simd.h"
 #if defined(_MSC_VER)
 #define XS_MEMBER_VECTORCALL __vectorcall
 #else

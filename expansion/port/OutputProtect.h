@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <xmmintrin.h>
+#include "Simd.h"
 namespace xs::protect {
 template<int Capacity> struct Maximum {
  std::array<double,Capacity> value{};std::array<int64_t,Capacity> time{};

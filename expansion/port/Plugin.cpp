@@ -12,12 +12,16 @@
 #include "OutputProtect.h"
 #include "ProtectState.h"
 #include <atomic>
+#include "ArpEdit.h"
+#include <chrono>
+#ifdef _WIN32
 #include "Editor.h"
+#endif
 #include "Version.h"
 #include "StateExchange.h"
 #include "DocumentExchange.h"
 #include "ProductIdentity.h"
-#include <xmmintrin.h>
+#include "Simd.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ustring.h"
 #include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
@@ -43,7 +47,7 @@ static_assert(std::atomic<bool>::is_always_lock_free,"PROTECT flag must remain l
 static_assert(std::atomic<double>::is_always_lock_free,"GUI clock telemetry must remain lock-free");
 const FUID ProcessorID(0x7923268C, 0x1C9D43DE, 0xAA65DAAC, 0x78C5232D);
 const FUID ControllerID(0x0C0B572A, 0x7CD34DC5, 0x95F21C41, 0x22650E26);
-bool load(IBStream *stream,xs::State&state,xs::table::Document* assets=nullptr,bool* protect=nullptr){try{
+bool load(IBStream *stream,xs::State&state,xs::table::Document* assets=nullptr,bool* protect=nullptr,bool* keepProtection=nullptr){try{
   std::vector<uint8_t> bytes(8);int32 n=0;
   if(!stream||stream->read(bytes.data(),8,&n)!=kResultOk||n!=8)return false;
   size_t total=0;
@@ -54,7 +58,7 @@ bool load(IBStream *stream,xs::State&state,xs::table::Document* assets=nullptr,b
   size_t header=bytes.size();bytes.resize(total);
   if(stream->read(bytes.data()+header,int32(total-header),&n)!=kResultOk||n!=total-header)return false;
   xs::table::Document doc;auto prepared=std::async(std::launch::async,[&]{return xs::decodeDocument(bytes.data(),bytes.size(),state,doc);});if(!prepared.get())return false;
-  bool enabled=false;if(!xs::protect::readHost(bytes,enabled))return false;
+  bool enabled=false;if(!xs::protect::readHost(bytes,enabled,keepProtection))return false;
   if(protect)*protect=enabled;
   if(assets)*assets=std::move(doc);return true;
 }catch(...){return false;}
@@ -204,11 +208,12 @@ public:
   tresult PLUGIN_API setState(IBStream *s) override {
     std::lock_guard<std::mutex> preparation(preparationOnly);
     xs::State v;xs::table::Document doc;
-    bool enabled=false;
-    if (!load(s, v,&doc,&enabled))
+    bool enabled=false,keepProtection=false;
+    if (!load(s, v,&doc,&enabled,&keepProtection))
       return kResultFalse;
     if(!states.restore(v,doc))return kResultFalse;
-    protectEnabled.store(enabled,std::memory_order_relaxed);return kResultOk;
+    if(!keepProtection)protectEnabled.store(enabled,std::memory_order_relaxed);
+    return kResultOk;
   }
   tresult PLUGIN_API getState(IBStream *s) override {
     if (!s)
@@ -329,6 +334,7 @@ public:
   }
 };
 class Controller;
+#ifdef _WIN32
 class View : public CPluginView, public IPlugViewContentScaleSupport {
   Controller *controller;
   xs::Editor editor;
@@ -391,13 +397,18 @@ public:
   DEFINE_INTERFACES DEF_INTERFACE(IPlugViewContentScaleSupport) END_DEFINE_INTERFACES(CPluginView)
       REFCOUNT_METHODS(CPluginView)
 };
+#endif
 class Controller : public EditControllerEx1, public IMidiMapping {
 public:
   std::atomic<uint32_t> latestArpMonitor{xs::arp::MonitorSnapshot{}.pack()};
   xs::arp::learn::Capture latestArpLearn;
-  ULONGLONG arpSlotRequestAt=0,arpMonitorSeenAt=0;uint32_t arpMonitorSeen=xs::arp::MonitorSnapshot{}.pack();
+  static uint64_t monitorMilliseconds() {
+    using namespace std::chrono;
+    return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+  }
+  uint64_t arpSlotRequestAt=0,arpMonitorSeenAt=0;uint32_t arpMonitorSeen=xs::arp::MonitorSnapshot{}.pack();
   xs::arp::MonitorSnapshot readArpMonitor(){
-    auto now=GetTickCount64();
+    auto now=monitorMilliseconds();
     if(now-arpSlotRequestAt>=30){arpSlotRequestAt=now;auto*message=allocateMessage();if(message){message->setMessageID("XsynthArpSlotRequest");sendMessage(message);message->release();}}
     const auto raw=latestArpMonitor.load(std::memory_order_relaxed);auto monitor=xs::arp::MonitorSnapshot::unpack(raw);
     if(raw!=arpMonitorSeen){arpMonitorSeen=raw;arpMonitorSeenAt=now;}
@@ -405,8 +416,8 @@ public:
     return monitor;
   }
   xs::arp::SlotStatus readArpSlotStatus(){return readArpMonitor().slot;}
-  std::atomic<double> latestTempo{120},latestRate{48000};ULONGLONG clockRequestAt=0;
-  void requestClock(){auto now=GetTickCount64();if(now-clockRequestAt<250)return;clockRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthClockRequest");sendMessage(message);message->release();}
+  std::atomic<double> latestTempo{120},latestRate{48000};uint64_t clockRequestAt=0;
+  void requestClock(){auto now=monitorMilliseconds();if(now-clockRequestAt<250)return;clockRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthClockRequest");sendMessage(message);message->release();}
   tresult PLUGIN_API notify(IMessage*message)override{
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthArpSlotReply")){
       int64 status=0,monitor=0;if(message->getAttributes()->getInt("status",status)!=kResultOk||status<0||status>1023||!xs::arp::SlotStatus::valid(uint32_t(status)))return kInvalidArgument;
@@ -423,8 +434,8 @@ public:
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthMorphReply")){double position=-1;if(message->getAttributes()->getFloat("position",position)!=kResultOk||!std::isfinite(position))return kInvalidArgument;latestMorph.store(position,std::memory_order_relaxed);double y=0;if(message->getAttributes()->getFloat("y",y)!=kResultOk||!std::isfinite(y))y=0;latestMorphY.store(y,std::memory_order_relaxed);return kResultOk;}
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockReply")){double tempo=0,rate=0;if(message->getAttributes()->getFloat("tempo",tempo)!=kResultOk||message->getAttributes()->getFloat("rate",rate)!=kResultOk||!std::isfinite(tempo)||tempo<=0||!std::isfinite(rate)||rate<=0)return kInvalidArgument;latestTempo.store(tempo,std::memory_order_relaxed);latestRate.store(rate,std::memory_order_relaxed);return kResultOk;}return EditControllerEx1::notify(message);}
   int lastFilter=0,lastCycle=0,lastMorphPage=0;
-  std::atomic<double> latestMorph{-1},latestMorphY{0};ULONGLONG morphRequestAt=0;
-  void requestMorph(){auto now=GetTickCount64();if(now-morphRequestAt<30)return;morphRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthMorphRequest");sendMessage(message);message->release();}
+  std::atomic<double> latestMorph{-1},latestMorphY{0};uint64_t morphRequestAt=0;
+  void requestMorph(){auto now=monitorMilliseconds();if(now-morphRequestAt<30)return;morphRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthMorphRequest");sendMessage(message);message->release();}
   void auditionMorph(int point){auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthMorphAudition");message->getAttributes()->setInt("point",point);sendMessage(message);message->release();}
   bool protectEnabled=true;
   bool setProtect(bool enabled){
@@ -441,7 +452,9 @@ public:
   void publishAssets(const xs::table::Document&doc){std::lock_guard<std::mutex>lock(assetsOnly);assets=doc;++assetsRevision;}
   double editorWidth = xs::NativeWidth; // Logical pixels; monitor DPI is never serialized.
   std::array<int,2> lastTableSource{1,1}; // UI-only recall, independent per VCO.
+#ifdef _WIN32
   std::vector<View *> views;
+#endif
   tresult PLUGIN_API getState(IBStream *stream) override {
     if (!stream) return kInvalidArgument;
     std::array<uint8_t, 16> bytes{'X','S','E','U',1,0,0,0};
@@ -460,7 +473,9 @@ public:
     double width; std::memcpy(&width, &value, 8);
     if (!std::isfinite(width) || width < 400 || width > 1920) return kResultFalse;
     editorWidth = width <= 625 ? xs::NativeWidth : width;
+#ifdef _WIN32
     for (auto view : views) view->requestSize();
+#endif
     return kResultOk;
   }
   tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue value) override {
@@ -589,15 +604,17 @@ public:
     {std::lock_guard<std::mutex>lock(assetsOnly);assets.matrixTargets[slot]=uint8_t(destination);++assetsRevision;}
     setDirty(true);return true;
   }
+#ifdef _WIN32
   IPlugView *PLUGIN_API createView(FIDString name) override {
     return name && std::strcmp(name, ViewType::kEditor) == 0 ? new View(this) : nullptr;
   }
+#endif
   tresult PLUGIN_API setComponentState(IBStream *s) override {
     xs::State v;xs::table::Document doc;
-    bool enabled=false;
-    if (!load(s, v,&doc,&enabled))
+    bool enabled=false,keepProtection=false;
+    if (!load(s, v,&doc,&enabled,&keepProtection))
       return kResultFalse;
-    protectEnabled=enabled;
+    if(!keepProtection)protectEnabled=enabled;
     publishAssets(doc);
     for (int i = 0; i < xs::Count; ++i)
       setParamNormalized(xs::hostId(i), v[i]);
@@ -737,6 +754,7 @@ public:
   DEFINE_INTERFACES DEF_INTERFACE(IMidiMapping) END_DEFINE_INTERFACES(EditControllerEx1)
       REFCOUNT_METHODS(EditControllerEx1)
 };
+#ifdef _WIN32
 View::View(Controller *c) : controller(c) {
   controller->addRef();
   controller->views.push_back(this);
@@ -797,6 +815,7 @@ tresult View::onSize(ViewRect *r) {
   editor.resize(r->getWidth(), r->getHeight());
   return CPluginView::onSize(r);
 }
+#endif
 } // namespace
 BEGIN_FACTORY_DEF(XSYNTH_VENDOR_NAME, "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(ProcessorID), PClassInfo::kManyInstances, kVstAudioEffectClass,

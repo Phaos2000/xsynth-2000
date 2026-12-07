@@ -126,6 +126,17 @@ if(XCODE AND SMTG_ENABLE_AUV2_BUILDS)
 
         add_dependencies(${target} ${ARG_VST3_PLUGIN_TARGET})
 
+        # Allow packaging clients to build a relocatable AU without modifying
+        # the developer's registered components.
+        if(SMTG_AUV2_EMBED_WITHOUT_INSTALL)
+            set(embedded "${outputdir}/${ARG_BUNDLE_NAME}.component/Contents/Resources/plugin.vst3")
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E rm -rf "${embedded}"
+                COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:${ARG_VST3_PLUGIN_TARGET}>" "${embedded}"
+                VERBATIM)
+            return()
+        endif()
+
         add_custom_command(TARGET ${target} POST_BUILD 
             COMMAND /bin/mkdir "-p" ${outputdir}/${ARG_BUNDLE_NAME}.component/Contents/Resources
             COMMAND /bin/rm "-f" "${outputdir}/${ARG_BUNDLE_NAME}.component/Contents/Resources/plugin.vst3"

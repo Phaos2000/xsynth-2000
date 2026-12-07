@@ -10,8 +10,9 @@ inline std::vector<uint8_t> encodeHost(const State&s,const table::Document&doc,b
  return b;
 }
 // Call after decodeDocument validation. Missing metadata always means legacy OFF.
-inline bool readHost(const std::vector<uint8_t>&b,bool&enabled){
+inline bool readHost(const std::vector<uint8_t>&b,bool&enabled,bool*keepProtection=nullptr){
  enabled=false;
+ if(keepProtection)*keepProtection=false;
  if(b.size()<32||std::memcmp(b.data(),"XSED\7\0\0\0",8))return true;
  bool found=false;size_t at=32;
  for(uint32_t i=0;i<documentState::u32(b.data()+20);++i){
@@ -22,6 +23,14 @@ inline bool readHost(const std::vector<uint8_t>&b,bool&enabled){
    if(found||len!=4||b[payload]!=1||b[payload+1]>1||b[payload+2]||b[payload+3])return false;
    found=true;enabled=b[payload+1]!=0;
   }
+#ifndef _WIN32
+  // Native host presets have no custom editor to apply patches. Their export-only
+  // marker preserves PROTECT. A subsequent project save writes the normal RTC flag.
+  if(keepProtection&&b[at]==0x80&&!std::memcmp(b.data()+at+1,"PS1",3)){
+   if(found||len!=0)return false;
+   found=true;*keepProtection=true;
+  }
+#endif
   at=(payload+len+3)&~size_t(3);
  }
  return at==b.size();
