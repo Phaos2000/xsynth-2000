@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "Core.h"
 #include "ArpState.h"
+#include "ArpSlotHost.h"
 #include "ProtectState.h"
 #include <deque>
 #include "ProductIdentity.h"
@@ -482,6 +483,42 @@ int main(int argc, char **argv) {
       }
       prior.seek(0,IBStream::kIBSeekSet,nullptr);check(component->setState(&prior)==kResultOk,"restore after live slot test");
       std::cout<<"PASS live ARPS boundary writeback, active save/reopen, and same-sample automation precedence\n";
+    }
+    { // Unsupported live rates must not momentarily enter the scheduler, and refusal is available off the audio thread.
+      MemoryStream prior;check(component->getState(&prior)==kResultOk,"save before unsupported-slot test");
+      struct SlotStatusSink : IConnectionPoint {
+        xs::arp::SlotStatus status{};bool received=false;
+        tresult PLUGIN_API connect(IConnectionPoint*)override{return kResultOk;}
+        tresult PLUGIN_API disconnect(IConnectionPoint*)override{return kResultOk;}
+        tresult PLUGIN_API queryInterface(const TUID,void**out)override{*out=nullptr;return kNoInterface;}
+        uint32 PLUGIN_API addRef()override{return 1;}uint32 PLUGIN_API release()override{return 1;}
+        tresult PLUGIN_API notify(IMessage*m)override{int64 raw=0;if(!m||!m->getMessageID()||std::strcmp(m->getMessageID(),"XsynthArpSlotReply")||m->getAttributes()->getInt("status",raw)!=kResultOk||raw<0||raw>1023||!xs::arp::SlotStatus::valid(uint32_t(raw)))return kResultFalse;status=xs::arp::SlotStatus::unpack(uint32_t(raw));received=true;return kResultOk;}
+      } sink;
+      check(processorLink->disconnect(controllerLink)==kResultOk&&processorLink->connect(&sink)==kResultOk,"connect status reply sink");
+      auto query=[&](){sink.received=false;HostMessage request;request.setMessageID("XsynthArpSlotRequest");check(processorLink->notify(&request)==kResultOk&&sink.received,"non-RT active slot/status reply missing");return sink.status;};
+      for(int mode:{0,1,2}){ // reject / KEEP SETTINGS bypass / full PARM-authoritative recall of custom B
+        auto fixture=xs::defaults();fixture[xs::ArpState]=.5;fixture[xs::ArpSlot]=mode==2?1./3.:0.;fixture[xs::ArpRate]=7./11;fixture[xs::ArpRestart]=1.;
+        auto patch=std::make_shared<xs::arp::Patch>();patch->slots[0].length=4;patch->slots[1].length=4;patch->slots[1].play.valid=true;patch->slots[1].play.stepBeats=.3f;patch->keepSettings=mode==1;
+        xs::table::Document document;document.arp=patch;const auto raw=xs::arp::state::encode(*patch);auto bytes=xs::protect::encodeHost(fixture,document,false);MemoryStream initial(bytes.data(),bytes.size());
+        check(component->setState(&initial)==kResultOk,"restore unsupported-slot fixture");component->setActive(true);processor->setProcessing(true);
+        constexpr int block=127,boundary=22050;int slotOutputs=0;
+        for(int start=0;start<boundary+12000;start+=block){
+          EventList events;ParameterChanges changes,outputs;int32 index=0;
+          if(start==0){Event e{};e.type=Event::kNoteOnEvent;e.noteOn.pitch=60;e.noteOn.velocity=1.;events.addEvent(e);if(mode!=2)changes.addParameterData(xs::hostId(xs::ArpSlot),index)->addPoint(17,1./3.,index);}
+          ProcessContext clock{};clock.state=ProcessContext::kTempoValid|ProcessContext::kPlaying|ProcessContext::kProjectTimeMusicValid;clock.tempo=120;clock.projectTimeMusic=start/22050.;clock.sampleRate=44100;
+          ProcessData data{};data.numSamples=block;data.symbolicSampleSize=kSample32;data.processMode=kOffline;data.inputEvents=&events;data.inputParameterChanges=&changes;data.outputParameterChanges=&outputs;data.processContext=&clock;
+          check(processor->process(data)==kResultOk,"unsupported slot render");
+          for(int q=0;q<outputs.getParameterCount();++q){auto*queue=outputs.getParameterData(q);for(int p=0;p<queue->getPointCount();++p){int32 offset;ParamValue value;check(mode==1&&queue->getParameterId()==xs::hostId(xs::ArpSlot)&&queue->getPoint(p,offset,value)==kResultOk&&start+offset==boundary&&value==1./3.,"unsupported request wrote fake rate or early slot");++slotOutputs;}}
+          if(start==0){const auto status=query();check(status.active==(mode==2?1:0)&&status.requested==1&&status.queued==(mode==1?1:-1)&&status.reason==(mode==0?xs::arp::SlotReason::UnsupportedRate:mode==2?xs::arp::SlotReason::RecalledWithHostRate:xs::arp::SlotReason::None),"requested/active/queued/refusal telemetry incorrect");}
+        }
+        const auto status=query();check(status.active==(mode==0?0:1)&&status.queued==-1&&slotOutputs==(mode==1?1:0),"unsupported/live slot final commitment wrong");
+        MemoryStream saved;check(component->getState(&saved)==kResultOk,"save custom rate document");xs::State actual;xs::table::Document assets;
+        check(xs::decodeDocument(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),actual,assets)&&assets.arp&&actual[xs::ArpSlot]==(mode==0?0.:1./3.)&&actual[xs::ArpRate]==7./11&&xs::arp::state::encode(*assets.arp)==raw,"custom rate was snapped, deleted or persisted as active host rate");
+        processor->setProcessing(false);component->setActive(false);
+      }
+      check(processorLink->disconnect(&sink)==kResultOk&&processorLink->connect(controllerLink)==kResultOk,"restore controller status link");
+      prior.seek(0,IBStream::kIBSeekSet,nullptr);check(component->setState(&prior)==kResultOk,"restore after custom rate test");
+      std::cout<<"PASS unsupported slot refusal, active host rate/payload preservation, KEEP SETTINGS, recall and off-thread status\n";
     }
     { // Pathological host burst: the dropped note-off must trigger an exact-sample safety release.
       MemoryStream prior;check(component->getState(&prior)==kResultOk,"save before overflow");

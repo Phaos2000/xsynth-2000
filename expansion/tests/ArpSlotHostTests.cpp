@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Portable live slot host boundary, saved PARM and automation precedence.
 #include "Core.h"
 #include "ArpSlotHost.h"
+#include "ArpState.h"
 #include "Morph.h"
 #include <iostream>
 #include <stdexcept>
@@ -10,7 +11,7 @@ namespace ar=xs::arp;
 int checks=0;
 void check(bool c,const char*m){++checks;if(!c)throw std::runtime_error(m);}
 struct Host {
-  ar::Engine arp; ar::SlotTransition transition; unsigned explicitWrites=0;
+  ar::Engine arp; ar::SlotTransition transition; ar::SlotSelection selection; unsigned explicitWrites=0;
   std::array<double,Count> params{};
   std::vector<int> notes,offs,commits;
   Host(){
@@ -28,8 +29,8 @@ struct Host {
       int end=std::min(total,hostStart+block);
       for(int t=hostStart;t<end;){
         explicitWrites=0;
-        if(t==17)arp.selectSlot(1);
-        if(cancel&&t==341)arp.selectSlot(0);
+        if(t==17)selection.request(arp,1);
+        if(cancel&&t==341)selection.request(arp,0);
         if(t==automation){params[ArpGate]=(.6-.01)/1.99;explicitWrites=ar::slotPlayBit(ArpGate);}
         int n=std::min(64,end-t);
         for(int at:{17,automation,cancel?341:-1})if(at>t)n=std::min(n,at-t);
@@ -69,11 +70,38 @@ int main(){try{
     h.arp.selectSlot(1);c.ppq=64./24000;h.arp.process(c,64,&off,1,out.data(),out.size());
     check(h.transition.offset==17&&h.transition.slot==1,"when stopped, queued slot did not commit on exact release sample");
   }
+  { // ARPS accepts and preserves raw historical rate data; recall obeys PARM.
+    ar::Patch patch;patch.slots[1].play.valid=true;patch.slots[1].play.stepBeats=.3f;
+    const auto original=ar::state::encode(patch);ar::Patch decoded;check(ar::state::decode(original.data(),original.size(),ar::state::Version,decoded),"custom ARPS payload refused on decode");
+    ar::Engine arp;arp.restorePatch(decoded,1);ar::SlotSelection selection;selection.restore(arp);
+    auto status=selection.status(arp);check(status.active==1&&status.queued==-1&&status.reason==ar::SlotReason::RecalledWithHostRate,"custom active slot recall lacked explicit host-rate status");
+    check(ar::SlotStatus::valid(status.pack())&&ar::SlotStatus::unpack(status.pack()).reason==status.reason&&ar::slotStatusMessage(status.reason)[0],"non-RT recall status unavailable");
+    ar::setSlotPlayValue(arp.settings,ArpRate,7./11);arp.settings.state=ar::State::On;
+    ar::Clock clock;clock.bpm=120;clock.playing=true;clock.ppqValid=true;std::array<ar::Out,ar::MinOutCapacity>out{};
+    ar::Input on{0,60,true,1.f};std::vector<int> notes;
+    for(int b=0;b<12000;b+=64){clock.ppq=b/24000.;const int count=arp.process(clock,64,&on,b==0?1:0,out.data(),out.size());check(arp.settings.stepBeats==.25,"raw recalled rate transient escaped");for(int i=0;i<count;++i)if(out[i].kind==ar::Out::NoteOn)notes.push_back(b+out[i].offset);}
+    check(notes==std::vector<int>({0,6000,12000}),"recalled custom slot did not retain the actual named host grid");
+    check(ar::state::encode(arp.patch())==original,"raw unsupported ARPS payload changed after recall");
+  }
+  { // A rejected newer request cancels an earlier valid pending request, preserving A.
+    Host h;ar::Clock c;c.bpm=120;c.playing=true;c.ppqValid=true;std::array<ar::Out,ar::MinOutCapacity>out{};ar::Input on{0,60,true,1.f};h.arp.process(c,64,&on,1,out.data(),out.size());
+    h.selection.request(h.arp,1);check(h.arp.queued()==1,"valid slot not queued");h.arp.slots[2].play.valid=true;h.arp.slots[2].play.stepBeats=.3f;h.selection.request(h.arp,2);
+    auto status=h.selection.status(h.arp);check(status.active==0&&status.requested==2&&status.queued==-1&&status.reason==ar::SlotReason::UnsupportedRate,"rejected slot did not preserve actual selection");
+    check(ar::SlotStatus::valid(status.pack())&&ar::SlotStatus::unpack(status.pack()).requested==2&&ar::slotStatusMessage(status.reason)[0],"rejection reason not available outside RT");
+  }
   for(int block:{1,7,64,127,512}){
     {Host h;h.run(block);check(h.commits==std::vector<int>{24000},"slot host commit not on loop boundary");check(h.params[ArpSlot]==1./3&&h.params[ArpRate]==4./11,"active slot/rate not saved");check(h.notes==std::vector<int>({0,6000,12000,18000,24000,39000,48000,63000}),"saved slot settings not active over multiple host chunks");check(h.offs==std::vector<int>({3000,9000,15000,21000,30000,42600,54000,66600}),"new saved gate/swing not sustained");}
     {Host h;h.run(block,24000);check(h.commits==std::vector<int>{24000},"automation shifted slot commit");check(h.params[ArpGate]==(.6-.01)/1.99,"same-sample automation lost");check(h.offs==std::vector<int>({3000,9000,15000,21000,28500,41700,52500,65700}),"automation gate not effective at boundary");}
     {Host h;h.run(block,-1,true);check(h.commits==std::vector<int>{24000}&&h.params[ArpRate]==7./11&&h.params[ArpSwing]==0.,"keep-settings altered host playback values");check(h.notes.size()==12&&h.notes.back()==66000,"keep-settings changed old grid");}
     {Host h;h.run(block,-1,false,true);check(h.commits.empty()&&h.params[ArpSlot]==0.,"requesting active slot did not cancel queued selection");}
+    {Host h;h.arp.slots[1].play.stepBeats=.3f;const auto raw=h.arp.slots[1].play.stepBeats;h.run(block);
+      check(h.commits.empty()&&h.params[ArpSlot]==0.&&h.params[ArpRate]==7./11&&h.arp.slots[1].play.stepBeats==raw,"unsupported activation changed active slot, rate or payload");
+      const auto status=h.selection.status(h.arp);check(status.reason==ar::SlotReason::UnsupportedRate&&status.requested==1&&status.active==0&&status.queued==-1,"missing refusal telemetry");
+      check(h.notes==std::vector<int>({0,6000,12000,18000,24000,30000,36000,42000,48000,54000,60000,66000}),"rejected rate request changed audio grid");}
+    {Host h;h.arp.slots[1].play.stepBeats=.3f;h.run(block,-1,true);
+      check(h.commits==std::vector<int>{24000}&&h.params[ArpSlot]==1./3&&h.params[ArpRate]==7./11&&h.selection.status(h.arp).reason==ar::SlotReason::None,"explicit KEEP SETTINGS did not bypass unsupported rate safely");
+      check(h.notes==std::vector<int>({0,6000,12000,18000,24000,30000,36000,42000,48000,54000,60000,66000}),"KEEP SETTINGS changed grid for custom data");}
+
   }
   std::cout<<"PASS "<<checks<<" live slot host checks\n";return 0;
 }catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

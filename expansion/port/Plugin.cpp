@@ -75,6 +75,9 @@ class Processor : public AudioEffect {
   xs::arp::HostInputs arpIn{};
   int arpOutCount=0,arpOutNext=0,arpChunkStart=0,arpChunkEnd=0;
   xs::arp::SlotTransition slotTransition;
+  xs::arp::SlotSelection slotSelection;
+  std::atomic<uint32_t> arpSlotStatus{xs::arp::SlotStatus{}.pack()};
+  static_assert(std::atomic<uint32_t>::is_always_lock_free,"ARP slot telemetry must remain lock-free");
   unsigned slotExplicitWrites=0;
   xs::arp::SustainRouter sustainRouter;
   void arpReset(){arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;slotTransition.reset();sustainRouter.reset();engine.setArpMods(0,0);}
@@ -155,6 +158,11 @@ public:
   }
   tresult PLUGIN_API notify(IMessage *message) override {
     // Requested by the editor outside process(); message allocation never happens in audio rendering.
+    if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthArpSlotRequest")){
+      auto*reply=allocateMessage();if(!reply)return kResultFalse;reply->setMessageID("XsynthArpSlotReply");
+      reply->getAttributes()->setInt("status",arpSlotStatus.load(std::memory_order_relaxed));
+      auto result=sendMessage(reply);reply->release();return result;
+    }
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockRequest")){
       auto*reply=allocateMessage();if(!reply)return kResultFalse;reply->setMessageID("XsynthClockReply");reply->getAttributes()->setFloat("tempo",editorTempo.load(std::memory_order_relaxed));reply->getAttributes()->setFloat("rate",editorRate.load(std::memory_order_relaxed));auto result=sendMessage(reply);reply->release();return result;
     }
@@ -211,7 +219,7 @@ public:
         morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);
         const int arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);sustainRouter.reset(restored.preservePerformance?sustainRouter.physical:restored.value[xs::Sustain]>=.5);
         if(restoredAssets&&restoredAssets->arp)arp.restorePatch(*restoredAssets->arp,arpSlot);
-        else arp.restorePatch(xs::arp::Patch{},arpSlot);}
+        else arp.restorePatch(xs::arp::Patch{},arpSlot);slotSelection.restore(arp);}
       else if(restoredAssets)engine.setMatrixTargets(restoredAssets->matrixTargets);
       stateGeneration=restored.generation;numericChanged=true;
     }
@@ -263,13 +271,13 @@ public:
           if(lane.id==AllNotesOff){engine.allOff();arp.panic();sustainRouter.reset();numericChanged=true;}
           else if(lane.id==AllSoundsOff){engine.reset(processSetup.sampleRate);protection.reset();arp.panic();sustainRouter.reset();numericChanged=true;}
           else if(lane.id==xs::Sustain){sustainRouter.physical=lane.value>=.5;numericChanged=true;} // routed after all same-sample automation
-          else if(lane.id==xs::ArpSlot){if(xs::valid(lane.value))arp.selectSlot(xs::discrete(xs::ArpSlot,lane.value));}
+          else if(lane.id==xs::ArpSlot){if(xs::valid(lane.value))slotSelection.request(arp,xs::discrete(xs::ArpSlot,lane.value));}
           else {if(xs::valid(lane.value))slotExplicitWrites|=xs::arp::slotPlayBit(lane.id);if(!morph.write(lane.id,lane.value,engine))engine.set(lane.id,lane.value);numericChanged=true;}
           lane.previousValue=lane.value;lane.previousOffset=lane.offset;lane.advance();
         }
         if(lane.available && lane.continuous && lane.offset>lane.previousOffset && xs::valid(lane.value)) {
           double t=double(sample-lane.previousOffset)/(lane.offset-lane.previousOffset);
-          {double v=lane.previousValue+(lane.value-lane.previousValue)*std::clamp(t,0.,1.);slotExplicitWrites|=xs::arp::slotPlayBit(lane.id);if(!morph.write(lane.id,v,engine))engine.set(lane.id,v);}numericChanged=true;
+          {double v=lane.previousValue+(lane.value-lane.previousValue)*std::clamp(t,0.,1.);if(xs::valid(v))slotExplicitWrites|=xs::arp::slotPlayBit(lane.id);if(!morph.write(lane.id,v,engine))engine.set(lane.id,v);}numericChanged=true;
         }
       }
       (void)sample;
@@ -320,6 +328,7 @@ public:
       }
     };
     auto publishState=[&]{
+      arpSlotStatus.store(slotSelection.status(arp).pack(),std::memory_order_relaxed);
       if(morph.isActive()||(engine.state[xs::Sustain]>=.5)!=sustainRouter.physical){auto published=engine.state;morph.publish(published);published[xs::Sustain]=sustainRouter.physical?1.:0.;states.audioPublish(published,stateGeneration,engine.assetOwners(),numericChanged);}
       else states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);
     };
@@ -416,9 +425,12 @@ public:
 };
 class Controller : public EditControllerEx1, public IMidiMapping {
 public:
+  std::atomic<uint32_t> latestArpSlotStatus{xs::arp::SlotStatus{}.pack()};ULONGLONG arpSlotRequestAt=0;
+  xs::arp::SlotStatus readArpSlotStatus(){auto now=GetTickCount64();if(now-arpSlotRequestAt>=100){arpSlotRequestAt=now;auto*message=allocateMessage();if(message){message->setMessageID("XsynthArpSlotRequest");sendMessage(message);message->release();}}return xs::arp::SlotStatus::unpack(latestArpSlotStatus.load(std::memory_order_relaxed));}
   std::atomic<double> latestTempo{120},latestRate{48000};ULONGLONG clockRequestAt=0;
   void requestClock(){auto now=GetTickCount64();if(now-clockRequestAt<250)return;clockRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthClockRequest");sendMessage(message);message->release();}
   tresult PLUGIN_API notify(IMessage*message)override{
+    if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthArpSlotReply")){int64 status=0;if(message->getAttributes()->getInt("status",status)!=kResultOk||status<0||status>1023||!xs::arp::SlotStatus::valid(uint32_t(status)))return kInvalidArgument;latestArpSlotStatus.store(uint32_t(status),std::memory_order_relaxed);return kResultOk;}
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthMorphReply")){double position=-1;if(message->getAttributes()->getFloat("position",position)!=kResultOk||!std::isfinite(position))return kInvalidArgument;latestMorph.store(position,std::memory_order_relaxed);double y=0;if(message->getAttributes()->getFloat("y",y)!=kResultOk||!std::isfinite(y))y=0;latestMorphY.store(y,std::memory_order_relaxed);return kResultOk;}
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockReply")){double tempo=0,rate=0;if(message->getAttributes()->getFloat("tempo",tempo)!=kResultOk||message->getAttributes()->getFloat("rate",rate)!=kResultOk||!std::isfinite(tempo)||tempo<=0||!std::isfinite(rate)||rate<=0)return kInvalidArgument;latestTempo.store(tempo,std::memory_order_relaxed);latestRate.store(rate,std::memory_order_relaxed);return kResultOk;}return EditControllerEx1::notify(message);}
   int lastFilter=0,lastCycle=0,lastMorphPage=0;
@@ -720,6 +732,7 @@ View::View(Controller *c) : controller(c) {
   editor.readProtect=[this]{return controller->protectEnabled;};
   editor.changeProtect=[this](bool enabled){return controller->setProtect(enabled);};
   editor.lastTableSource=controller->lastTableSource;editor.selectedFilter=controller->lastFilter;editor.lastEg2Cycle=controller->lastCycle;editor.morphPage=controller->lastMorphPage;
+  editor.readArpSlotStatus=[this]{return controller->readArpSlotStatus();};
   editor.readTempo=[this]{controller->requestClock();return controller->latestTempo.load(std::memory_order_relaxed);};editor.readSampleRate=[this]{return controller->latestRate.load(std::memory_order_relaxed);};
   rect = ViewRect(0, 0, int32(std::round(c->editorWidth)), int32(std::round(c->editorWidth * double(xs::NativeHeight) / xs::NativeWidth)));
   editor.dpiChanged = [this] {

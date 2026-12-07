@@ -1,6 +1,7 @@
 // GPL-2.0-or-later
 #pragma once
 #include "Core.h"
+#include "ArpSlotHost.h"
 #include "ThemePreference.h"
 #include <functional>
 #include <memory>
@@ -12,6 +13,9 @@ public:
   std::function<bool()> readProtect;
   std::function<bool(bool)> changeProtect;
   std::function<double()> readTempo,readSampleRate;
+  // ARP page integration: actual active/requested/queued slots and refusal reason.
+  // Read on the UI thread; slotStatusMessage gives the conversion/KEEP SETTINGS guidance.
+  std::function<arp::SlotStatus()> readArpSlotStatus;
   int selectedFilter=0,lastEg2Cycle=0; // Editor recall only, never audio parameters.
   std::function<table::Document()> readAssets;
   std::function<uint64_t()> readAssetsRevision;
