@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 env:
   BASELINE_SHA: cd68633f45444475670ac65fa9236b69eb4f527a
-  CANDIDATE_SHA: 2f09a9c9571db2b180e94da015ede054d3a21837
+  CANDIDATE_SHA: 15255a92ea3dcb7231b5abaf741c56d2590e6ed2
   _CL_: /MP1
 jobs:
   compare:
