@@ -36,3 +36,10 @@ add_test(NAME interactions COMMAND xsynth_interaction_tests "${CMAKE_CURRENT_BIN
 set_tests_properties(interactions PROPERTIES WORKING_DIRECTORY "${XS_ROOT}")
 xs_gui_test(xsynth_theme_tests ThemeTests.cpp)
 add_test(NAME themes COMMAND xsynth_theme_tests)
+
+# Opt-in screenshot evidence on the isolated hosted Windows validation branch.
+option(XSYNTH_GUI_WAVE_PROOFS "Build native Wave Programmer visual proofs" OFF)
+if(XSYNTH_GUI_WAVE_PROOFS)
+ xs_gui_test(xsynth_wave_programmer_proofs WaveProgrammerProofTests.cpp)
+ add_test(NAME wave_programmer_proofs COMMAND xsynth_wave_programmer_proofs "${CMAKE_CURRENT_BINARY_DIR}/wave-programmer-proofs")
+endif()
