@@ -1,6 +1,7 @@
-// GPL-2.0-or-later. Non-grid global ARP modulation. No voice-derived sources.
+// GPL-2.0-or-later. Global ARP modulation sampled from deterministic performance sources.
 #pragma once
 #include "ExpansionParameters.h"
+#include "Arp.h"
 #include <cstdint>
 
 namespace xs::arp::matrix {
@@ -11,7 +12,12 @@ inline unsigned targetMask(const Targets&targets) {
   return mask;
 }
 struct Values {
-  std::array<double,3> amount{};
+  std::array<double,3> amount{}; // gate, chance, accent
+  double rateOffset=0., swingOffset=0.;
+  void setGrid(Settings&settings) const {
+    settings.matrixRateOffset=rateOffset;
+    settings.matrixSwingOffset=swingOffset;
+  }
   // Modulation is an ephemeral normalized offset, applied AFTER base or MORPH.
   // Zero offset returns the input exactly (no conversion/rounding).
   double effective(int id,double base)const{
@@ -33,7 +39,11 @@ inline Values evaluate(const S&state,const Targets&targets,unsigned mask,Lfo&&lf
     // no direct ARP->ARP recurrence. Previous-rendered-sample LFO values.
     const double signal=source==1?lfo(0):source>=11?lfo(source-10):
       source==6?state[31]:source==7?state[Pressure]:source==8?state[30]*2-1:1.;
-    if(std::isfinite(signal))v.amount[target-ArpDestinationFirst]+=amount*std::clamp(signal,-1.,1.);
+    if(!std::isfinite(signal))continue;
+    const double offset=amount*std::clamp(signal,-1.,1.);
+    if(target==ArpRateDestination)v.rateOffset+=offset;
+    else if(target==ArpSwingDestination)v.swingOffset+=offset;
+    else v.amount[target-ArpDestinationFirst]+=offset;
   }
   return v;
 }

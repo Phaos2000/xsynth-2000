@@ -29,7 +29,7 @@ static void model(){
   check(ArpGateDestination==73&&ArpChanceDestination==74&&ArpAccentDestination==75,"old identities shifted");
   check(DestinationCount==64&&LfoGlobalDestinationEnd==73,"voice mask or old global LFO space changed");
   for(int d=-1;d<=255;++d){
-    bool valid=d==0||(d>=48&&d<=63)||(d>=73&&d<=79);
+    bool valid=d==0||(d>=48&&d<=63)||(d>=73&&d<=81);
     check(validDocumentMatrixTarget(d)==valid,"document target validation domain");
     check(effectiveRouteDestination(8,d)==(valid&&d!=0?d:8),"invalid override escaped");
   }
@@ -90,8 +90,8 @@ static void model(){
   }
 }
 struct Event{
-  int sample;ar::Out::Kind kind;int pitch;float value;int flags;
-  bool operator==(const Event&other)const{return sample==other.sample&&kind==other.kind&&pitch==other.pitch&&value==other.value&&flags==other.flags;}
+  int sample;ar::Out::Kind kind;int pitch;float value;int flags;int32_t noteId=-1;uint8_t channel=0;
+  bool operator==(const Event&other)const{return sample==other.sample&&kind==other.kind&&pitch==other.pitch&&value==other.value&&flags==other.flags&&noteId==other.noteId&&channel==other.channel;}
 };
 static std::vector<Event> trace(int hostBlock,bool dynamic,bool tagged,bool neutral,ar::Restart restart){
   constexpr int total=30000,wheelAt=6000,upAt=24000;
@@ -128,7 +128,7 @@ static std::vector<Event> trace(int hostBlock,bool dynamic,bool tagged,bool neut
       if(upAt>=i&&upAt<i+n)in[count++]={upAt-i,60,false,0.f,1};
       int c=engine.process(ar::offsetClock(base,i-h,120),n,in.data(),count,out.data(),int(out.size()));
       watching=false;
-      for(int j=0;j<c;++j){const auto&e=out[j];trace.push_back({i+e.offset,e.kind,e.pitch,e.value,e.flags});
+      for(int j=0;j<c;++j){const auto&e=out[j];trace.push_back({i+e.offset,e.kind,e.pitch,e.value,e.flags,e.noteId,e.channel});
         if(e.kind==ar::Out::NoteOn){++balance[e.pitch];++ons;}
         else if(e.kind==ar::Out::NoteOff){--balance[e.pitch];check(balance[e.pitch]>=0,"unmatched note-off");}
       }
@@ -139,8 +139,196 @@ static std::vector<Event> trace(int hostBlock,bool dynamic,bool tagged,bool neut
   check(ons>0&&allocations==0,"no audio events or RT allocation");
   return trace;
 }
+struct Gesture {int sample;double value;};
+struct GridScene {
+  ar::Pattern pattern;
+  std::vector<Gesture> gestures{{12000,1.},{12001,0.}};
+  ar::Restart restart=ar::Restart::Key;
+  int source=6,baseDivision=7,frames=31000,secondKey=-1,slotRequest=-1,explicitRate=-1,explicitSwing=-1,seek=-1;
+  int keyUp=-1,stopAt=-1,resumeAt=-1;
+  double sampleRate=48000.,tempo=120.,baseSwing=.5,depth=2./11.,swingDepth=1.;
+  bool tagged=true,flush=false,freeClock=false;
+  double authoredRate=.125,seekBeats=3.15;
+  GridScene(){pattern.length=8;}
+};
+static double controlAt(const GridScene&s,int sample){
+  double value=0.;
+  for(const auto&point:s.gestures)if(point.sample<=sample)value=point.value;
+  return value;
+}
+struct GridSlotBridge {
+  am::Values values;
+  unsigned explicitWrites=0;
+  static void resolve(void*context,int off,int slot,const ar::Pattern::Play*play,
+                      const ar::Settings&before,ar::Settings&after){
+    auto&b=*static_cast<GridSlotBridge*>(context);
+    ar::SlotTransition recalled;
+    recalled.prepare(off,slot,play,off==0?b.explicitWrites:0,before,after,[](int,double base){return base;});
+    b.values.setGrid(after);
+  }
+};
+static std::vector<Event> gridTrace(const GridScene&scene,int block){
+  ar::Engine arp;
+  arp.pattern=scene.pattern;
+  arp.settings.state=ar::State::On;arp.settings.restart=scene.restart;
+  arp.settings.stepBeats=ArpRateBeats[scene.baseDivision];arp.settings.swing=scene.baseSwing;
+  arp.settings.collectMs=scene.secondKey<0?0.:15.;arp.settings.freeBpm=scene.tempo;
+  GridSlotBridge bridge;
+  arp.setSlotHook({&bridge,GridSlotBridge::resolve});
+  arp.slots[1]=scene.pattern;arp.slots[1].play.valid=true;arp.slots[1].play.stepBeats=.5f;
+  auto state=init();am::Targets targets{};
+  if(scene.tagged){targets[0]=ArpRateDestination;targets[1]=ArpSwingDestination;}
+  route(state,0,scene.source,scene.depth);route(state,1,scene.source,scene.swingDepth);
+  const unsigned mask=am::targetMask(targets);
+  std::array<ar::Out,ar::MinOutCapacity>out{};
+  std::vector<Event> result;result.reserve(1000);
+  int balance[128]{};
+  auto record=[&](int base,int count){
+    for(int i=0;i<count;++i){
+      const auto&e=out[i];result.push_back({base+e.offset,e.kind,e.pitch,e.value,e.flags,e.noteId,e.channel});
+      if(e.kind==ar::Out::NoteOn)++balance[e.pitch];
+      if(e.kind==ar::Out::NoteOff)check(--balance[e.pitch]>=0,"grid route emitted unmatched release");
+    }
+  };
+  for(int host=0;host<scene.frames;){
+    const int size=block?block:1+(host*17+43)%131;
+    const int end=std::min(host+size,scene.frames);
+    for(int pos=host;pos<end;){
+      int n=std::min(64,end-pos);
+      for(int boundary:{scene.slotRequest,scene.explicitRate,scene.explicitSwing,scene.seek,scene.stopAt,scene.resumeAt})if(boundary>pos)n=std::min(n,boundary-pos);
+      Lane next;
+      for(const auto&point:scene.gestures)if(point.sample>pos){next={true,false,point.sample-host,31};break;}
+      n=am::limitedChunk(n,state,mask,&next,1,pos-host);
+      state[31]=controlAt(scene,pos);
+      // As in PerformanceRenderer, a direct LFO route can only see an already rendered sample.
+      const auto lfo=[&](int){return controlAt(scene,pos-1);};
+      bridge.values=am::evaluate(state,targets,mask,lfo);
+      bridge.explicitWrites=pos==scene.explicitRate?ar::slotPlayBit(ArpRate):0;
+      if(bridge.explicitWrites)arp.settings.stepBeats=scene.authoredRate;
+      if(pos==scene.explicitSwing)arp.settings.swing=.75;
+      bridge.values.setGrid(arp.settings);
+      if(pos==scene.slotRequest)arp.selectSlot(1);
+      ar::Clock clock{scene.tempo,true,pos*scene.tempo/(60.*scene.sampleRate),true,scene.sampleRate};
+      if(scene.seek>=0&&pos>=scene.seek)clock.ppq+=scene.seekBeats;
+      if(scene.freeClock){clock.valid=false;clock.ppqValid=false;clock.playing=false;clock.bpm=0.;}
+      if(scene.stopAt>=0&&pos>=scene.stopAt&&(scene.resumeAt<0||pos<scene.resumeAt))clock.playing=false;
+      clock.sigNum=7;clock.sigDen=8;
+      if(scene.flush)record(pos,arp.process(clock,0,nullptr,0,out.data(),int(out.size())));
+      std::array<ar::Input,4>in{};int count=0;
+      if(pos==0)in[count++]={0,60,true,1.f,41};
+      if(scene.secondKey>=pos&&scene.secondKey<pos+n)in[count++]={scene.secondKey-pos,65,true,1.f,42};
+      if(scene.keyUp>=pos&&scene.keyUp<pos+n)in[count++]={scene.keyUp-pos,60,false,0.f,41};
+      if(scene.frames-1>=pos&&scene.frames-1<pos+n)in[count++]={scene.frames-1-pos,0,false,0,-1,ar::Input::Panic};
+      watching=true;
+      int c=arp.process(clock,n,in.data(),count,out.data(),int(out.size()));
+      watching=false;record(pos,c);
+      pos+=n;
+    }
+    host=end;
+  }
+  for(int b:balance)check(b==0,"grid route stranded note after panic");
+  check(arp.dropped()==0&&allocations==0,"timing route overflowed or allocated on the audio thread");
+  return result;
+}
+static std::vector<int> times(const std::vector<Event>&trace,ar::Out::Kind kind){
+  std::vector<int> result;
+  for(const auto&e:trace)if(e.kind==kind)result.push_back(e.sample);
+  return result;
+}
+static void partitioned(const GridScene&scene,const std::vector<Event>&oracle){
+  for(int size:{0,7,17,63,64,65,127,512})
+    check(gridTrace(scene,size)==oracle,"grid event stream changed across host partitions");
+}
+static void gridOracles(){
+  ar::Settings settings;
+  am::Values mod;
+  constexpr int sorted[]={0,1,3,2,4,6,5,7,8,9,10,11};
+  for(int base=0;base<12;++base)for(int shift=-11;shift<=11;++shift){
+    settings.stepBeats=ArpRateBeats[sorted[base]];
+    mod.rateOffset=shift/11.;mod.setGrid(settings);
+    const int target=sorted[std::clamp(base+shift,0,11)];
+    check(ar::modulatedRate(settings.stepBeats,settings.matrixRateOffset)==ArpRateBeats[target],"rate route did not follow musical duration rank");
+  }
+  GridScene scene;
+  const auto baseline=gridTrace(scene,1);
+  check(times(baseline,ar::Out::NoteOn)==std::vector<int>{0,6000,12000,16500,18000,24000,30000},"downbeat gesture did not commit the outgoing pair");
+  partitioned(scene,baseline);
+  scene.gestures={{11999,1.},{12001,0.}};
+  check(gridTrace(scene,127)==baseline,"control held one sample before the boundary was missed");
+  scene.gestures={{12001,1.},{12002,0.}};
+  auto missed=gridTrace(scene,127);
+  check(times(missed,ar::Out::NoteOn)==std::vector<int>{0,6000,12000,18000,24000,30000},"control after boundary rewrote a committed pair");
+  scene.source=1;scene.gestures={{11999,1.},{12000,0.}};
+  check(gridTrace(scene,127)==baseline,"LFO did not sample the previous rendered frame");
+  scene.gestures={{12000,1.},{12001,0.}};
+  check(gridTrace(scene,127)==missed,"LFO read an as-yet-unrendered sample");
+  scene=GridScene{};
+  for(auto&step:scene.pattern.steps){step.ratch=2;step.gate=50;}
+  auto ratchets=gridTrace(scene,1);
+  check(times(ratchets,ar::Out::NoteOn)==std::vector<int>{0,3000,6000,9000,12000,14250,16500,17250,18000,21000,24000,27000,30000},"committed ratchet onsets moved");
+  check(times(ratchets,ar::Out::NoteOff)==std::vector<int>{1500,4500,7500,10500,13125,15375,16875,17625,19500,22500,25500,28500,30999},"pending gate releases moved");
+  partitioned(scene,ratchets);
+  scene=GridScene{};scene.pattern.steps[2].nudge=-12;scene.pattern.steps[3].nudge=12;
+  scene.gestures={{10500,1.},{10501,0.}};scene.frames=17800;
+  auto nudged=gridTrace(scene,1);
+  check(times(nudged,ar::Out::NoteOn)==std::vector<int>{0,6000,10500,16500,17625},"signed nudge moved the incoming trigger or backdated the odd step");
+  partitioned(scene,nudged);
+  scene=GridScene{};scene.baseDivision=9;scene.baseSwing=.75;scene.pattern.steps[1].nudge=23;
+  scene.pattern.steps[2].nudge=-23;scene.gestures={{5219,1.},{5220,0.}};scene.frames=8800;
+  auto crossed=gridTrace(scene,1);
+  check(times(crossed,ar::Out::NoteOn)==std::vector<int>{0,5219,5219,8548},"crossed signed nudges did not preserve both step identities at the admitted sample");
+  partitioned(scene,crossed);
+  scene=GridScene{};scene.secondKey=100;scene.gestures={{100,1.},{101,0.}};scene.frames=6500;
+  auto rolled=gridTrace(scene,1);
+  check(times(rolled,ar::Out::NoteOn)==std::vector<int>{0,100,6000},"rolled chord relatched the already committed pair");
+  partitioned(scene,rolled);
+  scene=GridScene{};scene.gestures={{2000,1.},{2001,0.}};scene.explicitSwing=3000;scene.frames=10000;
+  auto missedBeforeHostEdit=gridTrace(scene,1);
+  check(times(missedBeforeHostEdit,ar::Out::NoteOn)==std::vector<int>{0,9000},"off-boundary pulse captured a later authored swing edit");
+  partitioned(scene,missedBeforeHostEdit);
+  scene=GridScene{};scene.pattern.steps[2].on=false;scene.frames=17000;
+  check(times(gridTrace(scene,127),ar::Out::NoteOn)==std::vector<int>{0,6000,16500},"a silent even step failed to commit its pair");
+  scene=GridScene{};scene.pattern.length=2;scene.slotRequest=11999;scene.frames=25000;
+  auto recalled=gridTrace(scene,1);
+  check(times(recalled,ar::Out::NoteOn)==std::vector<int>{0,6000,12000,24000},"queued slot base was not resolved before rate and swing modulation");
+  partitioned(scene,recalled);
+  scene.explicitRate=12000;scene.frames=14500;
+  check(times(gridTrace(scene,127),ar::Out::NoteOn)==std::vector<int>{0,6000,12000,14250},"same-sample host rate lost to slot recall");
+  scene=GridScene{};scene.restart=ar::Restart::Song;scene.explicitRate=15000;scene.authoredRate=.5;
+  scene.gestures={{24000,1.},{24001,0.}};scene.swingDepth=0.;scene.frames=34000;
+  auto renumbered=gridTrace(scene,1);
+  check(times(renumbered,ar::Out::NoteOn)==std::vector<int>{0,6000,12000,24000,32000},"a regridded SONG downbeat was mistaken for a collected chord replay");
+  partitioned(scene,renumbered);
+  scene=GridScene{};scene.pattern.steps[1].slide=true;scene.pattern.steps[2].note=7;scene.frames=12510;
+  auto slide=gridTrace(scene,1);std::vector<int> released60;
+  for(const auto&e:slide)if(e.kind==ar::Out::NoteOff&&e.pitch==60)released60.push_back(e.sample);
+  check(released60==std::vector<int>{3000,12002},"the previous slide lost its promised release at the rate change");
+  check(std::any_of(slide.begin(),slide.end(),[](const Event&e){return e.sample==12000&&e.kind==ar::Out::NoteOn&&e.pitch==67&&(e.flags&ar::Out::Glide);}),"incoming slide pitch or glide flag lost");
+  partitioned(scene,slide);
+  scene=GridScene{};scene.pattern.steps[0].tie=true;scene.gestures={{0,1.},{1,0.}};scene.keyUp=2000;scene.frames=8000;
+  auto tie=gridTrace(scene,1);
+  check(times(tie,ar::Out::NoteOn)==std::vector<int>{0}&&times(tie,ar::Out::NoteOff)==std::vector<int>{6000},"tie failed to release naturally at its committed deadline");
+  partitioned(scene,tie);
+  for(auto restart:{ar::Restart::Key,ar::Restart::Bar,ar::Restart::Song}){
+    scene=GridScene{};scene.restart=restart;scene.tempo=127.3;scene.sampleRate=44100.;
+    scene.source=13;scene.seek=17777;scene.pattern.length=3;scene.pattern.steps[1].slide=true;
+    scene.pattern.steps[2].tie=true;scene.pattern.steps[0].ratch=3;
+    scene.gestures={{0,.8},{511,-.8},{1888,1.},{7999,.25},{8981,-1.},{18443,.9},{21001,-.33}};
+    auto active=gridTrace(scene,1);partitioned(scene,active);
+    scene.flush=true;check(gridTrace(scene,127)==active,"zero-frame flush advanced the pair clock");
+    GridScene stopped=scene;stopped.seekBeats=-.6;stopped.stopAt=11521;stopped.resumeAt=15333;
+    auto looped=gridTrace(stopped,1);partitioned(stopped,looped);
+    check(looped!=active,"transport stop, resume and backwards loop fixture had no effect");
+    GridScene free=scene;free.freeClock=true;
+    auto internal=gridTrace(free,1);partitioned(free,internal);
+    scene.depth=scene.swingDepth=0.;auto neutral=gridTrace(scene,127);
+    scene.tagged=false;check(gridTrace(scene,127)==neutral,"zero-depth ARP timing changed the historical event trace");
+    check(neutral!=active,"partition fixture failed to exercise a timing change");
+  }
+}
+
 int main(){try{
-  model();
+  model();gridOracles();
   for(auto restart:{ar::Restart::Key,ar::Restart::Song}){
     for(bool dynamic:{false,true}){
       const auto mono=trace(1,dynamic,true,false,restart);

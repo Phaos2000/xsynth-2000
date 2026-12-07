@@ -138,6 +138,7 @@ private:
     a.order=arp::Order(discrete(ArpOrder,s[ArpOrder]));
     a.stepBeats=ArpRateBeats[discrete(ArpRate,s[ArpRate])];a.octaves=1+discrete(ArpOctaves,s[ArpOctaves]);
     a.octOrder=arp::OctOrder(discrete(ArpOctOrder,s[ArpOctOrder]));a.gate=arpGate(arpMatrixValues.effective(ArpGate,s[ArpGate]));a.swing=arpSwing(s[ArpSwing]);
+    arpMatrixValues.setGrid(a);
     a.chance=arpMatrixValues.effective(ArpChance,s[ArpChance]);a.velocity=arp::VelSource(discrete(ArpVelocity,s[ArpVelocity]));a.restart=arp::Restart(discrete(ArpRestart,s[ArpRestart]));
     a.fill=s[ArpFill]>=.5;a.transpose=discrete(ArpTranspose,s[ArpTranspose])-24;a.scaleRoot=discrete(ArpScaleRoot,s[ArpScaleRoot]);
     a.scale=arp::Scale(discrete(ArpScale,s[ArpScale]));a.degrees=s[ArpNoteMode]>=.5;a.accent=arpMatrixValues.effective(ArpAccent,s[ArpAccent]);
@@ -151,6 +152,7 @@ private:
       // each chunk; preview the effective value without changing live state.
       return self.arpMatrixValues.effective(id,self.morph.previewBaseWrite(id,value));
     });
+    self.arpMatrixValues.setGrid(after);
   }
 };
 } // namespace xs

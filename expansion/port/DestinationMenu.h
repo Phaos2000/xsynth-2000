@@ -7,7 +7,7 @@ inline constexpr const char* Groups[]={"VCO1","XMOD","VCO2","Mixer","A","B","LFO
 inline constexpr int Group[]={0,0,0,2,2,2,1,3,4,4,6,6,7,7,7,8,8,8,
  0,2,1,1,3,4,4,4,6,6,6,6,7,7,7,7,8,8,8,8,8,9,9,9,0,2,5,5,7,8,
  6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,
- 6,6,6,6,6,6,6,6,6,10,10,10,11,11,11,5};
+ 6,6,6,6,6,6,6,6,6,10,10,10,11,11,11,5,10,10};
 constexpr bool complete(){if(sizeof(Group)/sizeof(Group[0])!=RouteDestinationCount)return false;for(int g:Group)if(g<0||g>=int(sizeof Groups/sizeof *Groups))return false;return true;}
 static_assert(complete(),"Every destination requires a module category");
 inline constexpr int OffCommand=RouteDestinationCount+1; // UI action after every destination command (id+1).

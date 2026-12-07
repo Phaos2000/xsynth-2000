@@ -10,9 +10,9 @@ struct Record:Painter {
   std::vector<std::string> textSeen;
   int fills=0,white=0;
   struct Dot{int x,y;uint32_t color;};std::vector<Dot> dots;
-  bool marked(Bounds b,uint32_t color)const{
+  bool marked(Bounds b,uint32_t color,int gutter=0)const{
     const auto r=screen(b);
-    return std::any_of(dots.begin(),dots.end(),[&](auto d){return d.x==r.r()-6&&d.y==r.y+3&&d.color==color;});
+    return std::any_of(dots.begin(),dots.end(),[&](auto d){return d.x==r.r()-gutter-6&&d.y==r.y+3&&d.color==color;});
   }
   void rect(Rect r){check(r.x>=0&&r.y>=0&&r.r()<=NativeWidth&&r.b()<=NativeHeight&&r.w>0&&r.h>0,"paint outside logical window or zero size");}
   void fill(Rect r,uint32_t c)override{rect(r);++fills;if(c==0xffffff)++white;if(r.w==3&&r.h==3)dots.push_back({r.x,r.y,c});}
@@ -39,10 +39,18 @@ int main(){try{
   }
   {auto marked=v;const auto c=palette(theme::style(theme::Id::Steel));
    for(int i=0;i<3;++i){marked.assets.matrixTargets[i]=uint8_t(ArpGateDestination+i);marked.values[matrixId(i)]=1.;marked.values[matrixId(i,2)]=.75;}
+   marked.assets.matrixTargets[3]=ArpRateDestination;marked.assets.matrixTargets[4]=ArpSwingDestination;
+   for(int i:{3,4}){marked.values[matrixId(i)]=.6;marked.values[matrixId(i,2)]=.75;}
    Record active;paintPanel(active,c,marked);
-   for(const auto&f:FeelFields)check(active.marked(settings(f.row,true),c.accent)==(f.id!=ArpSwing),"global ARP route marker missing or drawn on Swing");
+   for(const auto&f:FeelFields)check(active.marked(settings(f.row,true),c.accent),"global ARP route marker missing");
+   for(bool editing:{false,true}){
+     marked.editing=editing;Record rate;paintPanel(rate,c,marked);
+     check(rate.marked(settings(1,editing),c.accent,SelectorGutter),"rate marker missing beside selector gutter");
+   }
+   marked.values[matrixId(3,2)]=.5;marked.values[matrixId(4)]=.3;
    marked.values[matrixId(0,2)]=.5;marked.values[matrixId(1)]=.2;marked.values[ArpSourceFirst+2]=.5;
    Record inactive;paintPanel(inactive,c,marked);
+   check(!inactive.marked(settings(1,true),c.accent,SelectorGutter),"disabled rate matrix route still marked");
    for(const auto&f:FeelFields)check(!inactive.marked(settings(f.row,true),c.accent),"neutral, voice or ARP-feedback route has a marker");
   }
   auto at=[&](PanelView&view,Bounds b){return hit(view,b.x+b.w/2,b.y+b.h/2);};

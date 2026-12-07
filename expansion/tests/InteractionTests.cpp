@@ -299,9 +299,10 @@ int main(int argc, char **argv) {
     // Native ARP target source menu: unsafe generated-voice/ARP feedback sources
     // remain visible but disabled, and an injected disabled result cannot write.
     pointerScale=1;editor.resize(xs::NativeWidth,xs::NativeHeight);
-    for(int slot=0;slot<MatrixSlots;++slot){
-      state=defaults();document.matrixTargets.fill(0);document.matrixTargets[slot]=ArpGateDestination;
-      auto c=matrixControls()[slot*3];expectedSourceTarget=ArpGateDestination;
+    constexpr int arpMenuTargets[]={ArpGateDestination,ArpRateDestination,ArpSwingDestination};
+    for(int target:arpMenuTargets)for(int slot=0;slot<MatrixSlots;++slot){
+      state=defaults();document.matrixTargets.fill(0);document.matrixTargets[slot]=uint8_t(target);
+      auto c=matrixControls()[slot*3];expectedSourceTarget=target;
       expectedSourcePosition=sourceMenu::position(0);auto before=state;
       for(int source:{2,3,4,5,9,14,15}){
         popupChoice=sourceMenu::position(source)+1;
@@ -312,7 +313,7 @@ int main(int argc, char **argv) {
       check(effectiveSource(state,slot)==6,"allowed global ARP source was not selected");
       expectedSourceTarget=0;expectedSourcePosition=-1;popupChoice=-999;
     }
-    check(sourceMenuChecks-ordinarySourceMenus==8*MatrixSlots,"Not all ARP target source menus inspected");
+    check(sourceMenuChecks-ordinarySourceMenus==3*8*MatrixSlots,"Not all ARP target source menus inspected");
     const int beforeDistSourceMenus=sourceMenuChecks;
     for(int target:{DistMixDestination,DistOutputDestination,DistDriveDestination})for(int slot=0;slot<MatrixSlots;++slot){
       state=defaults();document.matrixTargets.fill(0);document.matrixTargets[slot]=uint8_t(target);

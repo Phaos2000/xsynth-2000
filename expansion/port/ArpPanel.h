@@ -152,8 +152,15 @@ inline void paintLane(Painter&p,const Palette&c,const PanelView&v,int k,int i){
     if(extent){int y=n>0?mid-extent:mid+1;p.fill({r.x,y,r.w,extent},live?c.accentFill:blend(c.altRow,c.accentFill,.35));p.fill({r.x,n>0?y:y+extent-1,r.w,1},live?c.accent:blend(c.dim,c.accent,.4));}
   }
 }
+inline void routeMark(Painter&p,const Palette&c,const PanelView&v,int id,Bounds field,int gutter=0){
+  if(!modulated(v.values,id,v.assets.matrixTargets))return;
+  const auto r=screen(field);p.fill({r.r()-gutter-6,r.y+3,3,3},c.accent);
+}
 inline void paintPanel(Painter&p,const Palette&c,const PanelView&v){
-  for(auto f:MainFields){const auto b=settings(f.row,v.editing);selector(p,c,b,paramText(f.id,v.values[f.id]));}
+  for(auto f:MainFields){
+    const auto b=settings(f.row,v.editing);selector(p,c,b,paramText(f.id,v.values[f.id]));
+    if(f.id==ArpRate)routeMark(p,c,v,f.id,b,SelectorGutter);
+  }
   // Slots indicate only the confirmed active state; queued/requested is explicit
   // in the status text, never an optimistically lit button.
   for(int i=0;i<4;++i)button(p,c,slot(i,v.editing),std::string(1,char('A'+i)),v.monitor.available&&v.slot==i);
@@ -171,9 +178,7 @@ inline void paintPanel(Painter&p,const Palette&c,const PanelView&v){
     for(int i=0;i<4;++i){
       auto f=FeelFields[i];auto b=settings(f.row,true);
       well(p,c,b);paintText(p,b,std::string(names[i])+paramText(f.id,v.values[f.id]),c.readout);compactBar(p,c,b,v.values[f.id],true);
-      if(modulated(v.values,f.id,v.assets.matrixTargets)){
-        auto r=screen(b);p.fill({r.r()-6,r.y+3,3,3},c.accent);
-      }
+      routeMark(p,c,v,f.id,b);
     }
     button(p,c,settings(16,true),"FILL",v.values[ArpFill]>=.5);
     groupLabel(p,c,{LaneX,editRow(0)+3,LaneW,12},"STEPS",true);

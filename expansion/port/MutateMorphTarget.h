@@ -48,9 +48,10 @@ inline bool routeSelector(int id) {
 inline bool sameActiveRoutes(const Patch &a, const Patch &b) {
   for (int slot = 0; slot < MatrixSlots; ++slot) {
     const auto active = [&](const Patch &p) {
-      int source = effectiveSource(p.state, slot);
-      if (!source || p.state[matrixId(slot, 2)] == .5) return std::pair<int,int>{0, 0};
-      int dest = effectiveRouteDestination(routeDestination(p.state, slot), p.doc.matrixTargets[slot]);
+      const int source = effectiveSource(p.state, slot);
+      const int dest = effectiveRouteDestination(routeDestination(p.state, slot), p.doc.matrixTargets[slot]);
+      if (!source || p.state[matrixId(slot, 2)] == .5 || !matrixSourceAllowed(dest, source))
+        return std::pair<int,int>{0, 0};
       return std::pair<int,int>{source, renderDestination(p.state, dest)};
     };
     if (active(a) != active(b)) return false;

@@ -117,6 +117,26 @@ int main() {
     auto routeA = original; routeA.state[matrixId(0)] = .1;
     wrongRoute.state[matrixId(0)] = .1; wrongRoute.state[matrixId(0,2)] = .8;
     check(mutate::morphBTransfer(routeA, wrongRoute).conflict == BC::Routing, "active LFMX routing at B cannot be transferred");
+    {
+      auto rate = original;
+      rate.state[ArpState] = .5;
+      rate.state[matrixId(0)] = .2; // EG1 is per voice; ARP timing cannot consume it.
+      rate.state[matrixId(0, 2)] = .75;
+      rate.doc.matrixTargets[0] = ArpRateDestination;
+      auto swing = rate;
+      swing.doc.matrixTargets[0] = ArpSwingDestination;
+      swing.state[21] = .3;
+      auto transfer = mutate::morphBTransfer(rate, swing);
+      check(transfer.conflict == BC::None, "two disabled ARP timing routes permit a scalar MORPH B");
+      if (transfer.conflict == BC::None) {
+        auto preview = mutate::render(transfer.audition.state, transfer.audition.doc, assetSpec.render);
+        check(!preview.empty() && preview == mutate::render(swing.state, swing.doc, assetSpec.render),
+              "inactive route comparison preserves the candidate audio");
+      }
+      rate.state[matrixId(0)] = swing.state[matrixId(0)] = 1.; // Constant is allowed by both targets.
+      check(mutate::morphBTransfer(rate, swing).conflict == BC::Routing,
+            "active Rate and Swing routes still require distinct patches");
+    }
     auto fixedVoice = match; fixedVoice.state[VoiceMode] = 1;
     check(mutate::morphBTransfer(original, fixedVoice).conflict == BC::Structure, "voice structure not transferable");
     auto wave = match; wave.state[oscParam(0,0)] = 0;

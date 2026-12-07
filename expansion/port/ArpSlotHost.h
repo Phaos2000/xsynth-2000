@@ -5,12 +5,6 @@
 namespace xs::arp {
 inline constexpr std::array<int,7> SlotPlayIds={ArpOrder,ArpOctaves,ArpOctOrder,ArpRate,ArpGate,ArpSwing,ArpVelocity};
 inline unsigned slotPlayBit(int id){for(unsigned k=0;k<SlotPlayIds.size();++k)if(id==SlotPlayIds[k])return 1u<<k;return 0;}
-// Rate is discrete in the VST parameter. Accept the float serialization of
-// each supported division, but never silently snap an unsupported custom rate.
-inline int slotRateIndex(double beats){
-  for(int i=0;i<=stepsFor(ArpRate);++i)if(std::abs(beats-ArpRateBeats[i])<=2.e-7*ArpRateBeats[i])return i;
-  return -1;
-}
 // The host can represent only the existing named rate divisions. Preserve
 // every raw ARPS value, but refuse unsupported live activations before the
 // scheduler sees them. Full-document restore remains PARM-authoritative.

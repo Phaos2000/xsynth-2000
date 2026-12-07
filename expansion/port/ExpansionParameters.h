@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include "ArpChords.h"
+#include "ArpRate.h"
 namespace xs {
 enum Param : int {
   Engine1=34, Engine2, XMode, XDirection, XDepth, MixerMode, FilterType, Keytrack,
@@ -50,9 +51,10 @@ enum GlobalArpDestination : int {ArpGateDestination=LfoGlobalDestinationEnd,
 enum GlobalDistortionDestination : int {DistMixDestination=ArpDestinationEnd,
  DistOutputDestination, DistDriveDestination, DistDestinationEnd};
 // Document-only per-note controls beyond the original 64-bit voice mask.
-enum VoiceDocumentDestination : int {VcfBKeytrackDestination=DistDestinationEnd, RouteDestinationCount};
+enum VoiceDocumentDestination : int {VcfBKeytrackDestination=DistDestinationEnd, VoiceDocumentDestinationEnd};
+enum ArpTimingDestination : int {ArpRateDestination=VoiceDocumentDestinationEnd, ArpSwingDestination, RouteDestinationCount};
 constexpr int ArpDestinationFirst=ArpGateDestination;
-constexpr bool arpDestination(int d){return d>=ArpDestinationFirst&&d<ArpDestinationEnd;}
+constexpr bool arpDestination(int d){return (d>=ArpDestinationFirst&&d<ArpDestinationEnd)||d==ArpRateDestination||d==ArpSwingDestination;}
 constexpr bool distortionDestination(int d){return d>=DistMixDestination&&d<DistDestinationEnd;}
 constexpr bool lfoGlobalDestination(int d){return d>=DestinationCount&&d<LfoGlobalDestinationEnd;}
 constexpr bool documentMatrixTarget(int d){return (d>=LfoModifierDestinationFirst&&d<DestinationCount)||arpDestination(d)||distortionDestination(d)||d==VcfBKeytrackDestination;}
@@ -64,13 +66,13 @@ constexpr bool matrixSourceAllowed(int target,int source){
  if(arpDestination(target))return arpMatrixSourceAllowed(source);
  return !distortionDestination(target)||distortionMatrixSourceAllowed(source);
 }
-static_assert(DestinationCount==64&&ArpDestinationFirst==73&&DistMixDestination==76&&VcfBKeytrackDestination==79&&RouteDestinationCount==80);
+static_assert(DestinationCount==64&&ArpDestinationFirst==73&&DistMixDestination==76&&VcfBKeytrackDestination==79&&ArpRateDestination==80&&ArpSwingDestination==81&&RouteDestinationCount==82);
 
 inline constexpr const char *Sources[]={"OFF","LFO 1","EG1","EG2","Velocity","Key","Mod Wheel","Pressure","Pitch Bend","Note Random","Constant","LFO 2","LFO 3","LFO 4","Arp Mod A","Arp Mod B"};
 inline constexpr const char *Destinations[]={"VCO1 Pitch","VCO1 Shape / Position","VCO1 Level","VCO2 Pitch","VCO2 Shape / Position","VCO2 Level","XMOD Depth","Mixer Balance","VCF Cutoff","VCF Resonance","LFO1 Rate (global)","LFO Depth (Legacy Both)","EG1 Attack","EG1 Decay","EG1 Release","EG2 Attack","EG2 Decay","EG2 Release",
  "VCO1 Wave","VCO2 Wave","XMOD Mode","XMOD Direction","Mixer Mode","VCF Type","VCF Slope","VCF Keytrack","LFO1 Phase (global)","LFO1 Polarity (global)","LFO Pitch Depth","LFO Filter Depth","EG1 Pitch Depth","EG1 Filter Depth","EG1 Velocity","EG1 Curve","EG2 Pitch Depth","EG2 Filter Depth","EG2 Velocity","EG2 Curve","EG2 Loop","Glide Time","Master Tune","Unison Detune","VCO1 Shape / Position","VCO2 Shape / Position","VCF B Cutoff","VCF B Resonance","EG1 Sustain","EG2 Sustain",
  "LFO 1 Delay","LFO 1 Fade In","LFO 1 Skew","LFO 1 Start Phase","LFO 2 Delay","LFO 2 Fade In","LFO 2 Skew","LFO 2 Start Phase","LFO 3 Delay","LFO 3 Fade In","LFO 3 Skew","LFO 3 Start Phase","LFO 4 Delay","LFO 4 Fade In","LFO 4 Skew","LFO 4 Start Phase",
- "LFO2 Rate","LFO2 Phase","LFO2 Polarity","LFO3 Rate","LFO3 Phase","LFO3 Polarity","LFO4 Rate","LFO4 Phase","LFO4 Polarity", "ARP Gate","ARP Chance","ARP Accent","DIST Mix","DIST Output","DIST Drive","VCF B Keytrack"};
+ "LFO2 Rate","LFO2 Phase","LFO2 Polarity","LFO3 Rate","LFO3 Phase","LFO3 Polarity","LFO4 Rate","LFO4 Phase","LFO4 Polarity", "ARP Gate","ARP Chance","ARP Accent","DIST Mix","DIST Output","DIST Drive","VCF B Keytrack","ARP Rate","ARP Swing"};
 static_assert(sizeof Destinations/sizeof *Destinations==RouteDestinationCount);
 inline constexpr int DestinationParams[]={0,1,-1,2,3,-1,XDepth,7,21,22,4,5,9,10,12,15,16,18,
  24,25,XMode,XDirection,MixerMode,FilterType,28,Keytrack,LfoPhase,LfoPolarity,5,6,13,14,Velocity1,Curve1,19,20,Velocity2,Curve2,Loop2,8,MasterTune,Detune,OscSourceFirst+3,OscSourceFirst+9,VcfBCutoff,VcfBResonance,11,17};
@@ -173,7 +175,6 @@ template<class F> inline void writeSource(F &&change,int slot,int source){
  else change(SourceExtensionFirst+slot,(source-10)/3.);
 }
 inline constexpr const char *ArpRateNames="1/2|1/4|1/4T|1/8D|1/8|1/8T|1/16D|1/16|1/16T|1/32|1/32T|1/64";
-inline constexpr double ArpRateBeats[]={2,1,2./3,.75,.5,1./3,.375,.25,1./6,.125,1./12,.0625};
 inline constexpr const char *ArpOrderNames="UP|DOWN|UP-DOWN|UP-DN INCL|DOWN-UP|AS PLAYED|RANDOM|RANDOM ONCE|WALK|CONVERGE|DIVERGE|THUMB|PINKY|CHORD|SEQ";
 inline constexpr const char *ArpScaleNames="CHROMATIC|MAJOR|MINOR|DORIAN|PHRYGIAN|LYDIAN|MIXOLYDIAN|LOCRIAN|HARM MINOR|MEL MINOR|PENTA MAJOR|PENTA MINOR|BLUES|WHOLE TONE|HIRAJOSHI";
 inline double arpGate(double n){return .01+1.99*n;}     // global gate scale 1 %..200 %

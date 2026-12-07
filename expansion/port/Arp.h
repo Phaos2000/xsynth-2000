@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <limits>
 #include "ArpChords.h"
+#include "ArpRate.h"
 
 namespace xs::arp {
 
@@ -129,6 +130,10 @@ struct Settings {
   // SCALE mode uses chordShape (chords::Shapes) built from the scale lock (Major on scaleRoot when the lock is off).
   int chord = -1; chords::Mode chordMode = chords::Mode::Fixed; int chordShape = 1;
   chords::Voicing chordVoice = chords::Voicing::Close; int chordInv = 0;
+  // Normalized matrix amounts. Only start/seek and committed pair downbeats
+  // interpret them, so an LFO does not quantize the rate on every audio sample.
+  double matrixRateOffset = 0., matrixSwingOffset = 0.;
+  bool timingRequested() const { return matrixRateOffset != 0. || matrixSwingOffset != 0.; }
 };
 
 // Optional host bridge: resolve saved playing values before the first step
@@ -285,7 +290,7 @@ class Engine {
     stateChange();
     if(!run)commitPatternEdit();
     if(queuedSlot >= 0 && (!run || slotNow)) switchSlot(0);
-    if(settings.state != State::Off) { if(settings.stepBeats != L) retime(); checkSettings(); }
+    if(settings.state != State::Off) { updateGridRequest(); checkSettings(); }
     if(n <= 0) {   // flush block: keys only, the clock does not move
       for(int i=0;i<inCount;++i){input(in[i],0);if(in[i].kind==Input::Panic)break;}
       if(queuedSlot>=0&&!run){switchSlot(0);checkSettings();}
@@ -301,7 +306,7 @@ class Engine {
         // Only after all same-sample notes/pedal events: a simultaneous key
         // replacement should not count as stopped merely due to event order.
         if(queuedSlot>=0&&!run&&(i+1>=inCount||std::clamp(in[i+1].offset,0,n-1)>s1)){
-          switchSlot(s1);if(settings.state!=State::Off){if(settings.stepBeats!=L)retime();checkSettings();}
+          switchSlot(s1);if(settings.state!=State::Off){updateGridRequest();checkSettings();}
         }
       }
       s0 = std::max(s0, s1);
@@ -327,6 +332,9 @@ class Engine {
   std::array<uint8_t, MaxPool> tied{}; int nTied = 0; bool tieCarry = false;
   double pos = 0, expected = 0, pps = 1e-5, L = .25, anchor = 0, override = -1, beatsPerBar = 4, barPpq = 0;
   bool barKnown = false; double bpmNow = 120; int prevN = 0;
+  bool pairClock = false;
+  double committedSwing = .5;
+  bool replayCollectedStep = false; // only a rolled-chord replay suppresses a second latch
   int64_t nextG = 0, gBegin = 0, notePos = 0, walk = 0;
   bool run = false, wasHost = false, prevCond = true, panicRequest = false, slideCarry = false, slotNow = false;
   int curSlot = 0, queuedSlot = -1; bool patternEditPending=false;
@@ -346,7 +354,10 @@ class Engine {
   int sampleOf(double t) const { return int(std::ceil((t - pos) / pps - EpsSamples)); }
   double timeOf(int s) const { return pos + s * pps; }
   double tol() const { return EpsSamples * pps; }
-  double nominal(int64_t g) const { return anchor + g * L + ((g & 1) ? L * (2 * std::clamp(settings.swing, .5, .75) - 1) : 0.); }
+  double nominal(int64_t g) const {
+    const double swing = pairClock ? committedSwing : std::clamp(settings.swing, .5, .75);
+    return anchor + g * L + ((g & 1) ? L * (2 * swing - 1) : 0.);
+  }
   double start(int64_t g) const { return g == nextG && override >= 0 ? override : nominal(g); }
   double nudgeOf(int64_t g) const { return std::clamp<int>(at(Trig, g).nudge, -23, 23) / 48. * (nominal(g + 1) - nominal(g)); }
   double stepTime(int64_t g) const { return g == nextG && override >= 0 ? override : nominal(g) + nudgeOf(g); }
@@ -420,7 +431,7 @@ class Engine {
     const bool host = c.playing && c.ppqValid && std::isfinite(c.ppq);
     if(host) {
       const double diff = c.ppq - expected;
-      const double seek = std::max(1. / 16, L);   // a seek or loop wrap moves by more than a step or goes backwards
+      const double seek = std::max(1. / 16, pairClock ? settings.stepBeats : L);   // a seek or loop wrap moves by more than a step or goes backwards
       const double back = std::max(64., prevN / 16.) * pps;   // a host clock never runs backwards by more than rounding
       if(!wasHost) { pos = c.ppq; resync(0, true); }
       else if(std::fabs(diff) > seek || diff < -back) { pos = c.ppq; resync(0, false); }
@@ -444,9 +455,52 @@ class Engine {
     while(nominal(g) < t - tol()) ++g;
     nextG = g;
   }
+  double desiredStep() const {
+    return std::clamp(modulatedRate(settings.stepBeats, settings.matrixRateOffset), 1. / 64, 4.);
+  }
+  double desiredSwing() const {
+    return std::clamp(settings.swing + .25 * settings.matrixSwingOffset, .5, .75);
+  }
+  bool differsFromBase(double rate, double swing) const {
+    return rate != std::clamp(settings.stepBeats, 1. / 64, 4.) || swing != std::clamp(settings.swing, .5, .75);
+  }
+  void startGrid() {
+    replayCollectedStep = false;
+    const bool wasModulated = pairClock;
+    const double rate = desiredStep();
+    committedSwing = desiredSwing();
+    pairClock = settings.timingRequested() && differsFromBase(rate, committedSwing);
+    if(pairClock || wasModulated) L = rate;
+  }
+  void updateGridRequest() {
+    // A request present only between downbeats has never entered the clock.
+    // Ordinary host rate/swing edits keep their established semantics until a latch.
+    if(!pairClock) {
+      committedSwing = std::clamp(settings.swing, .5, .75);
+      if(settings.stepBeats != L) retime();
+    }
+  }
+  void commitPair(int64_t g, double t, int off) {
+    if(!pairClock && !settings.timingRequested()) return;
+    const double rate = desiredStep(), swing = desiredSwing();
+    if(rate != L || swing != committedSwing) {
+      // t is the incoming even trigger already promised to the preceding slide.
+      // Crossed nudges and clipped starts use the actual admission time. Ordinary
+      // triggers keep their exact PPQ so rounding never accumulates between pairs.
+      const double onset = sampleOf(t) < off ? timeOf(off) : t;
+      const double nudge = std::clamp<int>(at(Trig, g).nudge, -23, 23) / 48.;
+      L = rate;
+      committedSwing = swing;
+      anchor = onset - nudge * (2. * L * swing) - g * L;
+    }
+    // After returning to the base, subsequent explicit host changes again use
+    // the historical restart/grid rules. The existing phase carries forward.
+    pairClock = differsFromBase(rate, swing);
+  }
   void resync(int off, bool transportStart) {
     releaseAll(off);
     if(!run) return;
+    startGrid();
     startAt(timeOf(off));
     if(settings.restart == Restart::Key) { gBegin = 0; notePos = 0; }
     else { if(transportStart || gBegin > nextG) gBegin = nextG; notePos = settings.restAdvance ? nextG - gBegin : countOn(gBegin, nextG); }
@@ -593,6 +647,7 @@ class Engine {
   void begin(int off) {
     commitPatternEdit();run = true; walk = 0; prevCond = true; notePos = 0; nTied = 0; tieCarry = false; dirty = true; lastPitch = -1;
     const double t = timeOf(off);
+    startGrid();
     startAt(t);
     gBegin = nextG;
     collectUntil = -2;   // armed: the first step that plays opens the window
@@ -604,6 +659,7 @@ class Engine {
     const double until = collectUntil;
     releaseAll(off);                  // ends the partial first step (only it can sound this early)
     collectUntil = until; nextG = collectG; override = t; notePos = collectPos; dirty = true;
+    replayCollectedStep = true;
   }
 
   // ---- note list for the held chord
@@ -768,12 +824,20 @@ class Engine {
   static int fold(int p) { while(p > MaxPitch) p -= 12; while(p < MinPitch) p += 12; return p; }
 
   void fire(int64_t g, double t, int off) {
+    const bool replay = replayCollectedStep;
+    replayCollectedStep = false;
     if(queuedSlot >= 0 && (g - gBegin) % pattern.len(Trig) == 0) {
       const double oldSwing=settings.swing;
       switchSlot(off);
-      if(settings.stepBeats != L && settings.restart == Restart::Key) {   // the new rate starts with this step
+      // The slot hook has resolved authored base values and the matrix overlay.
+      // A live timing overlay preserves the accepted boundary in every restart mode.
+      if(!pairClock && !(g & 1) && !replay && settings.timingRequested() && differsFromBase(desiredStep(), desiredSwing())) {
+        committedSwing = std::clamp(oldSwing, .5, .75);
+        pairClock = true;
+      }
+      if(!pairClock && settings.stepBeats != L && settings.restart == Restart::Key) {   // the new rate starts with this step
         const double tg = anchor + g * L; L = std::clamp(settings.stepBeats, 1. / 64, 4.); anchor = tg - g * L;
-      } else if(settings.restart!=Restart::Key&&(settings.stepBeats!=L||settings.swing!=oldSwing)){
+      } else if(!pairClock&&settings.restart!=Restart::Key&&(settings.stepBeats!=L||settings.swing!=oldSwing)){
         // BAR/SONG stay on the new global grid. Re-anchor here, not at the next
         // process() call: otherwise its retime sees the just-fired step again.
         const int64_t oldG=g;
@@ -787,6 +851,8 @@ class Engine {
         g=first;t=stepTime(g);nextG=g+1; // coincident sample consumed once, using new rate/gate/swing
       }
     }
+    if(!pairClock) committedSwing = std::clamp(settings.swing, .5, .75);
+    if(!(g & 1) && !replay) commitPair(g, t, off); // rests, ties and failed probability also count
     mods(off, at(ModA, g).modA / 100.f, at(ModB, g).modB / 100.f);   // mod lanes run every step, like an LFO
     const Step &trig = at(Trig, g);
     const uint8_t glide = slideCarry ? uint8_t(Out::Glide) : uint8_t(0); slideCarry = false;
