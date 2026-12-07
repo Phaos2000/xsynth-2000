@@ -12,6 +12,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace candidate=xs::distortion;
 namespace reference=xs::reference_distortion;
@@ -45,34 +46,40 @@ double previousFoldSin(double x){
  const double poly=(-1./6+z*(1./120))+z2*(-1./5040+z*(1./362880))+z4*((-1./39916800+z*(1./6227020800.))+z2*(-1./1307674368000.));
  const double v=r+r*z*poly;return n&1?-v:v;
 }
-void angle(double x,double&peak){
- const double ref=std::sin(x),out=candidate::foldSin(x);
- check(std::isfinite(out),"nonfinite finite-angle sine");
- check(exact(out,previousFoldSin(x)),"small-angle shortcut changed the released bounded sine bits");
- peak=std::max(peak,std::abs(ref-out));
- check(std::abs(ref-out)<=8.e-12,"bounded sine exceeded absolute error gate");
-}
-void checkAngles(double&peak){
+void checkAngles(const Round& round,double& peak){
+ struct Angle {double x,out;};
+ std::vector<Angle> measured;
+ measured.reserve(250000);
+ auto angle=[&](double x){
+  const double out=candidate::foldSin(x);
+  check(std::isfinite(out),"nonfinite finite-angle sine");
+  const double previous=previousFoldSin(x);
+  if(!exact(out,previous)){
+   std::cerr<<std::setprecision(17)<<"round="<<round.name<<" angle="<<x<<" previous="<<previous<<" candidate="<<out<<'\n';
+   throw std::runtime_error("small-angle shortcut changed the released bounded sine bits");
+  }
+  measured.push_back({x,out});
+ };
  // A coarse full-domain sweep plus both sides of every nearest-integer
  // range-reduction boundary, including signed zeros and tiny normal inputs.
- for(int i=0;i<=200000;++i)angle(2200.*(2.*i/200000.-1.),peak);
- for(int i=-16384;i<=16384;++i)angle(1.5*i/16384.,peak);
+ for(int i=0;i<=200000;++i)angle(2200.*(2.*i/200000.-1.));
+ for(int i=-16384;i<=16384;++i)angle(1.5*i/16384.);
  for(double x:{-1.5,1.5,-0.,0.,std::numeric_limits<double>::denorm_min(),-std::numeric_limits<double>::denorm_min()}){
-  angle(x,peak);angle(std::nextafter(x,2.),peak);angle(std::nextafter(x,-2.),peak);
+  angle(x);angle(std::nextafter(x,2.));angle(std::nextafter(x,-2.));
  }
  for(int i=-701;i<=700;++i){
   double x=(i+.5)*reference::Pi;
   if(std::abs(x)>2200.)continue;
-  angle(x,peak);
+  angle(x);
   double a=x,b=x;
   for(int j=0;j<4;++j){
    a=std::nextafter(a,-std::numeric_limits<double>::infinity());
    b=std::nextafter(b,std::numeric_limits<double>::infinity());
-   if(std::abs(a)<=2200.)angle(a,peak);
-   if(std::abs(b)<=2200.)angle(b,peak);
+   if(std::abs(a)<=2200.)angle(a);
+   if(std::abs(b)<=2200.)angle(b);
   }
  }
- for(double x:{-2200.,2200.,0.,-0.,1.e-200,-1.e-200,1.e-9,-1.e-9})angle(x,peak);
+ for(double x:{-2200.,2200.,0.,-0.,1.e-200,-1.e-200,1.e-9,-1.e-9})angle(x);
  // Outside the measured region delegate exactly to the old standard-library
  // path, notably avoiding undefined/out-of-range integer conversions.
  for(double x:{std::nextafter(2200.,3000.),std::nextafter(-2200.,-3000.),
@@ -85,6 +92,23 @@ void checkAngles(double&peak){
  for(double x:{std::numeric_limits<double>::infinity(),-std::numeric_limits<double>::infinity(),
                std::numeric_limits<double>::quiet_NaN()})
   check(std::isnan(candidate::foldSin(x)),"nonfinite sine fallback");
+ // Preserve the input and result from the host mode. On Windows, UCRT
+ // sin(1.5) under downward rounding differs from its nearest result by
+ // 1.31e-10, larger than the unchanged bound on mathematical sine error.
+ // Switch once for the oracle, then restore both x87 and MXCSR before the
+ // independent per-mode PCM comparison with the original kernel.
+ RestoreRounding restore;
+ setRound(rounds[0]);
+ for(const auto& sample:measured){
+  const double ref=std::sin(sample.x),error=std::abs(ref-sample.out);
+  peak=std::max(peak,error);
+  if(error>8.e-12){
+   std::cerr<<std::setprecision(17)<<"round="<<round.name<<" angle="<<sample.x<<" nearest sine="<<ref
+            <<" candidate="<<sample.out<<" error="<<error<<'\n';
+   throw std::runtime_error("bounded sine exceeded absolute error gate");
+  }
+ }
+
 }
 constexpr int frames=4096;
 double mixedInput(int i,double rate){
@@ -137,7 +161,7 @@ void checkLegalOversampledTail(){
 void checkRound(const Round&r){
  setRound(r);checkFoldNormalization();checkLegalOversampledTail();
  Stats stats;
- checkAngles(stats.anglePeak);
+ checkAngles(r,stats.anglePeak);
  // Delay interpolation keeps exact arithmetic and wrap semantics independently
  // of the approved sine approximation, including all ring positions and host
  // rounding modes. The configuration bounds both delay lengths to [2,765].
