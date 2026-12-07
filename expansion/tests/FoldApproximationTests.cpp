@@ -89,6 +89,16 @@ void checkRound(const Round&r){
  setRound(r);
  Stats stats;
  checkAngles(stats.anglePeak);
+ // Delay interpolation keeps exact arithmetic and wrap semantics independently
+ // of the approved sine approximation, including all ring positions and host
+ // rounding modes. The configuration bounds both delay lengths to [2,765].
+ {candidate::History a;reference::History b;
+  for(int j=0;j<768;++j)a.delay[j]=b.delay[j]=float((j%51-25)*.03);
+  for(int pos=0;pos<768;++pos){a.position=b.position=pos;
+   for(double delay:{2.,2.125,3.5,100.,100.875,383.25,764.75,765.})
+    check(exact(candidate::delayed(a,delay),reference::delayed(b,delay)),"COMB ring interpolation changed");
+  }
+ }
  constexpr int modes[]={candidate::SineFold,candidate::FeedbackFold,candidate::Comb};
  // Two tight double-output envelopes; only Comb has float-backed delay state
  // which can turn sub-ULP kernel changes into small persistent differences.

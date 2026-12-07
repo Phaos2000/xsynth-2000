@@ -63,7 +63,8 @@ struct Configuration {
   sr=fs;preparedDrive=d;preparedMode=m;preparedLaw=l;preparedQuality=q;
  }
 };
-inline double delayed(const History&s,double delay){double q=s.position-delay;while(q<0)q+=768;int a=int(q),b=(a+1)%768;return s.delay[a]+(s.delay[b]-s.delay[a])*(q-a);}
+// Configuration bounds delay to [2,765]; exactly one ring wrap is sufficient.
+inline double delayed(const History&s,double delay){double q=s.position-delay;if(q<0)q+=768;int a=int(q),b=a==767?0:a+1;return s.delay[a]+(s.delay[b]-s.delay[a])*(q-a);}
 inline double sculpt(double x){
  constexpr double knots[]={0,.25,.65,1},values[]={0,.45,-.45,.7},slopes[]={3,0,0,0};
  double u=std::min(1.,std::abs(x));int i=u<.25?0:u<.65?1:2;double h=knots[i+1]-knots[i],t=(u-knots[i])/h;
