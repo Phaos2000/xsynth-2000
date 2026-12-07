@@ -3,6 +3,7 @@
 #include "ArpScheduler.h"
 #include "Arp.h"
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 using namespace xs;
@@ -241,6 +242,33 @@ static void inputOverflow(){
     check(n<=int(out.size())&&n>0&&out[n-1].kind==ar::Out::Panic&&out[n-1].offset==37,"saturated output list dropped emergency marker");
   }
 }
+static void malformedNotes(){
+  const float invalid[]={std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity(),-std::numeric_limits<float>::infinity(),-.1f,1.1f};
+  for(auto mode:{ar::State::Off,ar::State::On,ar::State::Latch}){
+    ar::Engine arp;arp.settings.state=mode;arp.settings.velocity=ar::VelSource::Played;arp.settings.collectMs=0;
+    ar::HostInputs in{};std::array<ar::Out,ar::MinOutCapacity> out{};ar::Clock c{120,true,0,true,48000};int count=0;
+    auto run=[&]{int n=arp.process(c,1,in.data(),count,out.data(),out.size());c.ppq+=1./24000;count=0;
+      for(int i=0;i<n;++i)check(std::isfinite(out[i].value),"malformed velocity emitted nonfinite ARP output");return n;};
+    ar::appendHostNoteOn(in,count,0,60,0,.7f,7);check(count==1,"valid host note rejected");run();
+    check(arp.heldCount()==1,"malformed-input fixture did not hold note");
+    for(float bad:invalid)ar::appendHostNoteOn(in,count,0,60,0,bad,7);
+    for(int ch:{-1,16,256}){ar::appendHostNoteOn(in,count,0,60,ch,1.f,7);ar::appendHostNoteOff(in,count,0,60,ch,7);}
+    for(int pitch:{-1,128,316}){ar::appendHostNoteOn(in,count,0,pitch,0,1.f,7);ar::appendHostNoteOff(in,count,0,pitch,0,7);}
+    // Invalid bursts must neither consume capacity nor trigger safety panic.
+    for(int i=0;i<=ar::MaxHostInputs;++i)ar::appendHostNoteOn(in,count,0,60,0,invalid[0],7);
+    check(count==0,"malformed host notes used capacity or became releases");run();
+    // Direct Engine::process users may not go through the host gatherer.
+    for(float bad:invalid)in[count++]={0,60,true,bad,7};
+    in[count++]={0,60,false,0.f,7,ar::Input::Note,255};in[count++]={0,188,true,1.f,7};run();
+    check(arp.heldCount()==1,"malformed direct input changed held state");
+    ar::appendHostNoteOn(in,count,0,60,0,0.f,7);check(count==1&&!in[0].down,"valid zero did not become release");int n=run();
+    if(mode==ar::State::Off){bool released=false;for(int i=0;i<n;++i)released|=out[i].kind==ar::Out::NoteOff&&out[i].pitch==60;check(released,"zero-velocity note-on did not release exact ID");}
+    if(mode!=ar::State::Latch)check(arp.heldCount()==0,"valid zero-velocity release left key held");
+  }
+  for(int32_t id:{-1,0,std::numeric_limits<int32_t>::max()}){ar::HostInputs in{};int count=0;
+    ar::appendHostNoteOn(in,count,0,127,15,1.f,id);ar::appendHostNoteOff(in,count,0,127,15,id);
+    check(count==2&&in[0].noteId==id&&in[1].noteId==id,"valid host note identity or boundary pitch/channel rejected");}
+}
 // Compare every render-span clamp against an independent per-sample stop
 // oracle. In particular a slot writeback marker can occur without any Out.
 static void renderSpanBoundaries(){
@@ -283,7 +311,7 @@ int main(){try{
     check(ref==expected,"note leaked through muted ARP or was delayed at a boundary");
     for(int block:{7,17,64,127,256})check(replay(block,offset)==ref,"automation timing depended on host block size");
   }
-  pedalTransition();noteIdentity();gridContext();inputOverflow();renderSpanBoundaries();
+  pedalTransition();noteIdentity();gridContext();inputOverflow();renderSpanBoundaries();malformedNotes();
   std::cout<<"PASS ARP scheduler "<<checks<<" checks; exact on/off/panic at samples 101/137/138, block sizes 1,7,17,64,127,256\n";
   return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

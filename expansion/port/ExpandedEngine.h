@@ -1485,7 +1485,8 @@ public:
     if(state[LfoClock]>=.5 && !tempoValid)lfoIncrement=lfoIncrementStep=0;
   }
   void note(int n,bool down,float velocity=1,int id=-1,bool keepPitch=false) {
-    if(n<21 || n>96)return;
+    // Note-off velocity is unused; invalid note-ons must not change gates or history.
+    if(n<21 || n>96 || (down&&!valid(velocity)))return;
     if(down&&lfoFeaturesActive)for(auto &r:lfoMotionState){r.age=0;r.beatAge=0;r.onset=true;}
     unshareNotes();LegacyEngine::note(n,down||keepPitch);
     if(changed)prepare();

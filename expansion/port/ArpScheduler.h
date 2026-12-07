@@ -14,8 +14,17 @@ inline constexpr bool chunkRelevant(int id) {
 inline constexpr int MaxHostInputs=512;
 using HostInputs=std::array<Input,MaxHostInputs+1>;
 inline void appendHostInput(HostInputs&buffer,int&count,const Input&item){
+  if(item.kind==Input::Note&&!validNoteInput(item))return;
   if(count<MaxHostInputs)buffer[count++]=item;
   else if(count==MaxHostInputs)buffer[count++]={item.offset,0,false,0.f,-1,Input::Panic};
+}
+// Invalid note-ons are not releases. Valid zero velocity remains one.
+inline void appendHostNoteOn(HostInputs&buffer,int&count,int offset,int pitch,int channel,float velocity,int32_t id){
+  if(validNoteAddress(pitch,channel)&&validNoteVelocity(velocity))
+    appendHostInput(buffer,count,{offset,uint8_t(pitch),velocity>0,velocity,id,Input::Note,uint8_t(channel)});
+}
+inline void appendHostNoteOff(HostInputs&buffer,int&count,int offset,int pitch,int channel,int32_t id){
+  if(validNoteAddress(pitch,channel))appendHostInput(buffer,count,{offset,uint8_t(pitch),false,0.f,id,Input::Note,uint8_t(channel)});
 }
 // One physical pedal, routed to exactly one consumer. On ARP -> direct
 // the new direct pedal becomes active only after generated notes are released.

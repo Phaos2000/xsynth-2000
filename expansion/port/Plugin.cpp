@@ -343,8 +343,8 @@ public:
       if((engine.state[xs::Sustain]>=.5)!=directDown)engine.set(xs::Sustain,directDown?1.:0.);
       while(eventReady && (n==0 || event.sampleOffset<start+n || start+n>=data.numSamples)) {
         const int off=std::clamp(int(event.sampleOffset)-start,0,std::max(0,n-1));
-        if(event.type==Event::kNoteOnEvent&&event.noteOn.pitch>=0&&event.noteOn.pitch<128)xs::arp::appendHostInput(arpIn,inCount,{off,uint8_t(event.noteOn.pitch),event.noteOn.velocity>0,event.noteOn.velocity,event.noteOn.noteId,xs::arp::Input::Note,uint8_t(event.noteOn.channel)});
-        else if(event.type==Event::kNoteOffEvent&&event.noteOff.pitch>=0&&event.noteOff.pitch<128)xs::arp::appendHostInput(arpIn,inCount,{off,uint8_t(event.noteOff.pitch),false,0.f,event.noteOff.noteId,xs::arp::Input::Note,uint8_t(event.noteOff.channel)});
+        if(event.type==Event::kNoteOnEvent)xs::arp::appendHostNoteOn(arpIn,inCount,off,event.noteOn.pitch,event.noteOn.channel,event.noteOn.velocity,event.noteOn.noteId);
+        else if(event.type==Event::kNoteOffEvent)xs::arp::appendHostNoteOff(arpIn,inCount,off,event.noteOff.pitch,event.noteOff.channel,event.noteOff.noteId);
         ++eventIndex;
         eventReady=eventIndex<eventCount && data.inputEvents->getEvent(eventIndex,event)==kResultOk;
       }

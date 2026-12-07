@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 static void check(bool ok, const char *m) { if(!ok) throw std::runtime_error(m); }
@@ -77,6 +78,27 @@ int main() {
         if(pass == 2) { check(!got.morph, "no MRPH when there is no morph"); continue; }
         check(got.morph && morph::encode(*got.morph) == morph::encode(*doc.morph), "MRPH round trip is exact");
       }
+    }
+
+    // Malformed sources must not poison either XY axis or retrigger AtNoteOn.
+    { struct Fake { State state=defaults(); void set(int id,double x){state[id]=x;} } f;
+      auto st=defaults();st[MorphSnapshots]=1;st[MorphSource]=double(morph::Velocity)/(morph::SourceCount-1);
+      st[MorphYSource]=double(morph::Lfo1)/(morph::SourceCount-1);st[MorphPosition]=.25;st[MorphYPosition]=.4;
+      st[MorphDepth]=1;st[MorphGlide]=0;st[MorphCurve]=0;st[MorphSwitch]=1;
+      st[FilterType]=0.;morph::Set m;m.overlays[0].put(21,.8);m.overlays[2].put(FilterType,1.);
+      f.state=st;morph::Runtime rt;rt.install(m,st.data(),f);rt.noteOn(.73,60,.5);
+      morph::Inputs in;in.lfo[0]=.25;rt.tick(f,in,true);
+      const auto state=f.state;const auto discrete=state[FilterType];check(discrete==1.,"discrete latch fixture");
+      const double bad[]={std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity(),-std::numeric_limits<double>::infinity(),-.1,1.1};
+      for(double v:bad){rt.noteOn(v,60,.5);rt.tick(f,in,true);check(rt.position()==.25+.73&&rt.positionY()==.4+.25&&f.state==state,"invalid note velocity changed valid morph");}
+      for(int pitch:{-1,128}){rt.noteOn(.1,pitch,.5);rt.tick(f,in,true);check(f.state==state,"malformed note key changed morph");}
+      rt.noteOn(.1,60,bad[0]);rt.tick(f,in,true);check(f.state==state,"malformed note random changed morph");
+      // Invalid notes cannot latch new discrete corners when continuous controls move.
+      rt.write(MorphDepth,.5,f);rt.noteOn(bad[0],60,.1);rt.tick(f,in,true);
+      check(rt.position()==.25&&rt.positionY()==.4&&f.state[FilterType]==discrete,"malformed note relatched a discrete corner");
+      rt.write(MorphDepth,1,f);rt.write(MorphSource,double(morph::ArpModA)/(morph::SourceCount-1),f);
+      for(int i=0;i<3;++i){in.arp[0]=in.lfo[0]=bad[i];rt.tick(f,in,true);
+        check(rt.position()==.25&&rt.positionY()==.4&&std::isfinite(f.state[21]),"nonfinite source poisoned XY interpolation");}
     }
 
     // ---- plan: inheritance and exact endpoints

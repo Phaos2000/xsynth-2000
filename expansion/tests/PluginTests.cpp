@@ -6,6 +6,7 @@
 #include "ArpEdit.h"
 #include "ProtectState.h"
 #include <deque>
+#include <limits>
 #include "ProductIdentity.h"
 #include "pluginterfaces/base/ipluginbase.h"
 #include "pluginterfaces/base/ustring.h"
@@ -435,6 +436,38 @@ int main(int argc, char **argv) {
       check(component->getState(&rampState)==kResultOk&&xs::decode(reinterpret_cast<const uint8_t*>(rampState.getData()),rampState.getSize(),rampActual)&&rampActual[23]==0,"Continuous ramp final volume must be exactly zero");
       // Controller values used by the GUI remain an independent host-owned view.
       MemoryStream ui(serialized.data(),serialized.size());controller->setComponentState(&ui);
+    }
+    // Real VST3 MIDI boundary: ARP Off/On/Latch, active XY MORPH, all engine voice modes.
+    // Every malformed event is a no-op; valid zero velocity still releases direct notes.
+    for(int expanded:{0,1,2})for(int arpMode:{0,1,2}){
+      auto malformedRender=[&](bool malformed,bool zeroOff){
+        auto st=xs::defaults();st[xs::VoiceMode]=expanded/2.;st[23]=.1;
+        st[xs::ArpState]=arpMode/2.;st[xs::ArpRate]=1.;st[xs::ArpVelocity]=.5;st[xs::ArpRestart]=0.;
+        st[xs::MorphSource]=double(xs::morph::Velocity)/(xs::morph::SourceCount-1);st[xs::MorphSnapshots]=1;
+        st[xs::MorphPosition]=.25;st[xs::MorphDepth]=.5;st[xs::MorphGlide]=0; // NaN*0 was enough to poison the old interpolation
+        auto set=std::make_shared<xs::morph::Set>();set->overlays[0].put(21,.8);xs::table::Document assets;assets.morph=set;
+        auto packed=xs::encodeDocument(st,assets);MemoryStream restored(packed.data(),packed.size());check(component->setState(&restored)==kResultOk,"Malformed-note fixture restore");
+        component->setActive(true);processor->setProcessing(true);
+        std::vector<float> audio;float l[512]{},r[512]{};float* channels[]={l,r};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
+        for(int block=0;block<16;++block){EventList events;
+          auto note=[&](int offset,float velocity,int pitch=60,int channel=0){Event e{};e.type=Event::kNoteOnEvent;e.sampleOffset=offset;e.noteOn.pitch=pitch;e.noteOn.channel=channel;e.noteOn.noteId=7;e.noteOn.velocity=velocity;events.addEvent(e);};
+          if(block==0)note(0,.7f);
+          if(block==1&&malformed){
+            const auto nan=std::numeric_limits<float>::quiet_NaN(),inf=std::numeric_limits<float>::infinity();
+            note(32,nan);note(64,-.1f);note(96,inf);note(128,-inf);note(160,1.1f);
+            note(192,1.f,-1);note(224,1.f,128);note(256,0.f,60,-1);note(288,0.f,60,256);
+            Event off{};off.type=Event::kNoteOffEvent;off.sampleOffset=320;off.noteOff.pitch=60;off.noteOff.channel=256;off.noteOff.noteId=7;events.addEvent(off);
+          }
+          if(block==4&&zeroOff)note(0,0);
+          ProcessData data{};data.numSamples=512;data.processMode=kOffline;data.symbolicSampleSize=kSample32;data.numOutputs=1;data.outputs=&bus;data.inputEvents=&events;
+          ProcessContext clock{};clock.state=ProcessContext::kPlaying|ProcessContext::kTempoValid|ProcessContext::kProjectTimeMusicValid;clock.tempo=120;clock.sampleRate=44100;clock.projectTimeMusic=(block*512)*120./(60*44100);data.processContext=&clock;
+          check(processor->process(data)==kResultOk,"Malformed-note process");for(int i=0;i<512;++i){check(std::isfinite(l[i])&&std::isfinite(r[i]),"Malformed note emitted nonfinite audio");audio.push_back(l[i]);audio.push_back(r[i]);}
+        }
+        processor->setProcessing(false);component->setActive(false);return audio;
+      };
+      const auto reference=malformedRender(false,true);
+      check(reference==malformedRender(true,true),"Malformed VST3 event mutated a valid ARP/MORPH note");
+      if(!arpMode)check(reference!=malformedRender(false,false),"Valid zero-velocity note-on failed to release");
     }
     // Exercise public VST3 queues, not merely state migration or engine setters.
     for(int slot=0;slot<6;++slot)for(int block:{1,7,32,128,512})for(int expanded=0;expanded<2;++expanded)

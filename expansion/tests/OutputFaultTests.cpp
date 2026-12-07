@@ -60,7 +60,22 @@ int main() {
       require(DspValidationProbe::inject(e,{2,-3,4})==Sample{2,-3,4},"Overflow poisoned subsequent frame");
       checks+=4;
     }
-    std::cout<<checks<<" exact finite-filter and fault-recovery checks passed\n";
+    // Malformed note-ons leave identities, gates and audio exactly unchanged.
+    for(double rate:{44100.,48000.,96000.})for(int expanded:{0,1,2}){
+      auto a=std::make_unique<Engine>(),b=std::make_unique<Engine>();a->state=b->state=defaults();
+      a->state[VoiceMode]=b->state[VoiceMode]=expanded/2.;
+      for(auto* e:{a.get(),b.get()}){e->reset(rate);e->note(60,true,.7f,7);}
+      require(a->usingLegacy()==(expanded==0),"note fault fixture selected wrong engine");
+      float invalid[]={std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity(),-std::numeric_limits<float>::infinity(),-.1f,1.1f};
+      for(int n=0;n<8192;++n){
+        if(n%1024==0&&n<5120)b->note(60,true,invalid[n/1024],7);
+        if(n==5120){a->note(60,false,0,7);b->note(60,false,invalid[0],7);}
+        float x=a->next(),y=b->next();
+        require(std::isfinite(x)&&x==y&&a->outputLeft()==b->outputLeft()&&a->outputRight()==b->outputRight(),"malformed note velocity changed valid note audio");++checks;
+      }
+      require(DspValidationProbe::faults(*a)==0&&DspValidationProbe::faults(*b)==0,"malformed note reached numerical DSP fault path");
+    }
+    std::cout<<checks<<" exact finite-filter, note-boundary and fault-recovery checks passed\n";
     return 0;
   } catch(const std::exception& e) {
     std::cerr<<"FAIL "<<e.what()<<'\n';return 1;

@@ -251,7 +251,10 @@ public:
   // Value to publish/save for id (host value while morphed).
   double hostValue(const double *engineState, int id) const { return active && plan.morphed(id) ? host[id] : engineState[id]; }
   template<class S> void publish(S &state) const { if(active) for(int r = 0; r < plan.rows; ++r) state[plan.id[r]] = host[plan.id[r]]; }
-  void noteOn(double velocity, int key, double random) { lastInputs.velocity = velocity; lastInputs.key = key / 127.; lastInputs.random = random; noteEvent = true; }
+  void noteOn(double velocity, int key, double random) {
+    if(!valid(velocity)||key<0||key>127||!valid(random))return; // protect both axes and the discrete latch
+    lastInputs.velocity = velocity; lastInputs.key = key / 127.; lastInputs.random = random; noteEvent = true;
+  }
   // Call every TickSamples samples (and at block start). Writes only rows whose
   // value changed; skips everything while the position is still.
   template<class E> void tick(E &engine, const Inputs &in, bool force = false) {
@@ -260,8 +263,14 @@ public:
     lastInputs.eg[0] = in.eg[0]; lastInputs.eg[1] = in.eg[1]; lastInputs.arp[0] = in.arp[0]; lastInputs.arp[1] = in.arp[1];
     if(!active) return;
     const int src = sourceIndex(host[MorphSource]);
-    double target = std::clamp(host[MorphPosition] + depth(host[MorphDepth]) * sourceValue(src, lastInputs), 0., 1.);
-    double targetY = plan.xy ? std::clamp(host[MorphYPosition] + depth(host[MorphDepth]) * sourceValue(sourceIndex(host[MorphYSource]), lastInputs), 0., 1.) : 0;
+    // Never let nonfinite modulation reach float-to-index conversion on either axis.
+    // Treat malformed input as neutral; valid sources retain identical arithmetic.
+    auto targetFor = [&](double position, int source) {
+      double value = sourceValue(source, lastInputs); if(!std::isfinite(value))value = 0;
+      return std::clamp(position + depth(host[MorphDepth]) * value, 0., 1.);
+    };
+    double target = targetFor(host[MorphPosition], src);
+    double targetY = plan.xy ? targetFor(host[MorphYPosition], sourceIndex(host[MorphYSource])) : 0;
     // Editor EDIT audition (0..3): play exactly at a snapshot, no glide.
     // Impulse HOLD (4..7): glide to the snapshot over the IMPULSE time, and back on release.
     const bool auditioning = audition >= 0 && audition < plan.pointCount;

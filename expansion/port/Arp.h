@@ -157,6 +157,10 @@ struct Input {
   enum Kind : uint8_t { Note, Sustain, Panic }; // host input overflow: exact-sample safety panic
   int offset; uint8_t pitch; bool down; float velocity; int32_t noteId = -1; Kind kind = Note; uint8_t channel = 0; // Sustain: down = pedal
 };
+// Validate signed host addresses before narrowing to Input. Note-off velocity is unused.
+inline bool validNoteAddress(int pitch,int channel){return pitch>=0&&pitch<128&&channel>=0&&channel<16;}
+inline bool validNoteVelocity(float velocity){return velocity>=0.f&&velocity<=1.f;} // rejects NaN and infinity
+inline bool validNoteInput(const Input&input){return validNoteAddress(input.pitch,input.channel)&&(!input.down||validNoteVelocity(input.velocity));}
 struct Out {
   enum Kind : uint8_t { NoteOff, NoteOn, ModA, ModB, ToDirect, Panic }; // pedal transfer barrier, before direct MIDI
   enum Flag : uint8_t { Accent = 1, Glide = 2, KeepPitch = 4 }; // direct off: another key of this pitch remains held
@@ -530,7 +534,7 @@ class Engine {
   void input(const Input &k, int off) {
     if(k.kind == Input::Sustain) { sustainPedal(k.down, off); return; }
     if(k.kind==Input::Panic){doPanic(off);if(panicSlotReserved){++ocap;panicSlotReserved=false;}emit(off,Out::Panic,0,0);return;}
-    if(k.pitch>=128)return;
+    if(!validNoteInput(k))return; // no malformed note can alter the held-key ledger
     const bool firstPhysical=nPhysical==0;
     if(k.down){
       // An explicit duplicate ID is a retrigger, not an extra unmatched voice.
