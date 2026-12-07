@@ -506,6 +506,8 @@ static void checks(IPluginFactory& factory,FUnknown& host){
   curvedSlot.parameters[x::matrixId(8,2)]=.5; // dormant matrix route
   curvedSlot.points={{31,x::ArpSlot,1./3.},{1506,x::MorphCurve,double(x::morph::Exp)/3.}};
   const auto curved=compareBlocks(curvedSlot);
+  Fixture untaggedCurve=curvedSlot;untaggedCurve.document.matrixTargets.fill(0);
+  sameAudio(compareBlocks(untaggedCurve),curved,"untagged slot must see the same pre-tick curve gesture");
 
   // At 1507 the slot recalls a 1x physical gate. B is 2x. At position .5 the
   // EXP weight is .2, so the 50% gate on a 750-sample step lasts exactly 450.

@@ -33,7 +33,9 @@ template<class ProcessContext> inline Clock processClock(const ProcessContext* c
   return clock;
 }
 inline constexpr bool chunkRelevant(int id) {
-  return arpParameter(id)||id==Sustain||id==AllNotesOff||id==AllSoundsOff||id==MorphSnapshots; // may activate a MORPH plan targeting ARP settings
+  // A snapshot change can replace a plan; a queued slot previews Gate/Swing
+  // using the host curve even between regular MORPH ticks.
+  return arpParameter(id)||id==Sustain||id==AllNotesOff||id==AllSoundsOff||id==MorphSnapshots||id==MorphCurve;
 }
 // Input gathering must never silently discard a later NoteOff. Keep the normal
 // capacity and reserve one additional item for a safety panic at the first

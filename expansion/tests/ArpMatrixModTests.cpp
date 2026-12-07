@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Global ARP modulation: no voice, no host-state writeback.
 #include "ArpMatrixModulation.h"
+#include "ArpScheduler.h"
 #include "ArpSlotHost.h"
 #include <cstdio>
 #include <cstdlib>
@@ -25,6 +26,66 @@ static void route(Params&s,int slot,int src,double amount){
   s[matrixId(slot,2)]=(amount+1)*.5;
 }
 struct Lane{bool available=false,continuous=false;int offset=0,id=31;};
+static void chunkDependencies(){
+  auto s=init();
+  const int ids[]={31,Pressure,30};
+  for(int slot=0;slot<MatrixSlots;++slot){
+    const unsigned mask=1u<<slot;
+    auto limit=[&](int id,bool ramp){
+      Lane lane{true,ramp,22,id};
+      return am::limitedChunk(ar::chunkSamples(&lane,1,5,64),s,mask,&lane,1,5);
+    };
+    for(int source=0;source<SourceCount;++source){
+      route(s,slot,source,0);
+      const bool usable=source!=0&&arpMatrixSourceAllowed(source);
+      check(limit(matrixId(slot,2),true)==(usable?1:64),"zero depth failed to track its own amount");
+      for(int id:ids)check(limit(id,true)==64,"zero depth followed a controller ramp");
+      check(limit(matrixId(slot),false)==17&&limit(SourceExtensionFirst+slot,false)==17&&
+            limit(ArpSourceFirst+slot,false)==17,"source change could not wake a tagged slot");
+      const int other=(slot+1)%MatrixSlots;
+      for(int id:{matrixId(slot,1),matrixId(other),matrixId(other,2),SourceExtensionFirst+other,ArpSourceFirst+other,int(Width),MidiExpression})
+        check(limit(id,true)==64,"an unrelated lane split a dormant route");
+      route(s,slot,source,-.25);
+      const bool lfo=source==1||(source>=11&&source<=13);
+      for(int c=0;c<3;++c){
+        const bool selected=source==6+c;
+        check(limit(ids[c],true)==(lfo||selected?1:64),"live route followed the wrong controller ramp");
+        check(limit(ids[c],false)==(lfo?1:selected?17:64),"wrong controller point boundary");
+      }
+      check(limit(MorphCurve,false)==(lfo?1:17),"queued slot read a future MORPH curve");
+    }
+  }
+  route(s,0,6,0);route(s,1,8,.25);route(s,2,7,.5);
+  Lane lanes[]={{true,true,99,Width},{false,true,99,Pressure},{true,false,31,30},
+                {true,false,13,matrixId(0,2)},{true,false,29,Pressure}};
+  check(am::limitedChunk(64,s,7,lanes,5,5)==8,"missed the earliest change among different tagged rows");
+  Lane curve{true,false,22,MorphCurve};
+  check(ar::chunkSamples(&curve,1,5,64)==17,"untagged slot recall read a future MORPH curve");
+}
+static void denseInputBoundaries(){
+  auto state=init();route(state,0,0,1.);
+  auto panics=[&](Lane lane,bool preserveInputBoundaries){
+    std::vector<int> times;
+    ar::HostInputs inputs{};
+    for(int pos=0;pos<4;){
+      lane.available=lane.offset>pos;
+      int n=am::limitedChunk(4-pos,state,1,&lane,1,pos,preserveInputBoundaries);
+      int count=0;
+      for(int j=0;j<n;++j)for(int k=0;k<257;++k)
+        ar::appendHostNoteOn(inputs,count,j,60,0,.5f,k);
+      if(count>ar::MaxHostInputs){
+        check(inputs[ar::MaxHostInputs].kind==ar::Input::Panic,"dense gather lost its safety marker");
+        times.push_back(pos+inputs[ar::MaxHostInputs].offset);
+      }
+      pos+=n;
+    }
+    return times;
+  };
+  Lane ramp{true,true,4,Width},point{true,false,2,FilterType};
+  check(panics(ramp,true).empty(),"unrelated ramp changed the dense MIDI recovery boundary");
+  check(panics(point,true)==std::vector<int>{1,3},"unrelated point moved the MIDI overflow panics");
+  check(panics(ramp,false)==std::vector<int>{1},"dense input fixture never crossed the gather limit");
+}
 static void model(){
   check(ArpGateDestination==73&&ArpChanceDestination==74&&ArpAccentDestination==75,"old identities shifted");
   check(DestinationCount==64&&LfoGlobalDestinationEnd==73,"voice mask or old global LFO space changed");
@@ -62,8 +123,11 @@ static void model(){
   // Explicit chunk limits only apply to configured enabled ARP modulation.
   Lane future{true,false,3}, ramp{true,true,99};
   check(am::limitedChunk(64,s,0,&ramp,1,0)==64,"untagged path lost batching");
-  check(am::limitedChunk(64,s,mask,&future,1,0)==3,"host write not isolated");
-  check(am::limitedChunk(64,s,mask,&ramp,1,0)==1,"host ramp read ahead");
+  check(am::limitedChunk(64,s,mask,&future,1,0)==64,"dormant routes followed unrelated wheel point");
+  check(am::limitedChunk(64,s,mask,&ramp,1,0)==64,"dormant routes followed unrelated wheel ramp");
+  route(s,0,6,.5);
+  check(am::limitedChunk(64,s,mask,&future,1,0)==3,"live wheel write not isolated");
+  check(am::limitedChunk(64,s,mask,&ramp,1,0)==1,"live wheel ramp read ahead");
   Lane expression{true,true,3,MidiExpression};
   check(am::limitedChunk(64,s,mask,&expression,1,0)==64,"CC11 split a direct ARP matrix route");
   check(am::limitedChunk(64,s,mask,&future,0,0)==64,"constant route lost batching");
@@ -146,6 +210,7 @@ struct GridScene {
   ar::Restart restart=ar::Restart::Key;
   int source=6,baseDivision=7,frames=31000,secondKey=-1,slotRequest=-1,explicitRate=-1,explicitSwing=-1,seek=-1;
   int keyUp=-1,stopAt=-1,resumeAt=-1;
+  int enableRoutesAt=-1;
   double sampleRate=48000.,tempo=120.,baseSwing=.5,depth=2./11.,swingDepth=1.;
   bool tagged=true,flush=false,freeClock=false,collectInFlush=false;
   double authoredRate=.125,seekBeats=3.15,startPpq=0.;
@@ -178,7 +243,8 @@ static std::vector<Event> gridTrace(const GridScene&scene,int block){
   arp.slots[1]=scene.pattern;arp.slots[1].play.valid=true;arp.slots[1].play.stepBeats=.5f;
   auto state=init();am::Targets targets{};
   if(scene.tagged){targets[0]=ArpRateDestination;targets[1]=ArpSwingDestination;}
-  route(state,0,scene.source,scene.depth);route(state,1,scene.source,scene.swingDepth);
+  auto setSource=[&](int source){route(state,0,source,scene.depth);route(state,1,source,scene.swingDepth);};
+  setSource(scene.enableRoutesAt<0?scene.source:0);
   const unsigned mask=am::targetMask(targets);
   std::array<ar::Out,ar::MinOutCapacity>out{};
   std::vector<Event> result;result.reserve(1000);
@@ -196,9 +262,15 @@ static std::vector<Event> gridTrace(const GridScene&scene,int block){
     for(int pos=host;pos<end;){
       int n=std::min(64,end-pos);
       for(int boundary:{scene.slotRequest,scene.explicitRate,scene.explicitSwing,scene.seek,scene.stopAt,scene.resumeAt})if(boundary>pos)n=std::min(n,boundary-pos);
-      Lane next;
-      for(const auto&point:scene.gestures)if(point.sample>pos){next={true,false,point.sample-host,31};break;}
-      n=am::limitedChunk(n,state,mask,&next,1,pos-host);
+      if(pos==scene.enableRoutesAt)setSource(scene.source);
+      Lane lanes[4]{};
+      for(const auto&point:scene.gestures)if(point.sample>pos){lanes[0]={true,false,point.sample-host,31};break;}
+      if(scene.enableRoutesAt>=0){
+        lanes[1]={scene.enableRoutesAt>pos,false,scene.enableRoutesAt-host,matrixId(0)};
+        lanes[2]={scene.enableRoutesAt>pos,false,scene.enableRoutesAt-host,matrixId(1)};
+        lanes[3]={true,true,end-host,Width};
+      }
+      n=am::limitedChunk(n,state,mask,lanes,scene.enableRoutesAt<0?1:4,pos-host);
       state[31]=controlAt(scene,pos);
       // As in PerformanceRenderer, a direct LFO route can only see an already rendered sample.
       const auto lfo=[&](int){return controlAt(scene,pos-1);};
@@ -262,6 +334,13 @@ static void gridOracles(){
   scene.gestures={{12001,1.},{12002,0.}};
   auto missed=gridTrace(scene,127);
   check(times(missed,ar::Out::NoteOn)==std::vector<int>{0,6000,12000,18000,24000,30000},"control after boundary rewrote a committed pair");
+  GridScene wake;
+  wake.enableRoutesAt=12000;
+  check(gridTrace(wake,1)==baseline,"same-sample selector/wheel writes missed the pair boundary");
+  partitioned(wake,baseline);
+  wake.enableRoutesAt=12001;
+  check(gridTrace(wake,1)==missed,"a later selector rewrote the committed pair");
+  partitioned(wake,missed);
   scene.source=1;scene.gestures={{11999,1.},{12000,0.}};
   check(gridTrace(scene,127)==baseline,"LFO did not sample the previous rendered frame");
   scene.gestures={{12000,1.},{12001,0.}};
@@ -338,7 +417,7 @@ static void gridOracles(){
 }
 
 int main(){try{
-  model();gridOracles();
+  model();chunkDependencies();denseInputBoundaries();gridOracles();
   for(auto restart:{ar::Restart::Key,ar::Restart::Song}){
     for(bool dynamic:{false,true}){
       const auto mono=trace(1,dynamic,true,false,restart);

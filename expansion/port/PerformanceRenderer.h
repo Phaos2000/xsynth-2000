@@ -60,7 +60,10 @@ public:
   // All callbacks inline on the audio thread. No heap storage or virtual dispatch.
   template<class Lane,class Apply,class Gather,class SlotChange,class Audio>
   bool renderPerformance(int frames,const xs::arp::Clock &arpClock,const Lane*lanes,int active,
-                         Apply&& apply,Gather&& gather,SlotChange&& slotChange,Audio&& audio) {
+                         Apply&& apply,Gather&& gather,SlotChange&& slotChange,Audio&& audio,int hostEventCount=0) {
+    // A full note buffer may insert a safety panic. Keep its existing sample
+    // and recovery boundary, including room for a synthetic sustain event.
+    const bool preserveInputBoundaries=hostEventCount>=xs::arp::MaxHostInputs;
     bool numericChanged=false;
     auto runArp=[&](int start,int n) {
       slotTransition.reset();arpSettings();
@@ -107,7 +110,7 @@ public:
       if(active)apply(i);else slotExplicitWrites=0;
       if(i==arpChunkEnd){
         int n=xs::arp::chunkSamples(lanes,active,i,frames-i);
-        n=xs::arp::matrix::limitedChunk(n,engine.state,engine.arpMatrixSlots(),lanes,active,i);
+        n=xs::arp::matrix::limitedChunk(n,engine.state,engine.arpMatrixSlots(),lanes,active,i,preserveInputBoundaries);
         if(morph.isActive())n=std::min(n,morphTick.arpSpan());
         runArp(i,n);
       }

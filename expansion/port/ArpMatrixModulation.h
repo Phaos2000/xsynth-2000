@@ -32,9 +32,10 @@ inline Values evaluate(const S&state,const Targets&targets,unsigned mask,Lfo&&lf
   for(int i=0;i<MatrixSlots;++i)if(mask&(1u<<i)){
     const int target=targets[i];
     if(!arpDestination(target))continue;
-    const int source=effectiveSource(state,i);
     const double amount=state[matrixId(i,2)]*2-1;
-    if(source==0||amount==0||!std::isfinite(amount)||!arpMatrixSourceAllowed(source))continue;
+    if(amount==0||!std::isfinite(amount))continue;
+    const int source=effectiveSource(state,i);
+    if(source==0||!arpMatrixSourceAllowed(source))continue;
     // Exactly the existing matrix polarities. No arbitrary voice choice and
     // no direct ARP->ARP recurrence. Previous-rendered-sample LFO values.
     const double signal=source==1?lfo(0):source>=11?lfo(source-10):
@@ -47,23 +48,40 @@ inline Values evaluate(const S&state,const Targets&targets,unsigned mask,Lfo&&lf
   }
   return v;
 }
-// ARP precomputes events before rendering their audio. An active LFO route
-// needs single-sample scheduling (using the preceding rendered LFO value).
-// Other sources are constant between host automation boundaries; preserve
-// batched rendering, but split before any future host write/ramp that could
-// change the source/amount/value. Disabled ARP and untagged patches use the
-// identical scheduling path as before.
+inline bool affectsChunk(int id,unsigned targetSlots,unsigned amountSlots,unsigned sources){
+  if(id==31)return (sources&(1u<<6))!=0; // wheel
+  if(id==Pressure)return (sources&(1u<<7))!=0;
+  if(id==30)return (sources&(1u<<8))!=0; // bend
+  if(sourceExtension(id))return (targetSlots&(1u<<(id-SourceExtensionFirst)))!=0;
+  if(arpSourceExtension(id))return (targetSlots&(1u<<(id-ArpSourceFirst)))!=0;
+  const int slot=matrixSlot(id);
+  if(slot<0)return false;
+  if(id==matrixId(slot))return (targetSlots&(1u<<slot))!=0;
+  return id==matrixId(slot,2)&&(amountSlots&(1u<<slot))!=0;
+}
+// ARP precomputes events before rendering their audio. A contributing LFO
+// needs the preceding rendered sample, even on a timing-only route: a new
+// note or transport restart can start a pair anywhere in this chunk.
 template<class S,class Lane>
-inline int limitedChunk(int n,const S&state,unsigned mask,const Lane*lanes,int count,int sample){
-  if(!mask||state[ArpState]<=0)return n;
+inline int limitedChunk(int n,const S&state,unsigned mask,const Lane*lanes,int count,int sample,
+                        bool preserveInputBoundaries=false){
+  if(n<=1||!mask||state[ArpState]<=0)return n;
+  unsigned amountSlots=0,sources=0;
   for(int i=0;i<MatrixSlots;++i)if(mask&(1u<<i)){
-    int source=effectiveSource(state,i);
-    if((source==1||(source>=11&&source<=13))&&state[matrixId(i,2)]!=.5)return std::min(n,1);
+    const bool hasDepth=state[matrixId(i,2)]!=.5;
+    if(!count&&!hasDepth)continue;
+    const int source=effectiveSource(state,i);
+    if(!source||!arpMatrixSourceAllowed(source))continue;
+    amountSlots|=1u<<i; // an amount edit can activate a zero-depth route
+    if(!hasDepth)continue;
+    if(source==1||(source>=11&&source<=13))return 1;
+    sources|=1u<<source;
   }
   for(int i=0;i<count;++i){
     const auto&lane=lanes[i];
     if(!lane.available||lane.id==MidiExpression)continue; // CC11 reaches ARP only through a MORPH tick
-    if(lane.continuous)return std::min(n,1);
+    if(!preserveInputBoundaries&&!affectsChunk(lane.id,mask,amountSlots,sources))continue;
+    if(lane.continuous)return 1;
     n=std::min(n,std::max(1,lane.offset-sample));
   }
   return n;

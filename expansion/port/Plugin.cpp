@@ -315,7 +315,7 @@ public:
           else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
         }
     };
-    if(renderPerformance(data.numSamples,arpClock,lanes.data(),active,apply,gather,announce,audio))numericChanged=true;
+    if(renderPerformance(data.numSamples,arpClock,lanes.data(),active,apply,gather,announce,audio,eventCount))numericChanged=true;
     if(data.numSamples==0){publishState();return kResultOk;}
     if(data.numOutputs>0 && data.outputs)data.outputs[0].silenceFlags=silent?((uint64(1)<<data.outputs[0].numChannels)-1):0;
     publishState();
