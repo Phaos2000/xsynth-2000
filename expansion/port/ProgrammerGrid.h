@@ -20,9 +20,9 @@ inline constexpr int Inset=Margin;                                 // canvas inn
 // the label at the inset, the value at ValueX.
 inline constexpr int TextPad=6,ValueX=Margin+2*(Column+Gutter)+TextPad;   // 130: lines up with the text of column-2 controls
 // Type: controls and status use ControlType px; the canvas (readouts, hints, chart
-// labels) uses the larger CanvasType px so the panes read at a glance. Both fit their
-// line: ControlType in a Row of 20, CanvasType in a LineH of 16.
-inline constexpr int ControlType=10,CanvasType=12;
+// labels) uses the larger CanvasType px so the panes read at a glance. The title
+// is the hierarchy above both: four Units, leaving one Unit of nominal row air.
+inline constexpr int ControlType=10,CanvasType=12,TitleType=Row-Unit;
 // Frame strip: 24 cells of 20x16 with the 8 px gutter, plus a 4 px marker band.
 inline constexpr int StripCells=24,CellW=20,CellH=16,MarkerH=Row-CellH;
 
@@ -69,5 +69,7 @@ inline Rect scaled(Rect r,int dpi){int x=scaled(r.x,dpi),y=scaled(r.y,dpi);retur
 static_assert(Span==664&&Width==688&&Height==492&&CanvasH==264&&ToolsY==376&&StatusY==460);
 static_assert(plot().x==24&&plot().y==108&&plot().w==640&&plot().h==240&&plot().h==15*LineH);
 static_assert(ValueX==130&&canvasValue(0).right()==plot().right());
+static_assert(TitleType==4*Unit&&TitleType>CanvasType&&TitleType<Row);
+static_assert(title()==Rect{12,12,216,20}&&title().right()+Gutter==tab(0).x);
 static_assert(stripCell(StripCells-1).right()==Margin+Span);
 }

@@ -50,7 +50,7 @@ public:
   };
 private:
   using Rect=programmerGrid::Rect;
-  Editor&owner;HWND window{};HINSTANCE instance{};HFONT font{},canvasFont{};
+  Editor&owner;HWND window{};HINSTANCE instance{};HFONT font{},canvasFont{},titleFont{};
   int vco=0,dpi=96;Tab tab=Browse;
   HWND drawTool{},drawStamp{},tableOps{},bakeMode{},bakeCapture{},bakeNote{},bakeTime{},bakeFrames{},bakeLevel{},bakePhase{},bank{},list{},sample{},frame{},slot{},drawFrames{},drawResolution{},copyFrame{},channel{},level{},pitch{},phase{},frames{};
   struct Child{HWND window;Rect r;unsigned tabs;bool combo;};
@@ -611,7 +611,7 @@ private:
   void paintTo(HDC target){
     if(cacheKey!=key()||!layer.dc)buildStatic();
     HDC dc=frameBuffer.dc;BitBlt(dc,0,0,layer.w,layer.h,layer.dc,0,0,SRCCOPY);const auto&s=style();
-    text(dc,programmerGrid::title(),L"WAVE PROGRAMMER",s.headerText,DT_LEFT,0);
+    text(dc,programmerGrid::title(),L"WAVE PROGRAMMER",s.headerText,DT_LEFT,0,titleFont);
     table::Document users;const table::Table*t=current(users);
     wchar_t pos[32];swprintf_s(pos,L"POS: %.1f%%",position()*100);text(dc,programmerGrid::position(),pos,s.readoutText,DT_LEFT);
     if(tab==Import){if(session.ready)paintStrip(dc,session.converted.samples.data(),session.converted.length,session.converted.frames,-1,false);}
@@ -640,9 +640,10 @@ private:
 
   // ------------------------------------------------------------- messages
   void layout(){for(auto&c:children){Rect s=zr(c.r);SetWindowPos(c.window,nullptr,s.x,s.y,s.w,c.combo?s.h+z(220):s.h,SWP_NOZORDER|SWP_NOACTIVATE);SendMessageW(c.window,WM_SETFONT,WPARAM(font),FALSE);if(c.combo)fitCombo(c.window,s.h);}}
-  void makeFont(){inkCache.clear();for(HFONT*f:{&font,&canvasFont})if(*f)DeleteObject(*f);
+  void makeFont(){inkCache.clear();for(HFONT*f:{&font,&canvasFont,&titleFont})if(*f)DeleteObject(*f);
     font=CreateFontW(-z(programmerGrid::ControlType),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");
-    canvasFont=CreateFontW(-z(programmerGrid::CanvasType),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");}
+    canvasFont=CreateFontW(-z(programmerGrid::CanvasType),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");
+    titleFont=CreateFontW(-z(programmerGrid::TitleType),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");}
   void timer(){analysisFinished();bakeFinished();importFinished();drawFinished();if(!preparing())KillTimer(window,1);}
   void command(int id,int code,HWND from){
     if(drawJob.valid())return; // a completed edit owns the frame until it publishes
@@ -724,7 +725,7 @@ private:
   ProgrammerWorker worker;
 public:
   explicit WaveProgrammer(Editor&o):owner(o){}
-  ~WaveProgrammer(){if(window)DestroyWindow(window);if(instance)UnregisterClassW(L"Xsynth2000WaveProgrammer",instance);if(font)DeleteObject(font);if(canvasFont)DeleteObject(canvasFont);releasePens();}
+  ~WaveProgrammer(){if(window)DestroyWindow(window);if(instance)UnregisterClassW(L"Xsynth2000WaveProgrammer",instance);if(font)DeleteObject(font);if(canvasFont)DeleteObject(canvasFont);if(titleFont)DeleteObject(titleFont);releasePens();}
   void refreshTheme(){cacheKey=0;if(window){InvalidateRect(window,nullptr,FALSE);for(auto&c:children)InvalidateRect(c.window,nullptr,FALSE);}}
   Tab currentTab()const{return tab;}
 #if XS_MORPH_SWEEP
