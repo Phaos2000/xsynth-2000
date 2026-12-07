@@ -82,11 +82,13 @@ class Processor : public AudioEffect {
   int arpOutCount=0,arpOutNext=0,arpChunkStart=0,arpChunkEnd=0;
   xs::arp::SlotTransition slotTransition;
   xs::arp::SlotSelection slotSelection;
-  std::atomic<uint32_t> arpSlotStatus{xs::arp::SlotStatus{}.pack()};
+  std::atomic<uint32_t> arpMonitor{xs::arp::MonitorSnapshot{}.pack()};
+  uint16_t arpMonitorSequence=0;
+  void invalidateArpMonitor(){auto m=xs::arp::MonitorSnapshot::unpack(arpMonitor.load(std::memory_order_relaxed));m.unavailable();arpMonitor.store(m.pack(),std::memory_order_relaxed);}
   static_assert(std::atomic<uint32_t>::is_always_lock_free,"ARP slot telemetry must remain lock-free");
   unsigned slotExplicitWrites=0;
   xs::arp::SustainRouter sustainRouter;
-  void arpReset(){arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;slotTransition.reset();sustainRouter.reset();engine.setArpMods(0,0);}
+  void arpReset(){invalidateArpMonitor();arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;slotTransition.reset();sustainRouter.reset();engine.setArpMods(0,0);}
   void arpSettings(){
     using namespace xs; const auto &s=engine.state; auto &a=arp.settings;
     a.state=arp::State(discrete(ArpState,s[ArpState]));a.order=arp::Order(discrete(ArpOrder,s[ArpOrder]));
@@ -186,7 +188,9 @@ public:
     // Requested by the editor outside process(); message allocation never happens in audio rendering.
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthArpSlotRequest")){
       auto*reply=allocateMessage();if(!reply)return kResultFalse;reply->setMessageID("XsynthArpSlotReply");
-      reply->getAttributes()->setInt("status",arpSlotStatus.load(std::memory_order_relaxed));
+      const uint32_t monitor=arpMonitor.load(std::memory_order_relaxed);
+      reply->getAttributes()->setInt("status",monitor&1023u);
+      reply->getAttributes()->setInt("monitor",monitor);
       auto result=sendMessage(reply);reply->release();return result;
     }
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockRequest")){
@@ -209,6 +213,14 @@ public:
       if(message->getAttributes()->getBinary("state",data,bytes)!=kResultOk)return kInvalidArgument;
       auto prepared=std::async(std::launch::async,[&]{return xs::decodeDocument(static_cast<const uint8_t*>(data),bytes,restored,doc);});if(!prepared.get())return kInvalidArgument;
       return states.restore(restored,doc,true)?kResultOk:kResultFalse;
+    }
+    if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthArpEdit")){
+      std::lock_guard<std::mutex>preparation(preparationOnly);
+      try{
+        const void*bytes=nullptr;uint32 count=0;xs::arp::edit::Request edit;
+        if(message->getAttributes()->getBinary("edit",bytes,count)!=kResultOk||!xs::arp::edit::decode(static_cast<const uint8_t*>(bytes),count,edit))return kInvalidArgument;
+        return states.restoreArpEdit(edit)?kResultOk:kResultFalse;
+      }catch(...){return kResultFalse;}
     }
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthMatrixTarget")){
       int64 slot=0,target=0;if(message->getAttributes()->getInt("slot",slot)!=kResultOk||message->getAttributes()->getInt("target",target)!=kResultOk)return kInvalidArgument;
@@ -246,7 +258,11 @@ public:
         const int arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);sustainRouter.reset(restored.preservePerformance?sustainRouter.physical:restored.value[xs::Sustain]>=.5);
         if(restoredAssets&&restoredAssets->arp)arp.restorePatch(*restoredAssets->arp,arpSlot);
         else arp.restorePatch(xs::arp::Patch{},arpSlot);slotSelection.restore(arp);}
-      else if(restoredAssets)engine.setMatrixTargets(restoredAssets->matrixTargets);
+      else if(restoredAssets){
+        engine.setMatrixTargets(restoredAssets->matrixTargets);
+        if(restoredAssets->arp&&(restored.arpEditSlots||restored.arpEditKeep))
+          xs::arp::edit::audioApply(arp,slotSelection,*restoredAssets->arp,{restored.arpEditSlots,restored.arpEditKeep});
+      }
       stateGeneration=restored.generation;numericChanged=true;
     }
     xs::arp::Clock arpClock;arpClock.sigValid=false;arpClock.sampleRate=processSetup.sampleRate>0?processSetup.sampleRate:44100;
@@ -354,7 +370,8 @@ public:
       }
     };
     auto publishState=[&]{
-      arpSlotStatus.store(slotSelection.status(arp).pack(),std::memory_order_relaxed);
+      const bool running=arp.running();
+      arpMonitor.store(xs::arp::MonitorSnapshot{slotSelection.status(arp),running?std::clamp(arp.playingStep(),-1,xs::arp::MaxSteps-1):-1,running,true,++arpMonitorSequence}.pack(),std::memory_order_relaxed);
       if(morph.isActive()||(engine.state[xs::Sustain]>=.5)!=sustainRouter.physical){auto published=engine.state;morph.publish(published);published[xs::Sustain]=sustainRouter.physical?1.:0.;states.audioPublish(published,stateGeneration,engine.assetOwners(),numericChanged);}
       else states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);
     };
@@ -465,12 +482,28 @@ public:
 };
 class Controller : public EditControllerEx1, public IMidiMapping {
 public:
-  std::atomic<uint32_t> latestArpSlotStatus{xs::arp::SlotStatus{}.pack()};ULONGLONG arpSlotRequestAt=0;
-  xs::arp::SlotStatus readArpSlotStatus(){auto now=GetTickCount64();if(now-arpSlotRequestAt>=100){arpSlotRequestAt=now;auto*message=allocateMessage();if(message){message->setMessageID("XsynthArpSlotRequest");sendMessage(message);message->release();}}return xs::arp::SlotStatus::unpack(latestArpSlotStatus.load(std::memory_order_relaxed));}
+  std::atomic<uint32_t> latestArpMonitor{xs::arp::MonitorSnapshot{}.pack()};
+  ULONGLONG arpSlotRequestAt=0,arpMonitorSeenAt=0;uint32_t arpMonitorSeen=xs::arp::MonitorSnapshot{}.pack();
+  xs::arp::MonitorSnapshot readArpMonitor(){
+    auto now=GetTickCount64();
+    if(now-arpSlotRequestAt>=30){arpSlotRequestAt=now;auto*message=allocateMessage();if(message){message->setMessageID("XsynthArpSlotRequest");sendMessage(message);message->release();}}
+    const auto raw=latestArpMonitor.load(std::memory_order_relaxed);auto monitor=xs::arp::MonitorSnapshot::unpack(raw);
+    if(raw!=arpMonitorSeen){arpMonitorSeen=raw;arpMonitorSeenAt=now;}
+    if(!monitor.available||now-arpMonitorSeenAt>500)monitor.unavailable();
+    return monitor;
+  }
+  xs::arp::SlotStatus readArpSlotStatus(){return readArpMonitor().slot;}
   std::atomic<double> latestTempo{120},latestRate{48000};ULONGLONG clockRequestAt=0;
   void requestClock(){auto now=GetTickCount64();if(now-clockRequestAt<250)return;clockRequestAt=now;auto*message=allocateMessage();if(!message)return;message->setMessageID("XsynthClockRequest");sendMessage(message);message->release();}
   tresult PLUGIN_API notify(IMessage*message)override{
-    if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthArpSlotReply")){int64 status=0;if(message->getAttributes()->getInt("status",status)!=kResultOk||status<0||status>1023||!xs::arp::SlotStatus::valid(uint32_t(status)))return kInvalidArgument;latestArpSlotStatus.store(uint32_t(status),std::memory_order_relaxed);return kResultOk;}
+    if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthArpSlotReply")){
+      int64 status=0,monitor=0;if(message->getAttributes()->getInt("status",status)!=kResultOk||status<0||status>1023||!xs::arp::SlotStatus::valid(uint32_t(status)))return kInvalidArgument;
+      // If a future bridged controller receives an older status-only reply,
+      // it can still show the last slot but must not claim live playhead data.
+      if(message->getAttributes()->getInt("monitor",monitor)!=kResultOk)monitor=xs::arp::MonitorSnapshot{xs::arp::SlotStatus::unpack(uint32_t(status))}.pack();
+      if(monitor<0||monitor>0xffffffffLL||!xs::arp::MonitorSnapshot::valid(uint32_t(monitor))||(uint32_t(monitor)&1023u)!=uint32_t(status))return kInvalidArgument;
+      latestArpMonitor.store(uint32_t(monitor),std::memory_order_relaxed);return kResultOk;
+    }
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthMorphReply")){double position=-1;if(message->getAttributes()->getFloat("position",position)!=kResultOk||!std::isfinite(position))return kInvalidArgument;latestMorph.store(position,std::memory_order_relaxed);double y=0;if(message->getAttributes()->getFloat("y",y)!=kResultOk||!std::isfinite(y))y=0;latestMorphY.store(y,std::memory_order_relaxed);return kResultOk;}
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockReply")){double tempo=0,rate=0;if(message->getAttributes()->getFloat("tempo",tempo)!=kResultOk||message->getAttributes()->getFloat("rate",rate)!=kResultOk||!std::isfinite(tempo)||tempo<=0||!std::isfinite(rate)||rate<=0)return kInvalidArgument;latestTempo.store(tempo,std::memory_order_relaxed);latestRate.store(rate,std::memory_order_relaxed);return kResultOk;}return EditControllerEx1::notify(message);}
   int lastFilter=0,lastCycle=0,lastMorphPage=0;
@@ -610,9 +643,20 @@ public:
     }
     // Legacy-only patches can still travel through ordinary parameter edits
     // when a minimal host has no component messaging connection.
-    if(!delivered){for(const auto&t:doc.slots)if(t)return false;for(uint8_t target:doc.matrixTargets)if(target)return false;for(int slot=0;slot<6;++slot)if(state[xs::ExpandedDestinationFirst+slot]>0||state[xs::DetuneRouteFirst+slot]>0)return false;for(int slot=0;slot<xs::MatrixSlots;++slot)if(state[xs::SourceExtensionFirst+slot]>0||state[xs::BFilterRouteFirst+slot]>0)return false;}
+    if(!delivered){if(doc.arp||std::any_of(doc.arpNames.begin(),doc.arpNames.end(),[](const auto&n){return !n.empty();}))return false;for(const auto&t:doc.slots)if(t)return false;for(uint8_t target:doc.matrixTargets)if(target)return false;for(int slot=0;slot<6;++slot)if(state[xs::ExpandedDestinationFirst+slot]>0||state[xs::DetuneRouteFirst+slot]>0)return false;for(int slot=0;slot<xs::MatrixSlots;++slot)if(state[xs::SourceExtensionFirst+slot]>0||state[xs::BFilterRouteFirst+slot]>0)return false;}
     publishAssets(doc);for(int i=0;i<xs::Count;++i)setParamNormalized(xs::hostId(i),state[i]);
     return true;
+  }
+  bool editArp(const xs::arp::edit::Request&edit){
+    try{
+      auto doc=documentAssets();xs::arp::edit::Changes changes;
+      if(!xs::arp::edit::apply(doc,edit,changes))return false;
+      auto bytes=xs::arp::edit::encode(edit);if(bytes.empty())return false;
+      auto*message=allocateMessage();if(!message)return false;message->setMessageID("XsynthArpEdit");
+      const bool ok=message->getAttributes()->setBinary("edit",bytes.data(),uint32(bytes.size()))==kResultOk&&sendMessage(message)==kResultOk;
+      message->release();if(!ok)return false;
+      publishAssets(doc);setDirty(true);return true;
+    }catch(...){return false;}
   }
   bool setMatrixDestination(int slot,int destination){
     if(slot<0||slot>=xs::MatrixSlots||(destination!=0&&(destination<xs::LfoModifierDestinationFirst||destination>=xs::DestinationCount)))return false;
@@ -773,6 +817,8 @@ View::View(Controller *c) : controller(c) {
   editor.changeProtect=[this](bool enabled){return controller->setProtect(enabled);};
   editor.lastTableSource=controller->lastTableSource;editor.selectedFilter=controller->lastFilter;editor.lastEg2Cycle=controller->lastCycle;editor.morphPage=controller->lastMorphPage;
   editor.readArpSlotStatus=[this]{return controller->readArpSlotStatus();};
+  editor.readArpMonitor=[this]{return controller->readArpMonitor();};
+  editor.editArp=[this](const xs::arp::edit::Request&r){return controller->editArp(r);};
   editor.readTempo=[this]{controller->requestClock();return controller->latestTempo.load(std::memory_order_relaxed);};editor.readSampleRate=[this]{return controller->latestRate.load(std::memory_order_relaxed);};
   rect = ViewRect(0, 0, int32(std::round(c->editorWidth)), int32(std::round(c->editorWidth * double(xs::NativeHeight) / xs::NativeWidth)));
   editor.dpiChanged = [this] {

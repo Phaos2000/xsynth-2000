@@ -6,6 +6,7 @@
 #include "Layout.h"
 #include "Morph.h"
 #include "MorphUi.h"
+#include "ArpUi.h"
 #include <iostream>
 #include <stdexcept>
 #include <vector>
@@ -36,7 +37,7 @@ int main() {
     // Chip opens the MORPH page; tabs switch back and forth.
     click(morphUi::Chip.x == 395 ? Bounds{morphUi::Chip.x, morphUi::Chip.y - 48, morphUi::Chip.w, morphUi::Chip.h} : Bounds{});
     check(editor.morphPage == 1, "chip opens the MORPH page");
-    click(morphUi::tab(0)); check(editor.morphPage == 0, "MATRIX tab"); click(morphUi::tab(1)); check(editor.morphPage == 1, "MORPH tab");
+    click(arpUi::tab(0)); check(editor.morphPage == 0, "MATRIX tab"); click(arpUi::tab(1)); check(editor.morphPage == 1, "MORPH tab");
     // EDIT B: a knob drag writes B only; the synth auditions B.
     click(morphUi::sub(1, 1)); check(editor.morphEdit == 1 && !auditions.empty() && auditions.back() == 1, "B enters EDIT and auditions B");
     hostEdits.clear(); drag(21, 30); double b = 0;

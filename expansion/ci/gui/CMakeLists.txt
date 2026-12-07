@@ -36,3 +36,8 @@ add_test(NAME interactions COMMAND xsynth_interaction_tests "${CMAKE_CURRENT_BIN
 set_tests_properties(interactions PROPERTIES WORKING_DIRECTORY "${XS_ROOT}")
 xs_gui_test(xsynth_theme_tests ThemeTests.cpp)
 add_test(NAME themes COMMAND xsynth_theme_tests)
+
+xs_gui_test(xsynth_arp_native_ui_tests ArpNativeUiTests.cpp)
+add_test(NAME arp_native_ui COMMAND xsynth_arp_native_ui_tests)
+xs_gui_test(xsynth_morph_ui_tests MorphUiTests.cpp)
+add_test(NAME morph_ui COMMAND xsynth_morph_ui_tests)

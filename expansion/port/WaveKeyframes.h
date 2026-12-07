@@ -6,6 +6,7 @@
 // held at A and reported. Off the UI and audio threads only.
 #pragma once
 #include "WaveBake.h"
+#include <optional>
 namespace xs { namespace table {
 
 enum class MorphMethod {Wave,Param};
@@ -17,6 +18,38 @@ struct KeyframeResult : Converted {int held=0;std::string summary;};
 
 namespace keyframe {
 using convert::Complex;
+// A panel key is captured before another preset can replace its USER slot.
+// Only active USER references matter; hash immutable canonical audio and frame
+// positions (names and source-rate labels don't change sound). No table ownership
+// is retained by the key, and this check is off the audio thread.
+struct UserReference {
+  int slot=-1,root=0; // root=0 means explicitly empty selected USER slot
+  std::array<uint8_t,32> hash{};
+  bool operator==(const UserReference&o)const{return slot==o.slot&&root==o.root&&hash==o.hash;}
+};
+using UserReferenceCache=std::array<std::optional<UserReference>,UserSlots>;
+inline const UserReference& userReference(const Document&users,int slot,UserReferenceCache&cache){
+  auto&value=cache[size_t(slot)];
+  if(!value){
+    UserReference r;r.slot=slot;
+    if(auto t=users.slots[size_t(slot)]){const auto&w=t->playback;r.root=w.rootBin;
+      r.hash=documentState::tableHash(w.length,w.frames,w.pcm,w.positions);}
+    value=r;
+  }
+  return *value;
+}
+struct CapturedPanel {State state{};std::array<UserReference,2> user{};};
+inline CapturedPanel capturePanel(const State&state,const Document&users){
+  CapturedPanel p;p.state=state;UserReferenceCache cache;
+  for(int o=0;o<2;++o)if(discrete(oscParam(o,0),state[oscParam(o,0)])==2){
+    int slot=discrete(oscParam(o,2),state[oscParam(o,2)]);p.user[o]=userReference(users,slot,cache);}
+  return p;
+}
+inline bool matchesPanelUsers(const CapturedPanel&p,const Document&users,UserReferenceCache&cache){
+  for(const auto&r:p.user)if(r.slot>=0&&!(r==userReference(users,r.slot,cache)))return false;
+  return true;
+}
+
 // One aligned cycle of a patch, taken just after its amp-envelope peak
 // (never at sustain: §14 item 4), averaged over 4 cycles.
 inline std::vector<Complex> peakCycle(const State&patch,const Document&users,const KeyframeOptions&o,const ResynthControl&control){

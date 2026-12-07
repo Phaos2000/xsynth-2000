@@ -132,6 +132,27 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
   SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=beforeAB;}),"A to B not stored");
   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"A to B became 16 x 2048");
   SendMessageW(mode,CB_SETCURSEL,0,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
+  // A captured USER reference must not be silently rebound to another preset's slot.
+  {auto savedState=state;auto savedAssets=assets;
+   state=defaults();state[oscParam(0,0)]=1;state[oscParam(0,2)]=0;state[7]=0;
+   std::vector<float>x(128),y(128);for(int i=0;i<128;++i){
+     x[i]=float(.5*std::sin(2*Pi*i/128));y[i]=float(.4*std::sin(2*Pi*i/128)+.2*std::sin(4*Pi*i/128));}
+   auto X=table::prepareUser(x,128,1,"USER X"),Y=table::prepareUser(y,128,1,"USER Y");
+   auto select=[&](int m){SendMessageW(mode,CB_SETCURSEL,m,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));};
+   auto refused=[&]{auto current=assets.slots[0];auto before=state;
+     SendMessageW(programmer,WM_COMMAND,79,0);
+     check(IsWindowEnabled(GetDlgItem(programmer,79))&&!IsWindowEnabled(GetDlgItem(programmer,81)),
+       "Mismatched captured USER started Bake or left a stale STORE result");
+     SendMessageW(programmer,WM_COMMAND,81,0);check(assets.slots[0]==current&&state==before,"Mismatched USER changed assets/state");};
+   for(int m:{1,2,3}){select(m);assets.slots[0]=X;SendMessageW(programmer,WM_COMMAND,77,0);
+     assets.slots[0]=Y;SendMessageW(programmer,WM_COMMAND,m==3?77:78,0);refused();
+     if(m==3)SendMessageW(programmer,WM_COMMAND,80,0);}
+   // A changed label or unrelated slot must not refuse a valid same-content re-take.
+   select(1);assets.slots[0]=X;SendMessageW(programmer,WM_COMMAND,77,0);
+   assets.slots[0]=table::prepareUser(x,128,1,"USER X RENAMED");assets.slots[1]=Y;
+   SendMessageW(programmer,WM_COMMAND,78,0);SendMessageW(programmer,WM_COMMAND,79,0);
+   check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"Same USER audio re-take did not bake");
+   SendMessageW(programmer,WM_COMMAND,80,0);state=savedState;assets=savedAssets;select(0);}
   // FREEZE on TIMELINE: modulation held per frame, still 16 x 2048.
   check(IsWindowEnabled(GetDlgItem(programmer,84))!=FALSE,"FREEZE not offered in TIMELINE");SendMessageW(programmer,WM_COMMAND,84,0);
   {auto prior=assets.slots[0];SendMessageW(programmer,WM_COMMAND,79,0);check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"frozen bake not ready");

@@ -1,7 +1,7 @@
 // GPL-2.0-or-later
 #pragma once
 #include "Core.h"
-#include "ArpSlotHost.h"
+#include "ArpEdit.h"
 #include "ThemePreference.h"
 #include <functional>
 #include <memory>
@@ -16,6 +16,10 @@ public:
   // ARP page integration: actual active/requested/queued slots and refusal reason.
   // Read on the UI thread; slotStatusMessage gives the conversion/KEEP SETTINGS guidance.
   std::function<arp::SlotStatus()> readArpSlotStatus;
+  // ARP page must test available before drawing any live playhead or
+  // treating selection as confirmed. Last slot status remains informational.
+  std::function<arp::MonitorSnapshot()> readArpMonitor;
+  std::function<bool(const arp::edit::Request&)> editArp; // slot-specific, no preset recall
   int selectedFilter=0,lastEg2Cycle=0; // Editor recall only, never audio parameters.
   std::function<table::Document()> readAssets;
   std::function<uint64_t()> readAssetsRevision;
@@ -37,7 +41,7 @@ public:
   std::function<double()> readMorphPosition;
   std::function<double()> readMorphY; // VECTOR XY: live Y 0..1 (0 otherwise)
   std::function<void(int)> auditionMorph;
-  int morphPage=0; // 0 = MATRIX, 1 = MORPH (recall only)
+  int morphPage=0; // 0 = MATRIX, 1 = MORPH, 2 = ARP (recall only)
   int morphEdit=0; // 0 = live/A, 1..3 = editing B..D (never persisted)
   explicit Editor(const wchar_t *preferenceKey = theme::PreferenceKey);
   ~Editor();

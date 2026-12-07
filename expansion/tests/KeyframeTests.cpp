@@ -53,5 +53,37 @@ int main(){
    CHECK(std::abs(10*std::log10(rs/rp))<1,"recording level-matched to the panel "<<10*std::log10(rs/rp)<<" dB");
    std::vector<convert::Complex>X(R.samples.end()-2048,R.samples.end());convert::fft(X,false);CHECK(std::abs(X[3])>std::abs(X[1])/4&&std::abs(X[2])<std::abs(X[1])/50,"square key keeps odd harmonics only");
    std::cout<<"SOUNDS: "<<R.details<<"\n";}
+  // Captured panel keys must never silently use a different USER asset at Bake.
+  {auto panel=a;panel[oscParam(0,0)]=1.;panel[oscParam(0,2)]=0.;
+   std::vector<float>samples(64);for(int i=0;i<64;++i)samples[i]=float(.5*std::sin(2*xs::Pi*i/64));
+   Document x; x.slots[0]=prepareUser(samples,64,1,"A");
+   auto saved=keyframe::capturePanel(panel,x);
+   auto matches=[&](const keyframe::CapturedPanel&key,const Document&doc){keyframe::UserReferenceCache cache;return keyframe::matchesPanelUsers(key,doc,cache);};
+   CHECK(matches(saved,x),"same USER key accepted");
+   Document y=x;y.slots[0]=prepareUser(samples,64,1,"renamed",44100,0);
+   CHECK(matches(saved,y),"same audio with renamed label accepted");
+   y.slots[1]=prepareUser(samples,64,1,"unrelated");
+   CHECK(matches(saved,y),"unselected USER slot changes accepted");
+   samples[10]*=.5f;y.slots[0]=prepareUser(samples,64,1,"B");
+   CHECK(!matches(saved,y),"same slot, different PCM rejected");
+   CHECK(matches(keyframe::capturePanel(panel,y),y),"retaken key accepted");
+   Document empty;CHECK(!matches(saved,empty),"removed USER rejected");
+   auto emptyKey=keyframe::capturePanel(panel,empty);
+   CHECK(matches(emptyKey,empty),"same explicitly empty USER slot accepted");
+   CHECK(!matches(emptyKey,y),"formerly empty selected USER slot now populated rejected");
+   auto rom=panel;rom[oscParam(0,0)]=.5;
+   CHECK(matches(keyframe::capturePanel(rom,x),y),"inactive USER selection ignored");
+   auto both=panel;both[oscParam(1,0)]=1;both[oscParam(1,2)]=1./15;
+   auto bothKey=keyframe::capturePanel(both,y);
+   Document z=y;z.slots[1].reset();CHECK(!matches(bothKey,z),"VCO2 references validated");
+   Document frames;std::vector<float>f(3*64);for(int i=0;i<3*64;++i)f[i]=float(.4*std::sin(2*xs::Pi*i/64));
+   frames.slots[0]=prepareUser(f,64,3,"mapped",48000,0,{0,.3f,1});
+   auto mapKey=keyframe::capturePanel(panel,frames);
+   frames.slots[0]=prepareUser(f,64,3,"mapped",48000,0,{0,.5f,1});
+   CHECK(!matches(mapKey,frames),"same PCM different adaptive positions rejected");
+   auto rootKey=keyframe::capturePanel(panel,frames);
+   auto root2=std::make_shared<UserTable>(*frames.slots[0]);root2->playback.rootBin=2;frames.slots[0]=root2;
+   CHECK(!matches(rootKey,frames),"same PCM and map but different root rejected");
+  }
   bool threw=false;o.frames=3;try{bakeKeyframes(a,b,users,o);}catch(const std::runtime_error&){threw=true;}CHECK(threw,"too few frames");
   std::cout<<passes<<" passed, "<<fails<<" failed\n";return fails;}

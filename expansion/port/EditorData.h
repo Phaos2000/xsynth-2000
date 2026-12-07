@@ -53,6 +53,38 @@ template<class D> bool restoreArp(D&doc,uint16_t version,const uint8_t*p,size_t 
   else{(void)doc;(void)version;(void)p;(void)n;return false;}
 }
 
+// Optional ARPN v1; four length-prefixed UTF-8 labels, in A-D order.
+// It is deliberately separate from ARPS v1. Older readers skip ARPN and
+// continue to restore exactly the same audio. A bad name never invalidates ARPS.
+template<class D,class=void> struct HasArpNames:std::false_type{};
+template<class D> struct HasArpNames<D,std::void_t<decltype(std::declval<const D&>().arpNames)>>:std::true_type{};
+inline constexpr uint16_t ArpNamesChunkVersion=1;
+inline std::vector<uint8_t> encodeArpNames(const table::ArpNames&names){
+  if(std::all_of(names.begin(),names.end(),[](const table::ArpName&n){return n.empty();}))return {};
+  std::vector<uint8_t>p;
+  for(const auto&name:names){auto text=name.text();p.push_back(uint8_t(text.size()));p.insert(p.end(),text.begin(),text.end());}
+  return p;
+}
+inline bool decodeArpNames(const uint8_t*p,size_t n,uint16_t version,table::ArpNames&out){
+  if(version!=ArpNamesChunkVersion)return false;
+  table::ArpNames trial{};
+  size_t at=0;
+  for(auto&name:trial){
+    if(at>=n)return false;size_t len=p[at++];
+    if(len>table::ArpName::MaxBytes||len>n-at||!name.set(std::string(reinterpret_cast<const char*>(p+at),len)))return false;
+    at+=len;
+  }
+  if(at!=n)return false;out=trial;return true;
+}
+template<class D> void collectArpNames(const D&doc,std::vector<EditItem>&items){
+  if constexpr(HasArpNames<D>::value){auto p=encodeArpNames(doc.arpNames);if(!p.empty())items.push_back({{'A','R','P','N'},ArpNamesChunkVersion,false,50,std::move(p)});}
+  else{(void)doc;(void)items;}
+}
+template<class D> void restoreArpNames(D&doc,uint16_t version,const uint8_t*p,size_t n){
+  if constexpr(HasArpNames<D>::value){decodeArpNames(p,n,version,doc.arpNames);}
+  else{(void)doc;(void)version;(void)p;(void)n;}
+}
+
 inline size_t editSize(const std::vector<const EditItem*>&items){size_t n=8;for(auto*i:items)n+=12+((i->payload.size()+3)&~size_t(3));return n;}
 // Builds the payload under `budget` bytes; returns {} when nothing is kept.
 // Throws only if essential items alone cannot fit (then the save must fail
@@ -72,7 +104,7 @@ inline std::vector<uint8_t> encodeEdit(std::vector<EditItem>items,size_t budget,
   return b;
 }
 template<class D> std::vector<EditItem> collectEdit(const D&doc){
-  std::vector<EditItem>items;collectMorph(doc,items);collectArp(doc,items);
+  std::vector<EditItem>items;collectMorph(doc,items);collectArp(doc,items);collectArpNames(doc,items);
   if(doc.meta&&!doc.meta->empty()&&doc.meta->size()<=MaxMetaChunkBytes)items.push_back({{'M','E','T','A'},MetaChunkVersion,false,50,std::vector<uint8_t>(doc.meta->begin(),doc.meta->end())});
   // DRAW: optional authoring data, first to go when space runs out.
   if(auto draw=encodeDraw(doc);!draw.empty())items.push_back({{'D','R','A','W'},1,false,100,std::move(draw)});
@@ -83,13 +115,14 @@ template<class D> std::vector<EditItem> collectEdit(const D&doc){
 // ignores the container. Invalid sub-chunks are dropped individually.
 template<class D> bool decodeEdit(const uint8_t*p,size_t n,D&doc){
   if(n<8||u32(p)!=EditVersion)return false;uint32_t count=u32(p+4);if(count>64)return false;
-  size_t at=8;bool drawSeen=false,morphSeen=false,arpSeen=false,metaSeen=false;
+  size_t at=8;bool drawSeen=false,morphSeen=false,arpSeen=false,metaSeen=false,arpNamesSeen=false;
   for(uint32_t c=0;c<count;++c){
     if(n-at<12)return false;const uint8_t*type=p+at;uint16_t version=uint16_t(p[at+4]|(p[at+5]<<8));size_t len=u32(p+at+8);at+=12;
     if(len>n-at)return false;const uint8_t*q=p+at;
     if(!std::memcmp(type,"DRAW",4)&&version==1&&!drawSeen){drawSeen=true;std::vector<uint8_t>v(q,q+len);if(!decodeDraw(v,doc))doc.draw.reset();}
     else if(!std::memcmp(type,"MRPH",4)&&!morphSeen){morphSeen=true;restoreMorph(doc,version,q,len);}
     else if(!std::memcmp(type,"ARPS",4)&&!arpSeen){arpSeen=true;restoreArp(doc,version,q,len);}
+    else if(!std::memcmp(type,"ARPN",4)&&!arpNamesSeen){arpNamesSeen=true;restoreArpNames(doc,version,q,len);}
     else if(!std::memcmp(type,"META",4)&&version==MetaChunkVersion&&!metaSeen){metaSeen=true;
       std::string text(reinterpret_cast<const char*>(q),len);if(len&&len<=MaxMetaChunkBytes&&table::validUtf8(text))doc.meta=std::make_shared<const std::string>(std::move(text));}
     at+=len;while(at%4){if(at>=n||p[at]!=0)return false;++at;}

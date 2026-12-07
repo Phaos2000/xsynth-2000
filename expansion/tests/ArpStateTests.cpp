@@ -109,11 +109,12 @@ int main(){try{
   // sound chunk. Verify canonical bytes and isolation of unknown versions.
   presets::Meta meta; meta.name="Synthetic ARP state"; meta.category=presets::Category::Lead;
   meta.id="00000000-0000-4000-8000-000000000007";
+  expect(doc.arpNames[2].set("Rise and Return"),"valid slot name");
   auto preset=presets::encodePreset(s,doc,meta);
   presets::Meta decoded;
   expect(decodeDocument(preset.data(),preset.size(),restored,assets)&&restored==s&&
-         assets.arp&&assets.morph&&presets::getMeta(assets,decoded)&&decoded.name==meta.name,
-         "ARPS + MRPH + META preset roundtrip");
+         assets.arp&&assets.morph&&assets.arpNames[2].text()=="Rise and Return"&&presets::getMeta(assets,decoded)&&decoded.name==meta.name,
+         "ARPS + ARPN + MRPH + META preset roundtrip");
   expect(ar::state::encode(*assets.arp)==packed&&morph::encode(*assets.morph)==morph::encode(*doc.morph),
          "META changed essential audio payload");
   expect(encodeDocument(restored,assets)==preset,"combined preset changed on reencode");
@@ -126,6 +127,12 @@ int main(){try{
   expect(arpAt!=unknownArp.end(),"combined ARPS missing");arpAt[4]=2;
   expect(decodeDocument(unknownArp.data(),unknownArp.size(),restored,assets)&&restored==s&&
          !assets.arp&&assets.morph&&presets::getMeta(assets,decoded),"unknown ARPS broke META/MRPH");
+  auto unknownName=preset;const uint8_t nameTag[]={'A','R','P','N'};
+  auto nameAt=std::search(unknownName.begin(),unknownName.end(),nameTag,nameTag+4);
+  expect(nameAt!=unknownName.end(),"combined ARPN missing");nameAt[4]=2;
+  expect(decodeDocument(unknownName.data(),unknownName.size(),restored,assets)&&
+         assets.arp&&assets.morph&&assets.arpNames[2].empty()&&presets::getMeta(assets,decoded),
+         "unknown ARPN broke essential chunks or META");
   auto plain=encode(s);expect(decodeDocument(plain.data(),plain.size(),restored,assets)&&restored==s&&!assets.arp,"legacy/plain document didn't clear ARPS");
   std::cout<<"PASS ARPS "<<checks<<" checks; "<<packed.size()<<" bytes; slots A-D/LEARN roundtrip and restored event equality\n";
   return 0;

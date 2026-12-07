@@ -49,6 +49,13 @@ struct Host {
   }
 };
 int main(){try{
+  // Exact fixed-size monitor roundtrip at every slot/step and sequence edge.
+  for(int active=0;active<4;++active)for(int requested=-1;requested<4;++requested)for(int queued=-1;queued<4;++queued)for(int reason=0;reason<3;++reason)for(int step=-1;step<ar::MaxSteps;++step)for(int seq:{0,1,16383,16384,65535}){
+    ar::MonitorSnapshot m{{active,requested,queued,ar::SlotReason(reason)},step,true,true,uint16_t(seq)};
+    const auto packed=m.pack();const auto decoded=ar::MonitorSnapshot::unpack(packed);
+    check(ar::MonitorSnapshot::valid(packed)&&decoded.slot.pack()==m.slot.pack()&&decoded.step==step&&decoded.running&&decoded.available&&decoded.sequence==(seq&16383),"live monitor packed data mismatch");
+    m.unavailable();check(ar::MonitorSnapshot::valid(m.pack())&&!m.available&&!m.running&&m.step==-1&&m.slot.active==active,"stale monitor did not preserve last confirmed slot");
+  }
   for(int k=0;k<=stepsFor(ArpRate);++k)check(ar::slotRateIndex(float(ArpRateBeats[k]))==k,"serialized division was not canonicalized");
   check(ar::slotRateIndex(.3f)<0,"unsupported custom rate snapped without decision");
   { // The scheduler's future-slot preview must leave the live MORPH base and effective value untouched.

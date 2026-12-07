@@ -198,14 +198,24 @@ class Engine {
   // The host's PARM settings are authoritative; do not apply the pattern's play settings here.
   void restorePatch(const Patch &saved, int activeSlot) {
     slots = saved.slots; curSlot = std::clamp(activeSlot, 0, int(slots.size()) - 1);
-    pattern = slots[curSlot]; queuedSlot = -1; slotNow = false; keepSettings = saved.keepSettings;
+    pattern = slots[curSlot]; queuedSlot = -1; slotNow = false; patternEditPending=false; keepSettings = saved.keepSettings;
     for(int k = 0; k < UserChords; ++k)
       setUserChord(k, saved.chords[k].intervals.data(), saved.chords[k].count);
     dirty = true; panic();
   }
-  // A snapshot includes unswitched edits to the currently playing pattern.
+  // Live editor sends a validated immutable pattern, not a preset reload.
+  // Inactive slots are immediately authored; an active edit keeps the already
+  // scheduled step, gates, ratchets, held keys and transport position intact.
+  void editSlot(int slot,const Pattern&edited){
+    if(slot<0||slot>=int(slots.size()))return;
+    slots[slot]=edited;
+    if(slot==curSlot){patternEditPending=true;if(!run)commitPatternEdit();}
+  }
+  const Pattern&authoredPattern(int slot)const {return slot==curSlot&&!patternEditPending?pattern:slots[slot];}
+  bool editPending()const{return patternEditPending;}
+  // A snapshot includes accepted but not yet played active edits.
   Patch patch() const {
-    Patch result; result.slots = slots; result.slots[curSlot] = pattern; result.keepSettings = keepSettings;
+    Patch result; result.slots = slots; if(!patternEditPending)result.slots[curSlot] = pattern; result.keepSettings = keepSettings;
     for(int k = 0; k < UserChords; ++k) {
       result.chords[k].count = uint8_t(user[k].n);
       std::copy_n(user[k].iv, user[k].n, result.chords[k].intervals.begin());
@@ -256,6 +266,7 @@ class Engine {
     if(c.barValid && std::isfinite(c.barPpq)) { barPpq = c.barPpq; barKnown = true; }
     if(n > 0 && c.valid) clock(c);
     stateChange();
+    if(!run)commitPatternEdit();
     if(queuedSlot >= 0 && (!run || slotNow)) switchSlot(0);
     if(settings.state != State::Off) { if(settings.stepBeats != L) retime(); checkSettings(); }
     if(n <= 0) {   // flush block: keys only, the clock does not move
@@ -301,7 +312,7 @@ class Engine {
   bool barKnown = false; double bpmNow = 120; int prevN = 0;
   int64_t nextG = 0, gBegin = 0, notePos = 0, walk = 0;
   bool run = false, wasHost = false, prevCond = true, panicRequest = false, slideCarry = false, slotNow = false;
-  int curSlot = 0, queuedSlot = -1;
+  int curSlot = 0, queuedSlot = -1; bool patternEditPending=false;
   State prevState = State::Off;
   int lastTrig = -1, lastPitch = -1, droppedEvents = 0; float lastModA = 0, lastModB = 0; bool modSent = false;
   // chord-spread collect window after the first step
@@ -351,9 +362,21 @@ class Engine {
     settings.order = p.order; settings.octaves = std::clamp<int>(p.octaves, 1, 4); settings.octOrder = p.octOrder;
     settings.stepBeats = p.stepBeats; settings.gate = p.gate; settings.swing = p.swing; settings.velocity = p.velocity;
   }
+  void commitPatternEdit(){
+    if(patternEditPending){pattern=slots[curSlot];patternEditPending=false;}
+  }
+  void commitAfterStep(int off,double t){
+    if(!patternEditPending||(collectUntil>=0&&t<collectUntil))return;
+    // A new negative nudge/length/direction might move the very next step
+    // behind the current one. In that case leave it on the old timeline and
+    // try the following boundary instead of emitting a late off-grid note.
+    const auto previous=pattern;pattern=slots[curSlot];
+    if(sampleOf(stepTime(nextG))<off){pattern=previous;return;}
+    patternEditPending=false;
+  }
   void switchSlot(int off) {
     const auto before=settings;
-    slots[curSlot] = pattern; curSlot = queuedSlot; queuedSlot = -1; slotNow = false;
+    if(!patternEditPending)slots[curSlot] = pattern; curSlot = queuedSlot; queuedSlot = -1; slotNow = false;patternEditPending=false;
     pattern = slots[curSlot]; applyPlay();
     if(slotHook.resolve)slotHook.resolve(slotHook.context,off,curSlot,!keepSettings&&pattern.play.valid?&pattern.play:nullptr,before,settings);
     dirty = true;
@@ -372,7 +395,7 @@ class Engine {
   }
   void doPanic(int off=0) {
     panicRequest = false; releaseAll(off); releasePass(off); mods(off, 0, 0);
-    nHeld = 0; physical.fill(0); keyCount=0;pass.fill(0); nPhysical = 0; sustain = false; run = false; dirty = true;
+    nHeld = 0; physical.fill(0); keyCount=0;pass.fill(0); nPhysical = 0; sustain = false; run = false; dirty = true;commitPatternEdit();
   }
 
   // ---- clock
@@ -439,7 +462,7 @@ class Engine {
       releasePass(0);
       rebuildHeldFromPhysical(); if(nHeld) begin(0);
     } else if(s == State::Off) {           // back to plain playing: release the arp, sound the keys still down
-      releaseAll(0); mods(0, 0, 0); run = false;
+      releaseAll(0); mods(0, 0, 0); run = false;commitPatternEdit();
       rebuildHeldFromPhysical();
       emit(0, Out::ToDirect, 0, 0); // generated offs precede this; direct notes follow
       for(int p=0;p<128;++p)for(int i=0;i<keyCount;++i)if(keys[i].pitch==p)directOn(keys[i],0);
@@ -543,7 +566,7 @@ class Engine {
   // keys released: the arp stops; a tied note still ends where its tie says
   void stop() {
     if(tieCarry) for(int i = 0; i < nTied; ++i) schedule(nominal(nextG + 1) - 1e-9, tied[i], false, 0);
-    nTied = 0; tieCarry = false; run = false;
+    nTied = 0; tieCarry = false; run = false;commitPatternEdit();
   }
   void sustainPedal(bool down, int off) {
     sustain = down;
@@ -551,7 +574,7 @@ class Engine {
     (void)off;
   }
   void begin(int off) {
-    run = true; walk = 0; prevCond = true; notePos = 0; nTied = 0; tieCarry = false; dirty = true; lastPitch = -1;
+    commitPatternEdit();run = true; walk = 0; prevCond = true; notePos = 0; nTied = 0; tieCarry = false; dirty = true; lastPitch = -1;
     const double t = timeOf(off);
     startAt(t);
     gBegin = nextG;
@@ -686,7 +709,7 @@ class Engine {
       const int off = std::max({sampleOf(t), s0, cursor});   // never behind what was already emitted (crossed nudges)
       if(off >= s1) return;
       cursor = off;
-      if(stepFirst) { const int64_t g = nextG++; fire(g, t, off); override = -1; }
+      if(stepFirst) { const int64_t g = nextG++; fire(g, t, off); override = -1;commitAfterStep(off,t); }
       else { Pending p = pend[best]; pend[best] = pend[--nPend]; play(p, off); }
     }
   }

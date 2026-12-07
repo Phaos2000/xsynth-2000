@@ -447,13 +447,24 @@ private:
     SelectObject(dc,wavePen);plotLine(dc,pts.data(),int(pts.size()));SelectObject(dc,old);}
   // --------------------------------------------------------------- bake
   struct BakeResult{table::Converted converted;std::string played,details;double peakDb=-120,start=0,end=0,meanDiff=0,worstDiff=0;std::vector<double>diff;int rough=0,point=0,worstFrame=0;bool keyframes=false,waveMorph=false;bool ready=false;std::string error;} baked;
-  std::future<BakeResult> baking;bool bakeDc=true,bakeCompare=false,bakeFreeze=false;std::optional<State>keyA,keyB;struct UiKey{bool panel=true;State state{};std::filesystem::path file;};std::vector<UiKey>keyList;
+  std::future<BakeResult> baking;bool bakeDc=true,bakeCompare=false,bakeFreeze=false;std::optional<table::keyframe::CapturedPanel>keyA,keyB;struct UiKey{bool panel=true;table::keyframe::CapturedPanel capture;std::filesystem::path file;};std::vector<UiKey>keyList;
   int bakeModeIndex()const{return std::clamp(int(SendMessageW(bakeMode,CB_GETCURSEL,0,0)),0,XS_MORPH_SWEEP?4:3);}
   bool listMode()const{return bakeModeIndex()==3;}
   bool abMode()const{int m=bakeModeIndex();return m==1||m==2;}
   static constexpr bool freezeMode(int mode){return table::bake::freezeAvailable&&(mode==0||(XS_MORPH_SWEEP&&mode==4));}
   static constexpr int BakeNotes[]={24,36,48,60,72,84};static constexpr double BakeTimes[]={.25,.5,1,2,4,8};
   bool bakeReady()const{return baked.ready&&!baking.valid()&&!preparation.valid();}
+  bool takePanel(table::keyframe::CapturedPanel&out){
+    try{
+      uint64_t revision=owner.readAssetsRevision?owner.readAssetsRevision():0;
+      auto state=owner.read();auto users=owner.readAssets?owner.readAssets():table::Document{};
+      if(owner.readAssetsRevision&&owner.readAssetsRevision()!=revision)throw std::runtime_error("PANEL CHANGED WHILE TAKING KEY; TRY AGAIN");
+      out=table::keyframe::capturePanel(state,users);return true;}
+    catch(const std::exception&e){setStatus(upper(wide(e.what())),true);return false;}
+  }
+  void rejectKeyUsers(const char*message){
+    baked={};bakeCompare=false;describeBake(false);setStatus(upper(wide(message)),true); // disable STORE: no stale result
+  }
   void startBake(){
     if(preparing()||baking.valid()){setStatus(L"BUSY | ANOTHER JOB IS RUNNING",true);return;}
     auto pick=[](HWND c){return std::clamp(int(SendMessageW(c,CB_GETCURSEL,0,0)),0,5);};
@@ -464,8 +475,12 @@ private:
     if(mode==3){if(keyList.size()<2){setStatus(L"KEYFRAMES: ADD AT LEAST TWO PANELS FIRST",true);return;}
       table::KeyframeOptions k;k.frames=o.frames;k.note=o.note;k.capture=table::CapturePoint(std::clamp(int(SendMessageW(bakeCapture,CB_GETCURSEL,0,0)),0,3));k.removeDC=o.removeDC;
       auto list=keyList;auto users=owner.readAssets?owner.readAssets():table::Document{};
+      try{table::keyframe::UserReferenceCache cache;for(const auto&u:list)
+        if(u.panel&&!table::keyframe::matchesPanelUsers(u.capture,users,cache)){
+          rejectKeyUsers("KEYFRAMES: USER TABLE CHANGED; CLEAR LIST AND RE-TAKE PANELS");return;}}
+      catch(const std::exception&e){rejectKeyUsers(e.what());return;}
       baking=worker.submit([list,users,k]{BakeResult r;try{std::vector<table::KeySource>sources;
-          for(const auto&u:list){table::KeySource x;x.panel=u.panel;x.state=u.state;
+          for(const auto&u:list){table::KeySource x;x.panel=u.panel;x.state=u.capture.state;
             if(!u.panel){std::ifstream in(u.file,std::ios::binary);std::vector<uint8_t>bytes{std::istreambuf_iterator<char>(in),{}};if(bytes.empty())throw std::runtime_error("Cannot read "+u.file.filename().string());
               std::vector<std::string>notes;auto w=table::decodeWave(bytes,0,&notes);x.mono=std::move(w.mono);x.rate=w.rate;}
             sources.push_back(std::move(x));}
@@ -474,7 +489,11 @@ private:
       baked={};describeBake(false);setStatus(L"RENDERING THE KEYFRAMES OFFLINE (PRIVATE ENGINE, LIVE SOUND UNTOUCHED)...");SetTimer(window,1,40,nullptr);return;}
     if((mode==1||mode==2)&&(!keyA||!keyB)){setStatus(L"A TO B: PRESS A AND B TO TAKE THEM FROM THE PANEL FIRST",true);return;}o.capture=table::CapturePoint(std::clamp(int(SendMessageW(bakeCapture,CB_GETCURSEL,0,0)),0,3));State patch=owner.read();auto users=owner.readAssets?owner.readAssets():table::Document{};
     if(mode==1||mode==2){table::KeyframeOptions k;k.frames=std::max(5,o.frames);k.note=o.note;k.capture=o.capture;k.removeDC=o.removeDC;k.method=mode==1?table::MorphMethod::Wave:table::MorphMethod::Param;
-      auto a=*keyA,b=*keyB;
+      try{table::keyframe::UserReferenceCache cache;
+        if(!table::keyframe::matchesPanelUsers(*keyA,users,cache)||!table::keyframe::matchesPanelUsers(*keyB,users,cache)){
+          rejectKeyUsers("A TO B: USER TABLE CHANGED; RE-TAKE A AND B");return;}}
+      catch(const std::exception&e){rejectKeyUsers(e.what());return;}
+      auto a=keyA->state,b=keyB->state;
       baking=worker.submit([a,b,users,k]{BakeResult r;try{auto x=table::bakeKeyframes(a,b,users,k);r.played="A TO B AT "+table::resynth::noteName(440*std::exp2((k.note-69)/12.));r.details=x.details;r.point=int(k.capture);r.keyframes=true;r.waveMorph=k.method==table::MorphMethod::Wave;r.rough=x.held;
           r.converted=std::move(static_cast<table::Converted&>(x));r.ready=true;}catch(const std::exception&e){r.error=e.what();}return r;});
       baked={};describeBake(false);setStatus(L"RENDERING A AND B OFFLINE (PRIVATE ENGINE, LIVE SOUND UNTOUCHED)...");SetTimer(window,1,40,nullptr);return;}
@@ -565,7 +584,7 @@ private:
       for(size_t i=0;i<keyList.size()&&i<7;++i){const auto&key=keyList[i];wchar_t t[160];
         if(!key.panel)swprintf_s(t,L"KEY %d   RECORDING  -  %s",int(i+1),upper(key.file.filename().wstring()).c_str());
         else{int differs=0,prev=-1;for(int j=int(i)-1;j>=0;--j)if(keyList[size_t(j)].panel){prev=j;break;}
-          if(prev>=0){for(int k=0;k<Count;++k)differs+=key.state[k]!=keyList[size_t(prev)].state[k];swprintf_s(t,L"KEY %d   PANEL   -  %d CONTROLS DIFFER FROM KEY %d",int(i+1),differs,prev+1);}
+          if(prev>=0){for(int k=0;k<Count;++k)differs+=key.capture.state[k]!=keyList[size_t(prev)].capture.state[k];swprintf_s(t,L"KEY %d   PANEL   -  %d CONTROLS DIFFER FROM KEY %d",int(i+1),differs,prev+1);}
           else swprintf_s(t,L"KEY %d   PANEL",int(i+1));}
         readout(dc,int(i)+1,i==6&&keyList.size()>7?std::wstring(L"MORE  ")+std::to_wstring(keyList.size()-6)+L" KEYS":std::wstring(t),s.readoutText);}
       if(baking.valid())ctext(dc,programmerGrid::canvasLine(std::min<int>(8,int(keyList.size())+2)),L"RENDERING...",s.readoutText,DT_LEFT,0);return;}
@@ -681,12 +700,12 @@ private:
       case IdBakeFreeze:bakeFreeze=!bakeFreeze;describeBake(false);InvalidateRect(from,nullptr,FALSE);return;
       case IdBakeMode:if(code==CBN_SELCHANGE){describeBake();InvalidateRect(window,nullptr,FALSE);}return;
       case IdBakeSetA:case IdBakeSetB:if(listMode()){
-          if(id==IdBakeSetA){UiKey k;k.state=owner.read();keyList.push_back(k);}
+          if(id==IdBakeSetA){UiKey k;if(!takePanel(k.capture))return;keyList.push_back(std::move(k));}
           else{wchar_t path[32768]{};OPENFILENAMEW d{sizeof d};d.hwndOwner=window;d.lpstrFilter=L"WAVE files\0*.wav\0\0";d.lpstrFile=path;d.nMaxFile=32768;d.Flags=OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST;
             if(!GetOpenFileNameW(&d))return;addKeyFile(path);}
           describeBake(false);InvalidateRect(window,nullptr,FALSE);
           setStatus(L"KEYFRAMES: "+std::to_wstring(keyList.size())+L"  |  ADD A PANEL (LOAD A PRESET FIRST) OR A RECORDING, THEN BAKE");return;}
-        (id==IdBakeSetA?keyA:keyB)=owner.read();describeBake(false);
+        table::keyframe::CapturedPanel capture;if(!takePanel(capture))return;(id==IdBakeSetA?keyA:keyB)=std::move(capture);describeBake(false);
         setStatus(id==IdBakeSetA?L"A TAKEN FROM THE CURRENT PANEL  |  CHANGE THE PANEL, THEN PRESS B":L"B TAKEN FROM THE CURRENT PANEL  |  PRESS BAKE");return;
     }
     drawCommand(id,code);}

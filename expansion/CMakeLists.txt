@@ -543,7 +543,7 @@ foreach(xsynth_wave_test edit_data:EditorDataTests themed_menu:ThemedMenuTests p
 endforeach()
 # ARP: arpeggiator engine (arp) and chord memory (arp_chords) share this loop.
 # MORPH: snapshot morph engine/MRPH (morph), editor page (morph_ui), MORPH -> TABLE bake (morph_bake); preset mutation laws (mutate) and its render guard (mutate_guard).
-foreach(xsynth_morph_test morph:MorphTests morph_bake:MorphBakeTests mutate:MutateTests mutate_guard:MutateGuardTests mutate_engine:MutateEngineTests arp:ArpTests arp_chords:ArpChordTests arp_sources:ArpSourceTests arp_state:ArpStateTests arp_scheduler:ArpSchedulerTests arp_text:ArpTextTests arp_slot_host:ArpSlotHostTests param_names:ParamNamesTests param_text:ParamTextTests)
+foreach(xsynth_morph_test morph:MorphTests morph_bake:MorphBakeTests mutate:MutateTests mutate_guard:MutateGuardTests mutate_engine:MutateEngineTests arp:ArpTests arp_chords:ArpChordTests arp_sources:ArpSourceTests arp_state:ArpStateTests arp_names:ArpNamesTests arp_edit:ArpEditTests arp_chord_menu:ArpChordMenuTests arp_scheduler:ArpSchedulerTests arp_text:ArpTextTests arp_slot_host:ArpSlotHostTests arp_ui_geometry:ArpUiGeometryTests arp_panel:ArpPanelTests param_names:ParamNamesTests param_text:ParamTextTests)
  string(REPLACE ":" ";" xsynth_morph_pair ${xsynth_morph_test})
  list(GET xsynth_morph_pair 0 xsynth_morph_name)
  list(GET xsynth_morph_pair 1 xsynth_morph_source)
@@ -560,6 +560,11 @@ target_include_directories(xsynth_morph_ui_tests PRIVATE port)
 target_compile_definitions(xsynth_morph_ui_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 target_link_libraries(xsynth_morph_ui_tests PRIVATE gdiplus comdlg32 shell32 advapi32)
 add_test(NAME morph_ui COMMAND xsynth_morph_ui_tests)
+add_executable(xsynth_arp_native_ui_tests tests/ArpNativeUiTests.cpp port/Editor.cpp)
+target_include_directories(xsynth_arp_native_ui_tests PRIVATE port)
+target_compile_definitions(xsynth_arp_native_ui_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_link_libraries(xsynth_arp_native_ui_tests PRIVATE gdiplus comdlg32 shell32 advapi32)
+add_test(NAME arp_native_ui COMMAND xsynth_arp_native_ui_tests)
 
 # Immutable factory assets and off-thread USER preparation/state hashing.
 add_library(xsynth_table_assets STATIC port/DocumentAssets.cpp port/FactoryAssets.cpp)

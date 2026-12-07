@@ -22,6 +22,19 @@ struct SlotStatus {
   static constexpr SlotStatus unpack(uint32_t v){return {int(v&3u),int((v>>2)&7u)-1,int((v>>5)&7u)-1,SlotReason((v>>8)&3u)};}
   static constexpr bool valid(uint32_t v){auto s=unpack(v);return (v>>10)==0&&s.requested>=-1&&s.requested<4&&s.queued>=-1&&s.queued<4&&int(s.reason)<=int(SlotReason::RecalledWithHostRate);}
 };
+// A single audio-thread publication carries confirmed selection and playhead.
+// Sequence advances once per process callback, allowing the editor to mark
+// telemetry stale instead of inventing a running light when processing stops.
+struct MonitorSnapshot {
+  SlotStatus slot{};
+  int step=-1;
+  bool running=false,available=false;
+  uint16_t sequence=0;
+  constexpr uint32_t pack()const{return slot.pack()|(uint32_t(step+1)<<10)|(uint32_t(running)<<16)|(uint32_t(available)<<17)|((uint32_t(sequence)&0x3fffu)<<18);}
+  static constexpr MonitorSnapshot unpack(uint32_t v){return {SlotStatus::unpack(v&1023u),int((v>>10)&63u)-1,bool((v>>16)&1u),bool((v>>17)&1u),uint16_t(v>>18)};}
+  static constexpr bool valid(uint32_t v){const auto m=unpack(v);return SlotStatus::valid(v&1023u)&&m.step>=-1&&m.step<MaxSteps&&(!m.running?m.step==-1:true)&&(m.available||(!m.running&&m.step==-1));}
+  constexpr void unavailable(){available=false;running=false;step=-1;}
+};
 inline const char* slotStatusMessage(SlotReason reason){
   switch(reason){
     case SlotReason::UnsupportedRate:return "Slot not activated: unsupported saved rate. Convert to a named rate or enable KEEP SETTINGS.";
@@ -32,7 +45,7 @@ inline const char* slotStatusMessage(SlotReason reason){
 struct SlotSelection {
   int requested=0;
   SlotReason reason=SlotReason::None;
-  static bool unsupported(const Engine&arp,int k){const auto&p=(k==arp.slot()?arp.pattern:arp.slots[k]).play;return !arp.keepSettings&&p.valid&&slotRateIndex(p.stepBeats)<0;}
+  static bool unsupported(const Engine&arp,int k){const auto&p=arp.authoredPattern(k).play;return !arp.keepSettings&&p.valid&&slotRateIndex(p.stepBeats)<0;}
   void restore(const Engine&arp){requested=arp.slot();reason=unsupported(arp,requested)?SlotReason::RecalledWithHostRate:SlotReason::None;}
   void request(Engine&arp,int k){
     if(k<0||k>=int(arp.slots.size()))return;
@@ -43,6 +56,11 @@ struct SlotSelection {
     }
     arp.selectSlot(k);
     reason=k==arp.slot()&&unsupported(arp,k)?SlotReason::RecalledWithHostRate:SlotReason::None;
+  }
+  void revalidateAfterEdit(Engine&arp){
+    if(arp.queued()>=0&&unsupported(arp,arp.queued())){arp.selectSlot(arp.slot());reason=SlotReason::UnsupportedRate;return;}
+    if(requested==arp.slot())reason=unsupported(arp,requested)?SlotReason::RecalledWithHostRate:SlotReason::None;
+    else if(reason==SlotReason::UnsupportedRate&&!unsupported(arp,requested)){requested=arp.slot();reason=SlotReason::None;} // explicit re-request needed, no false queued selection
   }
   SlotStatus status(const Engine&arp)const{return {arp.slot(),requested,arp.queued(),reason};}
 };
