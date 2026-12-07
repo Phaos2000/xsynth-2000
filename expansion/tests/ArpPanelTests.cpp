@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Test the same logical paint/hit model as the native window.
 #include "ArpPanel.h"
 #include "ArpLaneEdit.h"
+#include "ArpLaneDraw.h"
 #include <iostream>
 #include <stdexcept>
 using namespace xs;
@@ -141,6 +142,25 @@ int main(){try{
   check(editValue(q,arp::Gate,0,1)&&q.steps[0].tie,"gate past 100 ties");
   check(editValue(q,arp::Gate,1,1)&&q.steps[1].gate==151&&!q.steps[1].tie,"legacy overlap retained");
   check(editValue(q,arp::Note,1,999)&&q.steps[1].note==24,"note range");
+  {
+    arp::Pattern limits;
+    auto line=[&](arp::Lane lane){
+      const int row=int(std::find(Lanes.begin(),Lanes.end(),lane)-Lanes.begin());
+      const auto box=editCell(row,0);
+      strokeSegment(limits,lane,0,2,box.y+box.h+99,box.y,false);
+    };
+    for(auto lane:{arp::Note,arp::Vel,arp::Gate,arp::Prob,arp::Ratch,arp::ModA,arp::ModB})line(lane);
+    auto &lo=limits.steps[0], &hi=limits.steps[2];
+    check(lo.note==-24&&hi.note==24&&lo.vel==1&&hi.vel==127,"pitch and velocity draw ranges");
+    check(lo.gate==1&&hi.gate==100&&!hi.tie&&lo.prob==0&&hi.prob==100,"gate and probability draw ranges");
+    check(lo.ratch==1&&hi.ratch==8&&lo.modA==-100&&hi.modA==100&&lo.modB==-100&&hi.modB==100,"ratchet and bipolar draw ranges");
+    const int above=editCell(2,0).y-1;
+    strokeSegment(limits,arp::Gate,0,0,above,above,false);
+    check(lo.tie&&lo.gate==100,"drawing gate past the top ties a trigger");
+    limits.length=1;limits.laneLen[arp::Gate]=4;
+    strokeSegment(limits,arp::Gate,0,3,above,above,false);
+    check(!hi.tie,"gate drawing never writes a tie outside the trigger lane");
+  }
   m.unavailable();PanelView stale(values,doc,m,true,0);check(!stale.canEdit&&!stale.drawLive(2)&&at(stale,editStep(0)).kind==TargetKind::Blocked,"stale monitor no edit/live");
   m.available=true;p.slots[0].laneLen[arp::Note]=32;doc.arp=std::make_shared<arp::Patch>(p);
   PanelView large(values,doc,m,true,0);check(!large.canEdit&&large.status().find("READ ONLY")!=std::string::npos,"imported long slot read only");

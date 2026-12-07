@@ -22,6 +22,7 @@
 #include "MorphUi.h"
 #include "ArpPanel.h"
 #include "ArpLaneEdit.h"
+#include "ArpLaneDraw.h"
 #include "ArpBrowserWin.h"
 #include "PresetGdiPainter.h"
 #include <commdlg.h>
@@ -1174,7 +1175,8 @@ struct Editor::Impl {
   arpUi::Target arpTarget{};
   arp::Pattern arpDragBase{},arpDragPreview{};
   arp::laneEdit::Clipboard arpLaneClipboard;
-  bool arpDragChanged=false;
+  bool arpDragChanged=false,arpCrossed=false,arpStraight=false;
+  int arpLastX=0,arpLastY=0;
   menu::MenuState arpMenu;
   arpUi::Target arpMenuTarget{};
   int arpMenuSlot=-1;
@@ -1187,7 +1189,7 @@ struct Editor::Impl {
     auto doc=owner->readAssets?owner->readAssets():table::Document{};
     arpUi::PanelView v(owner->read(),doc,arpMonitor(),arpExpanded,arpDetail,bool(owner->editArp)&&bool(owner->readAssetsRevision));
     v.libraryArrows=v.connected&&!patternBrowser.view.filtered.empty();
-    if(arpDragSlot==v.slot&&arpDragChanged&&v.canEdit)v.authored=arpDragPreview;
+    if(arpDragSlot==v.slot&&arpDragChanged&&v.canEdit&&arpRevision()==arpDragRevision)v.authored=arpDragPreview;
     if(GetTickCount64()<arpLearnUntil)v.learnStatus=arpLearnStatus;
     return v;
   }
@@ -1378,17 +1380,48 @@ struct Editor::Impl {
     if(t.kind==K::Blocked)return true;
     arpTarget=t;arpPressed=true;arpDragY=y;arpPressSlot=v.slot;arpPressRevision=arpRevision();
     if(t.kind==K::Host&&!stepsFor(t.id)){arpAmount=true;arpAmountId=t.id;arpAmountStart=v.values[t.id];owner->begin(t.id);}
-    if(t.kind==K::Cell&&t.id!=arp::Trig&&t.id!=arp::CondLane){arpDragSlot=v.slot;arpDragBase=arpDragPreview=v.authored;arpDragRevision=arpRevision();arpDragChanged=false;}
+    if(t.kind==K::Cell&&t.id!=arp::CondLane){
+      arpDragSlot=v.slot;arpDragBase=arpDragPreview=v.authored;arpDragRevision=arpRevision();arpDragChanged=false;
+      arpLastX=x;arpLastY=y;arpCrossed=false;arpStraight=(GetKeyState(VK_MENU)&0x8000)!=0;
+    }
     SetCapture(window);return true;
+  }
+  void arpStroke(int x,int y,bool fine){
+    auto lane=arp::Lane(arpTarget.id);int start=arpTarget.step,step=arpUi::strokeColumn(x);
+    const bool firstSegment=!arpCrossed&&step!=start;
+    if(firstSegment){arpCrossed=true;arpDragPreview=arpDragBase;}
+    if(arpCrossed){
+      // A straight line starts from the original pattern on every move so a
+      // shortened or reversed line leaves no edits beyond its new endpoint.
+      if(arpStraight)arpDragPreview=arpDragBase;
+      const int from=arpStraight?start:arpUi::strokeColumn(arpLastX);
+      const int fromY=arpStraight||firstSegment?arpDragY:arpLastY;
+      arpUi::strokeSegment(arpDragPreview,lane,from,step,fromY,y,!arpDragBase.steps[start].on);
+    }else if(lane!=arp::Trig){
+      arpDragPreview=arpDragBase;int delta=(arpDragY-y)/(fine?8:2);
+      if(delta)arpUi::editValue(arpDragPreview,lane,start,delta);
+    }
+    arpDragChanged=arpUi::laneChanged(arpDragBase,arpDragPreview,lane);
+    arpLastX=x;arpLastY=y;
+  }
+  bool cancelStaleArpStroke(){
+    if(arpDragSlot<0)return false;
+    auto monitor=arpMonitor();
+    if(monitor.available&&monitor.slot.active==arpDragSlot&&arpRevision()==arpDragRevision)return false;
+    arpCancel();if(GetCapture()==window)ReleaseCapture();
+    InvalidateRect(window,nullptr,FALSE);return true;
   }
   bool arpMove(int x,int y,bool fine){
     if(arpMenu.isOpen()){presets::GdiPainter p(dc,scale);arpMenuResult(arpMenu.mouseMove(p,x,y+48));return true;}
     if(!arpPressed)return false;
     if(arpAmount){owner->change(arpAmountId,std::clamp(arpAmountStart+(arpDragY-y)/(fine?1500.:150.),0.,1.));InvalidateRect(window,nullptr,FALSE);}
-    else if(arpDragSlot>=0){int d=(arpDragY-y)/(fine?8:2);arpDragPreview=arpDragBase;arpDragChanged=d!=0;if(d)arpUi::editValue(arpDragPreview,arp::Lane(arpTarget.id),arpTarget.step,d);InvalidateRect(window,nullptr,FALSE);}
+    else if(arpDragSlot>=0){
+      if(!cancelStaleArpStroke())arpStroke(x,y,fine);
+      InvalidateRect(window,nullptr,FALSE);
+    }
     return true;
   }
-  bool arpPointerUp(int x,int y){
+  bool arpPointerUp(int x,int y,bool fine=false){
     using K=arpUi::TargetKind;
     if(!arpPressed)return false;arpPressed=false;
     if(arpMenu.isOpen()){
@@ -1396,14 +1429,24 @@ struct Editor::Impl {
     }
     auto v=arpView();auto t=arpHit(v,x,y),old=arpTarget;
     if(arpAmount){arpAmount=false;owner->end(arpAmountId);}
-    else if(arpDragSlot>=0){int slot=arpDragSlot;bool changed=arpDragChanged;auto pattern=arpDragPreview;arpDragSlot=-1;arpDragChanged=false;if(changed&&v.canEdit&&slot==v.slot&&arpRevision()==arpDragRevision)arpPattern(v,pattern);}
+    else if(arpDragSlot>=0){
+      const bool valid=v.canEdit&&arpDragSlot==v.slot&&arpRevision()==arpDragRevision;
+      if(valid){
+        if(x!=arpLastX||y!=arpLastY)arpStroke(x,y,fine);
+        if(old.id==arp::Trig&&!arpCrossed&&t.kind==K::Cell&&t.id==old.id&&t.step==old.step){
+          arpDragPreview.steps[old.step].on=!arpDragBase.steps[old.step].on;arpDragChanged=true;
+        }
+      }
+      arpDragSlot=-1;
+      if(valid&&arpDragChanged)arpPattern(v,arpDragPreview);
+      arpDragChanged=false;
+    }
     else if(t.kind==old.kind&&t.id==old.id&&t.step==old.step){
       if(t.kind==K::LibraryArrow)patternBrowser.step(v,module(),t.id?1:-1);
       else if(t.kind==K::PatternMenu&&v.monitor.slot.reason!=arp::SlotReason::UnsupportedRate)patternBrowser.open(v,module());
       else if(t.kind==K::Slot)arpHost(ArpSlot,t.id/3.);
       else if(t.kind==K::Keep){arp::edit::Request r;r.kind=arp::edit::Kind::KeepSettings;r.keep=!(v.assets.arp&&v.assets.arp->keepSettings);arpSend(r);}
       else if(t.kind==K::Host&&t.id==ArpFill)arpHost(ArpFill,v.values[ArpFill]>=.5?0.:1.);
-      else if(t.kind==K::Cell&&t.id==arp::Trig&&v.slot==arpPressSlot&&arpRevision()==arpPressRevision){auto p=v.authored;if(arpUi::editValue(p,arp::Trig,t.step,0))arpPattern(v,p);}
       else if((t.kind!=K::Cell&&t.kind!=K::LaneMenu&&t.kind!=K::Length)||(v.slot==arpPressSlot&&arpRevision()==arpPressRevision))arpOpenMenu(v,t,x,y);
     }
     if(GetCapture()==window)ReleaseCapture();InvalidateRect(window,nullptr,FALSE);return true;
@@ -1425,6 +1468,7 @@ struct Editor::Impl {
       presets::GdiPainter p(dc,scale);arpMenuResult(arpMenu.key(p,k));return true;
     }
     if(owner->morphPage==2&&!aboutOpen&&(key==VK_F4||(key=='B'&&GetKeyState(VK_CONTROL)<0))){
+      if(arpPressed)finishPointer();
       patternBrowser.open(arpView(),module());return true;
     }
     if(key==VK_ESCAPE&&arpExpanded){finishPointer();arpExpanded=false;InvalidateRect(window,nullptr,FALSE);return true;}
@@ -1800,6 +1844,7 @@ struct Editor::Impl {
       return 0;
     }
     case WM_TIMER:
+      self->cancelStaleArpStroke();
       if(self->arpLearnUntil&&GetTickCount64()>=self->arpLearnUntil){self->arpLearnUntil=0;InvalidateRect(w,nullptr,FALSE);}
       {double oldTempo=self->guiTempo,oldRate=self->guiRate;self->updateClock();if(oldTempo!=self->guiTempo||oldRate!=self->guiRate)self->background.clear();}
       if(self->morphPending&&self->drag<0)self->flushMorph();
@@ -1941,7 +1986,7 @@ struct Editor::Impl {
       }
       return 0;
     case WM_LBUTTONUP:
-      if(self->arpPointerUp(self->unscaled(GET_X_LPARAM(lp)),self->unscaled(GET_Y_LPARAM(lp))-48))return 0;
+      if(self->arpPointerUp(self->unscaled(GET_X_LPARAM(lp)),self->unscaled(GET_Y_LPARAM(lp))-48,bool(wp&MK_SHIFT)))return 0;
       if(self->morphPointerUp())return 0;
       if(self->pendingVcoTableMenu>=0){
         int o=self->pendingVcoTableMenu;self->pendingVcoTableMenu=-1;

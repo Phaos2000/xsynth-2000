@@ -196,6 +196,8 @@ static void browserWorkflow(const WNDCLASSW& wc, int zoom) {
   editor.close(); DestroyWindow(window);
 }
 
+#include "ArpDrawNativeChecks.h"
+
 int main(){try{
   WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"ArpNativeUiTestHost";RegisterClassW(&wc);
   for(int zoom:{1,2}){
@@ -387,6 +389,7 @@ int main(){try{
             priorCalls==std::array<int,4>{host,requests,begins,ends},"LFO tab screenshots edited the host or document");
       state=priorState;doc.matrixTargets=priorTargets;++revision;
     }
+    arpDrawingChecks(w,zoom,doc,monitor,revision,requests);
     editor.close();DestroyWindow(parent);
   }
   std::cout<<"PASS native ARP UI: "<<count<<" checks at 100% and 200%\n";
