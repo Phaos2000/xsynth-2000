@@ -384,6 +384,7 @@ class Engine : public LegacyEngine {
 #include "DistortionEngine.h"
 #include "DistortionMatrix.h"
 #include "WidthMatrix.h"
+#include "AmpMatrix.h"
   // Invalidate constant choices on every prepare, independently of control
   // ticks. Do not reset that counter: it also clocks pitch/filter interpolation.
   uint32_t choicesGeneration=1;
@@ -411,7 +412,7 @@ class Engine : public LegacyEngine {
     if(coefficients&(1u<<8))glideCoefficient=p[8]>=1?1:float(-std::expm1(std::log1p(-p[8])*44100/(256*sr)));
     int range=BendRanges[discrete(BendRange,state[BendRange])];
     if(tuningDirty)tuneBend=std::exp2(float(((state[30]*2-1)*range+(state[MasterTune]*2-1))/12));
-    if(coefficients&(1u<<23))gain=std::pow(p[23],float(1/(2*std::log10(2.))));
+    const bool volumeChanged=(coefficients&(1u<<23))!=0;
     coefficients=0;tuningDirty=false;
     int mode=discrete(VoiceMode,state[VoiceMode]);
     const int previousLimit=voiceLimit;
@@ -466,6 +467,7 @@ class Engine : public LegacyEngine {
     if(routesDirty) {
       clearDistortionRoutes();
       clearWidthRoutes();
+      clearAmpRoutes();
       bKeytrackRouteCount=0;
       routeCount=0;routeDestinations=0;lfoRateRouted=false;lfoRouteCount=0;
       for(auto&target:lfoTargets)target.count=0;
@@ -474,6 +476,7 @@ class Engine : public LegacyEngine {
         float amount=float(state[id+2]*2-1);
         if(source && amount!=0) {
           int destination=effectiveRouteDestination(routeDestination(state,i),matrixTargets[i]);
+          if(destination==AmpVolumeDestination){addAmpRoute(source,state[id+2]*2-1);continue;}
           if(destination==UnisonWidthDestination){
             addWidthRoute(source,state[id+2]*2-1);
             continue;
@@ -505,6 +508,14 @@ class Engine : public LegacyEngine {
       matrixActive=routeCount!=0;routesDirty=false;
       if(routeDestinations&LfoFeedbackMask)lfoFeedbackEverRouted=lfoFeedbackMayExist=true;
       if(routeDestinations&LfoModifierMask)lfoModifierFeedbackMayExist=true;
+    }
+    if(ampRouteCount){
+      if(volumeChanged){ampNeedsEvaluation=true;ampBaseGainPending=true;}
+    }else if(volumeChanged||ampBaseGainPending||ampLevelBits!=NoRoutedAmpLevel){
+      // Preserve the authored coefficient calculation, including the host's
+      // current rounding when two distinct double edits map to the same float.
+      gain=std::pow(p[23],float(1/(2*std::log10(2.))));
+      ampBaseGainPending=false;ampLevelBits=NoRoutedAmpLevel;
     }
     for(int l=1;l<4;++l)extraLfoRates[l-1]=float(physical(4,state[lfoParam(l,0)]));
     sampleControl=matrixActive||p[5]!=0||p[6]!=0;for(int l=1;l<4;++l)sampleControl|=state[lfoParam(l,1)]!=0||state[lfoParam(l,2)]!=0;
@@ -1553,6 +1564,7 @@ public:
     const unsigned changedLanes=(a!=lfoValues[4]?1u<<14:0u)|(b!=lfoValues[5]?1u<<15:0u);
     distortionNeedsEvaluation|=(distortionSources&changedLanes)!=0;
     widthNeedsEvaluation|=(widthSources&changedLanes)!=0;
+    ampNeedsEvaluation|=(ampSources&changedLanes)!=0;
     lfoValues[4]=a;lfoValues[5]=b;
   }
   float arpMod(int lane) const {return lfoValues[4+(lane&1)];}
@@ -1592,6 +1604,7 @@ public:
     resetDistortion();distortionSources=0;distortionRouteCount=0;distortionNeedsEvaluation=false;
     filterRoute=0;dualEverUsed=false;dualControlFrames=0;eg2Tempo=120;
     widthRouteCount=0;widthSources=0;widthNeedsEvaluation=false;
+    ampRouteCount=0;ampSources=0;ampNeedsEvaluation=false;ampBaseGainPending=false;ampLevelBits=NoRoutedAmpLevel;
     resetWidth();topologyFromLeft=topologyFromRight=0;topologyTailRemaining=topologyTailTotal=0;topologyPending=false;topologyEpoch=0;topologyIncomingWeight=1;topologyExtraRenders=0;topologyRetained.fill(-1);topologyRetainedOld.fill(-1);
     for(auto&r:retirePool)r.count=0;batchSaturated=false;steals=retireOverflows=0;
     sustainDown=sostenutoDown=false;state[Sustain]=state[Sostenuto]=0;
@@ -1632,10 +1645,11 @@ public:
     }
     if(matrixSource(id)&&state[SourceExtensionFirst+matrixSlot(id)]!=0){state[SourceExtensionFirst+matrixSlot(id)]=0;routesDirty=true;changed=true;classify();}
     if(value==state[id])return;
-    if((distortionSources||widthSources)&&(id==30||id==31||id==Pressure)){
+    if((distortionSources||widthSources||ampSources)&&(id==30||id==31||id==Pressure)){
       const int source=id==30?8:id==31?6:7;
       if(distortionSources&(1u<<source))distortionNeedsEvaluation=true;
       if(widthSources&(1u<<source))widthNeedsEvaluation=true;
+      if(ampSources&(1u<<source))ampNeedsEvaluation=true;
     }
     // Spread is read per sample; it does not invalidate unrelated control caches.
     if(id==Detune){LegacyEngine::set(id,value);return;}
@@ -1763,6 +1777,7 @@ public:
     renderTopologyTransition(out,outLeft,outRight,rendered);
     if(smoothSteals)renderRetirements(out,outLeft,outRight);
     if(distortionControl.live())distortionControl.finish();
+    if(ampNeedsEvaluation)updateRoutedAmp(lfoValues);
     preLimiterOutput=out*gain;
     preOutputLeft=stereo?outLeft*gain:preLimiterOutput;preOutputRight=stereo?outRight*gain:preLimiterOutput;
     if(topologyRemaining){float t=1-float(topologyRemaining)/transitionSamples;preLimiterOutput=topologyFrom*(1-t)+preLimiterOutput*t;preOutputLeft=topologyFromLeft*(1-t)+preOutputLeft*t;preOutputRight=topologyFromRight*(1-t)+preOutputRight*t;if(!--topologyRemaining&&topologyPending)changed=true;}
@@ -1930,6 +1945,7 @@ public:
       renderTopologyTransition(out,outLeft,outRight,noRendered);
       if(smoothSteals)renderRetirements(out,outLeft,outRight);
       if(distortionControl.live())distortionControl.finish();
+      if(ampNeedsEvaluation)updateRoutedAmp(blockFrames[k].lfo);
       preLimiterOutput=out*gain;
       preOutputLeft=stereo?outLeft*gain:preLimiterOutput;preOutputRight=stereo?outRight*gain:preLimiterOutput;
       finishOutput();left[k]=outputLeftValue;right[k]=outputRightValue;
@@ -2025,6 +2041,7 @@ public:
     renderTopologyTransition(out,outLeft,outRight,rendered);
     if(smoothSteals)renderRetirements(out,outLeft,outRight);
     if(distortionControl.live())distortionControl.finish();
+    if(ampNeedsEvaluation)updateRoutedAmp(lfoValues);
     preLimiterOutput=out*gain;
     preOutputLeft=stereo?outLeft*gain:preLimiterOutput;preOutputRight=stereo?outRight*gain:preLimiterOutput;
     if(topologyRemaining){float t=1-float(topologyRemaining)/transitionSamples;preLimiterOutput=topologyFrom*(1-t)+preLimiterOutput*t;preOutputLeft=topologyFromLeft*(1-t)+preOutputLeft*t;preOutputRight=topologyFromRight*(1-t)+preOutputRight*t;if(!--topologyRemaining&&topologyPending)changed=true;}

@@ -1043,6 +1043,11 @@ target_link_libraries(xsynth_distortion_tests PRIVATE xsynth_table_assets)
 target_compile_definitions(xsynth_distortion_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 add_test(NAME distortion_production COMMAND xsynth_distortion_tests)
 
+add_executable(xsynth_amp_matrix_tests tests/AmpMatrixTests.cpp)
+target_include_directories(xsynth_amp_matrix_tests PRIVATE port)
+target_compile_definitions(xsynth_amp_matrix_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+add_test(NAME amp_matrix COMMAND xsynth_amp_matrix_tests)
+
 add_executable(xsynth_distortion_matrix_tests tests/DistortionMatrixTests.cpp)
 target_include_directories(xsynth_distortion_matrix_tests PRIVATE port)
 target_compile_definitions(xsynth_distortion_matrix_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

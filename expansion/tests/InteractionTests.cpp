@@ -358,7 +358,7 @@ int main(int argc, char **argv) {
     }
     check(sourceMenuChecks-ordinarySourceMenus==3*8*MatrixSlots,"Not all ARP target source menus inspected");
     const int beforeGlobalSourceMenus=sourceMenuChecks;
-    for(int target:{int(DistMixDestination),int(DistOutputDestination),int(DistDriveDestination),int(UnisonWidthDestination)})for(int slot=0;slot<MatrixSlots;++slot){
+    for(int target:{int(DistMixDestination),int(DistOutputDestination),int(DistDriveDestination),int(UnisonWidthDestination),int(AmpVolumeDestination)})for(int slot=0;slot<MatrixSlots;++slot){
       state=defaults();document.matrixTargets.fill(0);document.matrixTargets[slot]=uint8_t(target);
       auto c=matrixControls()[slot*3];expectedSourceTarget=target;
       for(int source=0;source<SourceCount;++source){
@@ -370,7 +370,7 @@ int main(int argc, char **argv) {
       }
     }
     expectedSourceTarget=0;expectedSourcePosition=-1;popupChoice=-999;
-    check(sourceMenuChecks-beforeGlobalSourceMenus==4*MatrixSlots*SourceCount,"Not all DIST and width source menus inspected");
+    check(sourceMenuChecks-beforeGlobalSourceMenus==5*MatrixSlots*SourceCount,"Not all global audio source menus inspected");
     document.matrixTargets.fill(0);
     int clearChecks=0;
     for(int percent:{100,125,150,200}){double scale=percent/100.;editor.resize(xs::NativeWidth*percent/100,568*percent/100);

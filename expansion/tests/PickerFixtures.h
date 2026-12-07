@@ -18,7 +18,7 @@ inline int expectedDestination=-1,destinationMenuChecks=0;
 inline bool expectedDestinationOff=false;
 inline void verifyDestinationMenu(HMENU menu,int current){
   current=xs::shapePositionIdentity(current);
-  const char* roots[]={"VCO1","XMOD","VCO2","Mixer","Filter","LFO","EG1 (VCA)","EG2","Voice","ARP","DIST"};
+  const char* roots[]={"VCO1","XMOD","VCO2","Mixer","Filter","LFO","EG1 (VCA)","EG2","Voice","ARP","DIST","AMP"};
   constexpr int modules=int(sizeof roots/sizeof *roots);
   check(GetMenuItemCount(menu)==modules+1,"Destination module category count");
   char offLabel[16]{};GetMenuStringA(menu,0,offLabel,sizeof offLabel,MF_BYPOSITION);
@@ -33,7 +33,7 @@ inline void verifyDestinationMenu(HMENU menu,int current){
       check(std::string(label)==xs::Destinations[id],"Destination label/identity changed");
       bool selected=bool(GetMenuState(child,i,MF_BYPOSITION)&MF_CHECKED);checked+=selected;
       check(selected==(!expectedDestinationOff&&id==current),"Grouped destination checkmark mismatch");
-      std::string text=label;int category=text.rfind("VCO1 ",0)==0?0:text.rfind("XMOD ",0)==0?1:text.rfind("VCO2 ",0)==0?2:text.rfind("Mixer ",0)==0?3:text.rfind("VCF ",0)==0?4:text.rfind("LFO",0)==0?5:text.rfind("EG1 ",0)==0?6:text.rfind("EG2 ",0)==0?7:text.rfind("ARP ",0)==0?9:text.rfind("DIST ",0)==0?10:8;
+      std::string text=label;int category=text.rfind("VCO1 ",0)==0?0:text.rfind("XMOD ",0)==0?1:text.rfind("VCO2 ",0)==0?2:text.rfind("Mixer ",0)==0?3:text.rfind("VCF ",0)==0?4:text.rfind("LFO",0)==0?5:text.rfind("EG1 ",0)==0?6:text.rfind("EG2 ",0)==0?7:text.rfind("ARP ",0)==0?9:text.rfind("DIST ",0)==0?10:text.rfind("AMP ",0)==0?11:8;
       check(category==root,"Destination is in the wrong module category");
       if(root==4)check((text.rfind("VCF B ",0)==0)==filterB,"Filter A/B category mismatch");
     }

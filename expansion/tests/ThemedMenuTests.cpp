@@ -98,6 +98,9 @@ int main() {
     targets[11]=UnisonWidthDestination;state[matrixId(11)]=.6;
     check(modulationRoutes(state,Width,targets)==1u<<11,"Unison Width is missing its wheel marker");
     state[matrixId(11)]=.4;check(!modulated(state,Width,targets),"inactive velocity marked Unison Width");
+    targets[11]=AmpVolumeDestination;state[matrixId(11)]=.6;
+    check(modulationRoutes(state,23,targets)==1u<<11&&!modulated(state,Width,targets),"AMP Volume wheel marker");
+    state[matrixId(11)]=.4;check(!modulated(state,23,targets),"inactive velocity marked AMP Volume");
     auto hasHeader=[](const Menu&m,const char*label){return std::any_of(m.begin(),m.end(),[&](auto&i){return i.kind==MenuItem::Kind::Header&&i.label==label;});};
     auto trimMenu=[&]{return moduleMenu(5,state,false,modulated(state,DistOutput,targets));};
     check(hasHeader(trimMenu(),"OUTPUT TRIM (MODULATED)"),"routed DIST output menu has no indicator");

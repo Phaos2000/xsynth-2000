@@ -116,6 +116,7 @@ int main() {
       doc.matrixTargets[8] = ArpRateDestination;
       doc.matrixTargets[9] = ArpSwingDestination;
       doc.matrixTargets[10] = UnisonWidthDestination;
+      doc.matrixTargets[11] = AmpVolumeDestination;
       auto bytes = encodePreset(s, doc, sample());
       State back;table::Document assets;Meta m;
       check(decodeDocument(bytes.data(),bytes.size(),back,assets)&&back==s&&assets.matrixTargets==doc.matrixTargets
@@ -126,7 +127,7 @@ int main() {
         if(std::memcmp(bytes.data()+at,"LFMX",4)==0){
           found=true;
           check(len==tagSize&&bytes[at+8]==1&&bytes[at+9]==MatrixSlots,"LFMX wire shape changed");
-          for(int invalid:{47,64,72,83,255}){
+          for(int invalid:{47,64,72,int(RouteDestinationCount),255}){
             auto corrupted=bytes;corrupted[at+11]=uint8_t(invalid);
             const State old=back;const auto oldTargets=assets.matrixTargets;
             check(!decodeDocument(corrupted.data(),corrupted.size(),back,assets)&&back==old&&assets.matrixTargets==oldTargets,"invalid matrix target accepted or partial restore");

@@ -15,10 +15,11 @@
     distortionSources|=1u<<source;distortionNeedsEvaluation=true;
   }
   static constexpr unsigned globalLfoSources=(1u<<1)|(1u<<11)|(1u<<12)|(1u<<13);
-  double globalMatrixSignal(int source)const{
-    return source==1?lfoValues[0]:source>=11?lfoValues[source-10]:
+  double globalMatrixSignal(int source,const std::array<float,6>& values)const{
+    return source==1?values[0]:source>=11?values[source-10]:
       source==6?state[31]:source==7?state[Pressure]:source==8?state[30]*2-1:1.;
   }
+  double globalMatrixSignal(int source)const{return globalMatrixSignal(source,lfoValues);}
   void requestDistortionEdit(){
     if(!distortionRouteCount&&!distortionNeedsEvaluation){requestDistortion();return;}
     distortionControl.requestMode(discrete(DistMode,state[DistMode]),discrete(DistPlace,state[DistPlace]),

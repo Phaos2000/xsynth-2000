@@ -215,8 +215,8 @@ inline unsigned modulationRoutes(const State &s,int id,const std::array<uint8_t,
     matches=routeTargetParam(destination)==(lfoBase(id)==Division?id-8:id);
   else if(destination==ArpRateDestination||destination==ArpSwingDestination)
     matches=arpMatrixSourceAllowed(source)&&id==(destination==ArpRateDestination?ArpRate:ArpSwing);
-  else if(destination==UnisonWidthDestination)
-    matches=id==Width&&matrixSourceAllowed(destination,source);
+  else if(destination==UnisonWidthDestination||destination==AmpVolumeDestination)
+    matches=id==(destination==UnisonWidthDestination?Width:23)&&matrixSourceAllowed(destination,source);
   else if(destination==VcfBKeytrackDestination)
     matches=id==VcfBKeytrack;
   else if(destination>=ArpDestinationFirst&&destination<=DistDriveDestination&&matrixSourceAllowed(destination,source)){
