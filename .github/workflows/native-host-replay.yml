@@ -137,7 +137,7 @@ jobs:
           candidates = set()
           for line in Path(sys.argv[1]).read_text(errors="replace").splitlines():
               if "ENOENT" in line:
-                  candidates.update(re.findall(r'Xsynth(?: |\\040|\\x20)2000\.vst3/Contents/(i386-linux|x86-linux)(?=/|")', line))
+                  candidates.update(re.findall(r'Xsynth(?: |\\040|\\x20)2000\.vst3/Contents/(i386-linux|x86-linux|unknown-linux)(?=/|")', line))
           if len(candidates) == 1:
               print(candidates.pop())
           PY

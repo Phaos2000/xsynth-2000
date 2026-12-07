@@ -62,6 +62,14 @@ if(XSYNTH_PLUGIN)
   add_custom_command(TARGET Xsynth2000 POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/factory"
             "${product_package}/Contents/Resources/Factory" VERBATIM)
+  # REAPER 7.86 for Linux i686 reads moduleinfo from the standard bundle,
+  # then requests this spelling when loading the 32-bit instrument itself.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(i[3-6]86|x86|x86_64|amd64)$")
+    add_custom_command(TARGET Xsynth2000 POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E create_symlink "$<PATH:GET_FILENAME,$<TARGET_FILE_DIR:Xsynth2000>>"
+              "${product_package}/Contents/unknown-linux" VERBATIM)
+  endif()
   option(XSYNTH_AU "Build the macOS AUv2 instrument" OFF)
   if(XSYNTH_AU)
     if(NOT APPLE OR NOT XCODE)

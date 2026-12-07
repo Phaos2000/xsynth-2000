@@ -44,6 +44,11 @@ else
   archive="$out/xsynth-2000-linux-$arch.tar.gz"
   tar -czf "$archive" -C "$stage" .
   tar -xzf "$archive" -C "$unpacked"
+  if [[ "$arch" == i686 ]]; then
+    contents="$unpacked/Xsynth 2000.vst3/Contents"
+    test "$(readlink "$contents/unknown-linux")" = i686-linux
+    test "$contents/unknown-linux/Xsynth 2000.so" -ef "$contents/i686-linux/Xsynth 2000.so"
+  fi
 fi
 # Identify the extracted files and runner as part of the execution record.
 python3 - "$archive" "$unpacked" > "$logs/SHA256SUMS" <<'PY'
@@ -97,15 +102,19 @@ if [[ "$os" == Darwin ]]; then
   ditto "$unpacked/Xsynth 2000.component" "$dest"
   diff -qr "$unpacked/Xsynth 2000.component" "$dest"
   codesign --verify --deep --strict "$dest"
+  plutil -lint "$dest/Contents/Info.plist"
+  cache="$HOME/Library/Caches/AudioUnitCache"
+  rm -f "$cache/com.apple.audiounits.cache" "$cache/com.apple.audiounits.sandboxed.cache"
+  killall -9 AudioComponentRegistrar || true
   touch "$HOME/Library/Audio/Plug-Ins/Components"
-  killall AudioComponentRegistrar || true
   for retry in {1..12}; do
-    auval -a > "$logs/au-components.txt"
+    auval -a > "$logs/au-components.txt" || true
     if grep -E 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/au-components.txt"; then break; fi
     sleep 5
   done
+  auval -v aumu Xs2k Phos 2>&1 | tee "$logs/auval.log"
+  auval -a > "$logs/au-components.txt"
   grep -E 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/au-components.txt"
-  auval -v aumu Xs2k Phos | tee "$logs/auval.log"
   ahost=$(find "$build" -type f -name xsynth_au_package_host -perm -100 -print -quit)
   test_session "$ahost" "$dest" au aupreset au-processor.bin
   test_format "$ahost" "$dest" aupreset

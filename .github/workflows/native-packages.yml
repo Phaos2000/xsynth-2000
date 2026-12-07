@@ -59,7 +59,7 @@ jobs:
           if [[ "${{ matrix.arch }}" == i686 ]]; then prefix=(linux32); fi
           "${prefix[@]}" bash expansion/tools/test_native_package.sh "${{ matrix.arch }}"
       - name: Open and recall a real REAPER project
-        if: ${{ !cancelled() && hashFiles('native-output/evidence/SHA256SUMS') != '' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && hashFiles('native-output/evidence/SHA256SUMS') != '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -90,6 +90,25 @@ jobs:
           extracted=$(find native-output -type d -name 'extracted.*' -print -quit)
           preset=$(find "$extracted/Presets" -name '*Bass.vstpreset' -print -quit)
           "${prefix[@]}" python3 -B expansion/tools/run_native_reaper.py download "$extracted/Xsynth 2000.vst3" "$preset" "$proof" 2>&1 | tee "$logs/host.log"
+
+      - uses: actions/setup-python@v5
+        if: ${{ !cancelled() && runner.os == 'macOS' && hashFiles('native-output/evidence/SHA256SUMS') != '' }}
+        with:
+          python-version: '3.12'
+      - name: Reopen a session in the Pedalboard native VST3 host
+        if: ${{ !cancelled() && runner.os == 'macOS' && hashFiles('native-output/evidence/SHA256SUMS') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --only-binary=:all: --target "$RUNNER_TEMP/native-host-python" pedalboard==0.9.26 numpy==2.3.5
+          export PYTHONPATH="$RUNNER_TEMP/native-host-python"
+          extracted=$(find native-output -type d -name 'extracted.*' -print -quit)
+          preset=$(find "$extracted/Presets" -name '*Bass.vstpreset' -print -quit)
+          logs="native-output/evidence/pedalboard"
+          mkdir -p "$logs"
+          for phase in capture recall; do
+            python -B expansion/tests/pedalboard_recall.py "$phase" "$extracted/Xsynth 2000.vst3" "$preset" "$logs" 2>&1 | tee "$logs/$phase.log"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
