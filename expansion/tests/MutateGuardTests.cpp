@@ -10,7 +10,63 @@ using namespace xs;using namespace xs::mutate;
 static int fails=0,passes=0;
 #define CHECK(c,m) do{if(c)++passes;else{++fails;std::cerr<<"FAIL "<<__LINE__<<": "<<m<<"\n";}}while(0)
 static std::vector<float> tone(double hz,double amp,double offset,size_t n=96000){std::vector<float>x(n);for(size_t i=0;i<n;++i)x[i]=float(offset+amp*std::sin(6.283185307179586*hz*i/48000));return x;}
+// Independently predict swung odd onsets from the synth's published LFO samples.
+// The true no-nudge pair length is 6000 samples at 48 kHz/120 BPM/1:32.
+static void realTimingLfo(){
+  constexpr int frames=25200,slot=8;
+  auto patch=newInstanceState();
+  patch[VoiceMode]=1.;patch[ArpState]=.5;patch[ArpRate]=9./11.;patch[ArpSwing]=0.;patch[ArpRestart]=0.;
+  patch[LfoPolarity]=1.;patch[LfoClock]=0.;patch[LfoPhase]=0.;patch[4]=.94;patch[26]=0.;
+  writeSource([&](int id,double value){patch[id]=value;},slot,1);patch[matrixId(slot,2)]=1.;
+  table::Document doc;doc.matrixTargets[slot]=ArpSwingDestination;
+  std::vector<float> referenceStereo;
+  for(int block:{1,17,63,127}){
+    auto player=std::make_unique<PerformanceRenderer>();
+    auto*bank=&table::factoryBank();
+    player->engine.state=newInstanceState();player->engine.setAssets(bank);player->engine.reset(48000.);
+    player->morph.setSampleRate(48000.);player->restoreSound(patch,bank,&doc,0,false);
+    player->arp.settings.collectMs=0.;
+    std::vector<float> lfo(frames),stereo;
+    std::vector<int> notes;stereo.reserve(2*frames);
+    const PerformanceLane *lanes=nullptr;
+    for(int host=0;host<frames;host+=block){
+      int n=std::min(block,frames-host);
+      const arp::Clock clock{120.,true,host/24000.,true,48000.};
+      player->engine.transport(120.,true,clock.ppq,true,true);
+      auto gather=[&](int start,int,arp::HostInputs&in,int&count){
+        if(host+start==0)arp::appendHostNoteOn(in,count,0,60,0,.8f,41);
+      };
+      auto audio=[&](int offset,float left,float right){
+        lfo[host+offset]=player->engine.morphLfo(0);
+        stereo.push_back(left);stereo.push_back(right);
+        for(int i=0;i<player->arpOutCount;++i){
+          const auto&e=player->arpOut[i];
+          if(e.kind==arp::Out::NoteOn&&player->arpChunkStart+e.offset==offset)notes.push_back(host+offset);
+        }
+      };
+      player->renderPerformance(n,clock,lanes,0,[](int){},gather,[](int,int,double){},audio);
+    }
+    std::vector<int> expected;
+    bool distinguishesCurrent=false;
+    auto odd=[](int start,float value){return start+int(std::ceil(3000.*(1.+.5*std::clamp(double(value),0.,1.))-.001));};
+    for(int even=0;even<frames;even+=6000){
+      expected.push_back(even);
+      const int onset=odd(even,even?lfo[even-1]:0.f);
+      if(onset<frames){expected.push_back(onset);distinguishesCurrent|=onset!=odd(even,lfo[even]);}
+    }
+    CHECK(distinguishesCurrent&&notes==expected,"published LFO must be sampled one rendered frame before each real ARP downbeat");
+    if(referenceStereo.empty())referenceStereo=stereo;
+    else CHECK(stereo==referenceStereo,"real LFO timing route changed stereo PCM across host partitions");
+  }
+  RenderSpec spec;spec.hold=.48;spec.tail=.04;
+  const auto routed=render(patch,doc,spec);
+  auto neutral=patch;neutral[matrixId(slot,2)]=.5;
+  CHECK(!routed.empty()&&routed!=render(neutral,doc,spec),"guard gesture did not exercise the real LFO timing route");
+  for(int block:{1,17,127}){spec.blockSize=block;CHECK(render(patch,doc,spec)==routed,"real guard render changed across timing-route partitions");}
+}
+
 int main(){
+  realTimingLfo();
   const double rate=48000,hold=1.5;Guard g;
   auto init=newInstanceState();init[24]=1;init[21]=.6; // a saw through an open-ish filter
   table::Document users;RenderSpec spec;

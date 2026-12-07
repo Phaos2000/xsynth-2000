@@ -36,9 +36,19 @@ void setRound(const Round&r){
  check((_mm_getcsr()&_MM_ROUND_MASK)==r.mx,"MXCSR rounding mismatch");
 }
 bool exact(double a,double b){return std::memcmp(&a,&b,sizeof(a))==0;}
+// Released bounded approximation, with unconditional range reduction.
+double previousFoldSin(double x){
+ if(!(std::abs(x)<=2200.))return std::sin(x);
+ const double q=x*0.31830988618379067154;
+ const int n=_mm_cvttsd_si32(_mm_set_sd(q+std::copysign(.5,q)));
+ const double r=(x-n*3.141592653589793116)-n*1.2246467991473532e-16,z=r*r,z2=z*z,z4=z2*z2;
+ const double poly=(-1./6+z*(1./120))+z2*(-1./5040+z*(1./362880))+z4*((-1./39916800+z*(1./6227020800.))+z2*(-1./1307674368000.));
+ const double v=r+r*z*poly;return n&1?-v:v;
+}
 void angle(double x,double&peak){
  const double ref=std::sin(x),out=candidate::foldSin(x);
  check(std::isfinite(out),"nonfinite finite-angle sine");
+ check(exact(out,previousFoldSin(x)),"small-angle shortcut changed the released bounded sine bits");
  peak=std::max(peak,std::abs(ref-out));
  check(std::abs(ref-out)<=8.e-12,"bounded sine exceeded absolute error gate");
 }
@@ -46,6 +56,10 @@ void checkAngles(double&peak){
  // A coarse full-domain sweep plus both sides of every nearest-integer
  // range-reduction boundary, including signed zeros and tiny normal inputs.
  for(int i=0;i<=200000;++i)angle(2200.*(2.*i/200000.-1.),peak);
+ for(int i=-16384;i<=16384;++i)angle(1.5*i/16384.,peak);
+ for(double x:{-1.5,1.5,-0.,0.,std::numeric_limits<double>::denorm_min(),-std::numeric_limits<double>::denorm_min()}){
+  angle(x,peak);angle(std::nextafter(x,2.),peak);angle(std::nextafter(x,-2.),peak);
+ }
  for(int i=-701;i<=700;++i){
   double x=(i+.5)*reference::Pi;
   if(std::abs(x)>2200.)continue;
@@ -85,8 +99,25 @@ double mixedInput(int i,double rate){
  return (i<1024?.5:i<2048?2.5:i<3072?31.:.001)*(.66*saw+.34*pulse);
 }
 struct Stats {double peak[3]{},anglePeak=0;uint64_t samples=0;};
+void checkFoldNormalization(){
+ for(double drive:{.000001,.03,.09,.091,.125,.76,1.,2.}){
+  candidate::Configuration p;p.prepare(candidate::SineFold,drive,48000,candidate::NewLaw,candidate::Adaa,false);
+  volatile double denominator=p.foldNorm; // retain the eager divide even at unity
+  for(double x:{-2.,-.375,-.03125,-0.,0.,.03125,.375,2.}){
+   const double oldRaw=candidate::foldSin(p.fold*x)/denominator;
+   const double oldAdaa=candidate::foldAverage(p.fold,x,-.25)/denominator;
+   candidate::History h;
+   check(exact(candidate::shape(x,p,h),oldRaw),"Sine Fold raw normalization bits changed");
+   check(exact(candidate::adaaValue(x,-.25,p),oldAdaa),"Sine Fold ADAA normalization bits changed");
+   p.mode=candidate::FeedbackFold;h.previous=.125;h.previous2=-.25;
+   const double oldFeedback=candidate::foldSin(p.fold*x+.5*drive*h.previous2)/denominator;
+   check(exact(candidate::shape(x,p,h,2.),oldFeedback),"2x Feedback Fold normalization bits changed");
+   p.mode=candidate::SineFold;
+  }
+ }
+}
 void checkRound(const Round&r){
- setRound(r);
+ setRound(r);checkFoldNormalization();
  Stats stats;
  checkAngles(stats.anglePeak);
  // Delay interpolation keeps exact arithmetic and wrap semantics independently

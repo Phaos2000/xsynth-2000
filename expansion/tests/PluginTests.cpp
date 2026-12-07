@@ -941,10 +941,10 @@ int main(int argc, char **argv) {
     std::cout<<"PASS live VST3 modifier destination handoff, LFMX state save and same-block host automation precedence\n";
     { // ARP global matrix destinations: exercise the actual VST3 processor, not only the pure scheduler.
       MemoryStream prior;check(component->getState(&prior)==kResultOk,"save before ARP matrix fixture");
-      constexpr int slots[]={6,7,8};
-      constexpr int targets[]={xs::ArpGateDestination,xs::ArpChanceDestination,xs::ArpAccentDestination};
-      enum ArpMatrixCase {NoTags,NeutralTags,GateRoute,ChanceRoute,AccentRoute,LfoGateRoute};
-      auto renderMatrix=[&](ArpMatrixCase mode,int hostBlock,bool viaMessage=false){
+      constexpr int slots[]={6,7,8,9,10};
+      constexpr int targets[]={xs::ArpGateDestination,xs::ArpChanceDestination,xs::ArpAccentDestination,xs::ArpRateDestination,xs::ArpSwingDestination};
+      enum ArpMatrixCase {NoTags,NeutralTags,GateRoute,ChanceRoute,AccentRoute,LfoGateRoute,TimingBaseline,RateWheelRoute,SwingLfoRoute};
+      auto renderMatrix=[&](ArpMatrixCase mode,int hostBlock,bool viaMessage=false,bool denseRamp=false){
         auto fixture=xs::defaults();fixture[xs::VoiceMode]=1.;fixture[xs::Velocity1]=1.;
         fixture[xs::ArpState]=.5;fixture[xs::ArpRate]=9./11;fixture[xs::ArpRestart]=1.;
         fixture[xs::ArpGate]=.25;fixture[xs::ArpChance]=1.;fixture[xs::ArpAccent]=.125;fixture[xs::ArpSwing]=0.;
@@ -952,14 +952,16 @@ int main(int argc, char **argv) {
         xs::table::Document doc;auto patch=std::make_shared<xs::arp::Patch>();patch->slots[0].length=4;
         for(auto&step:patch->slots[0].steps){step.vel=32;step.accent=true;}
         doc.arp=patch;
-        for(int k=0;k<3;++k){
-          xs::writeSource([&](int id,double v){fixture[id]=v;},slots[k],mode==LfoGateRoute&&k==0?1:10);
+        for(int k=0;k<5;++k){
+          xs::writeSource([&](int id,double v){fixture[id]=v;},slots[k],k==3?6:k==4||((mode==LfoGateRoute)&&k==0)?1:10);
           fixture[xs::matrixId(slots[k],2)]=.5;
           if(mode!=NoTags)doc.matrixTargets[slots[k]]=uint8_t(targets[k]);
         }
         if(mode==GateRoute||mode==LfoGateRoute)fixture[xs::matrixId(slots[0],2)]=.8;
         if(mode==ChanceRoute)fixture[xs::matrixId(slots[1],2)]=0.;
         if(mode==AccentRoute)fixture[xs::matrixId(slots[2],2)]=.875;
+        if(mode==RateWheelRoute)fixture[xs::matrixId(slots[3],2)]=.5+2./22.;
+        if(mode==SwingLfoRoute)fixture[xs::matrixId(slots[4],2)]=1.;
         auto inputDoc=doc;if(viaMessage)inputDoc.matrixTargets={};
         auto bytes=xs::protect::encodeHost(fixture,inputDoc,false);
         MemoryStream initial(bytes.data(),bytes.size());
@@ -969,7 +971,7 @@ int main(int argc, char **argv) {
         ProcessData flush{};
         flush.processMode=kOffline;flush.symbolicSampleSize=kSample32;
         check(processor->process(flush)==kResultOk,"commit ARP fixture state before editing live routes");
-        if(viaMessage)for(int k=0;k<3;++k){
+        if(viaMessage)for(int k=0;k<5;++k){
           HostMessage message;message.setMessageID("XsynthMatrixTarget");
           check(message.getAttributes()->setInt("slot",slots[k])==kResultOk
             &&message.getAttributes()->setInt("target",targets[k])==kResultOk
@@ -981,9 +983,9 @@ int main(int argc, char **argv) {
           check(xs::decodeDocument(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),actual,savedDoc)
             &&savedDoc.matrixTargets==doc.matrixTargets&&savedDoc.arp
             &&xs::arp::state::encode(*savedDoc.arp)==xs::arp::state::encode(*patch),"ARP matrix route/pattern persistence");
-          for(int id:{xs::ArpGate,xs::ArpChance,xs::ArpAccent,xs::ArpSlot})
+          for(int id:{xs::ArpGate,xs::ArpChance,xs::ArpAccent,xs::ArpSlot,xs::ArpRate,xs::ArpSwing})
             check(actual[id]==fixture[id],"ARP matrix modulation overwrote base host state");
-          for(int k=0;k<3;++k)
+          for(int k=0;k<5;++k)
             check(actual[xs::matrixId(slots[k],2)]==fixture[xs::matrixId(slots[k],2)]
               &&xs::effectiveSource(actual,slots[k])==xs::effectiveSource(fixture,slots[k]),"ARP matrix changed base source/amount");
         };
@@ -993,13 +995,27 @@ int main(int argc, char **argv) {
         std::vector<float> audio;audio.reserve(2*total);
         for(int start=0;start<total;start+=hostBlock){
           const int n=std::min(hostBlock,total-start);
-          EventList events;ParameterChanges outputs;
+          EventList events;ParameterChanges outputs,inputs;
+          if(mode==TimingBaseline||mode==RateWheelRoute||mode==SwingLfoRoute){
+            int32 queueIndex=0,pointIndex=0;auto*q=inputs.addParameterData(xs::hostId(31),queueIndex);
+            auto point=[&](int sample){
+              const double wheel=std::clamp((sample-256)/8192.,0.,1.);
+              check(q&&q->addPoint(sample-start,wheel,pointIndex)==kResultOk,"could not enqueue wheel ramp");
+            };
+            if(denseRamp){for(int i=0;i<n;++i)point(start+i);}
+            else{
+              // The preceding block ends at the true trajectory value. Publish
+              // its slope changes and final sample, as a sample-accurate VST host does.
+              for(int kink:{256,8448})if(kink>=start&&kink<start+n-1)point(kink);
+              point(start+n-1);
+            }
+          }
           if(start==0){Event e{};e.type=Event::kNoteOnEvent;e.noteOn.noteId=701;e.noteOn.pitch=60;e.noteOn.velocity=.75f;events.addEvent(e);}
           if(start<=releaseAt&&releaseAt<start+n){Event e{};e.type=Event::kNoteOffEvent;e.sampleOffset=releaseAt-start;e.noteOff.noteId=701;e.noteOff.pitch=60;events.addEvent(e);}
           ProcessContext clock{};clock.state=ProcessContext::kTempoValid|ProcessContext::kPlaying|ProcessContext::kProjectTimeMusicValid;
           clock.tempo=120;clock.projectTimeMusic=start/22050.;clock.sampleRate=44100;clock.projectTimeSamples=start;
           ProcessData data{};data.numSamples=n;data.symbolicSampleSize=kSample32;data.processMode=kOffline;
-          data.numOutputs=1;data.outputs=&output;data.inputEvents=&events;data.outputParameterChanges=&outputs;data.processContext=&clock;
+          data.numOutputs=1;data.outputs=&output;data.inputEvents=&events;data.inputParameterChanges=&inputs;data.outputParameterChanges=&outputs;data.processContext=&clock;
           check(processor->process(data)==kResultOk,"ARP matrix real host audio");
           check(outputs.getParameterCount()==0,"ARP matrix modulation leaked to host output parameters");
           for(int i=0;i<n;++i){check(std::isfinite(left[i])&&std::isfinite(right[i]),"non-finite ARP matrix audio");audio.push_back(left[i]);audio.push_back(right[i]);}
@@ -1023,9 +1039,18 @@ int main(int argc, char **argv) {
         check(renderMatrix(NoTags,block)==baseline,"untagged ARP partition changed host audio");
         check(renderMatrix(NeutralTags,block)==baseline,"neutral ARP tags changed untagged host audio");
       }
+      const auto wheelBaseline=renderMatrix(TimingBaseline,63);
+      for(auto mode:{RateWheelRoute,SwingLfoRoute}){
+        const auto reference=renderMatrix(mode,63);
+        check(reference!=wheelBaseline,"active timing destination produced no audible change");
+        for(int n:{17,127,251})check(renderMatrix(mode,n)==reference,"wheel/LFO timing route changed with host partitions");
+        check(renderMatrix(mode,127,true)==reference,"live timing destination handoff changed routed audio");
+      }
+      check(renderMatrix(RateWheelRoute,127,false,true)==renderMatrix(RateWheelRoute,127),
+        "sparse and dense representations of the same wheel ramp changed the pair clock");
       check(renderMatrix(GateRoute,127,true)==renderMatrix(GateRoute,127),"live versus restored ARP matrix route changed audio");
       prior.seek(0,IBStream::kIBSeekSet,nullptr);check(component->setState(&prior)==kResultOk,"restore after ARP matrix fixture");
-      std::cout<<"PASS native ARP Gate/Chance/Accent routes, odd block partitions, no-op parity, live route and base-state isolation\n";
+      std::cout<<"PASS native ARP Gate/Chance/Accent/Rate/Swing routes, CC1 interpolation, real LFO, odd block partitions and base-state isolation\n";
     }
     { // ARPS: the public host state restores the selected pattern immediately, without disturbing PARM.
       MemoryStream prior; check(component->getState(&prior) == kResultOk, "save state before ARPS test");

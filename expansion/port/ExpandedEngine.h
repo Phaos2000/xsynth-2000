@@ -1526,7 +1526,7 @@ public:
   // ARP mod lanes (-1..1), written by the plugin when the arp emits them; matrix sources 14/15 and MORPH sources.
   void setArpMods(float a,float b){
     const unsigned changedLanes=(a!=lfoValues[4]?1u<<14:0u)|(b!=lfoValues[5]?1u<<15:0u);
-    distortionInputsDirty|=(distortionSources&changedLanes)!=0;
+    distortionNeedsEvaluation|=(distortionSources&changedLanes)!=0;
     widthNeedsEvaluation|=(widthSources&changedLanes)!=0;
     lfoValues[4]=a;lfoValues[5]=b;
   }
@@ -1564,7 +1564,7 @@ public:
     bKeytrackMayExist=false;
     lfoFeedbackEverRouted=lfoFeedbackMayExist=false;
     LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;dcPole=float(std::exp(-2*3.14159265358979*5/rate));for(int c=0;c<3;++c)outputDcX[c]=outputDcY[c]=0;
-    resetDistortion();distortionSources=0;distortionRouteCount=0;distortionInputsDirty=false;
+    resetDistortion();distortionSources=0;distortionRouteCount=0;distortionNeedsEvaluation=false;
     filterRoute=0;dualEverUsed=false;dualControlFrames=0;eg2Tempo=120;
     widthRouteCount=0;widthSources=0;widthNeedsEvaluation=false;
     resetWidth();topologyFromLeft=topologyFromRight=0;topologyTailRemaining=topologyTailTotal=0;topologyPending=false;topologyEpoch=0;topologyIncomingWeight=1;topologyExtraRenders=0;topologyRetained.fill(-1);topologyRetainedOld.fill(-1);
@@ -1609,7 +1609,7 @@ public:
     if(value==state[id])return;
     if((distortionSources||widthSources)&&(id==30||id==31||id==Pressure)){
       const int source=id==30?8:id==31?6:7;
-      if(distortionSources&(1u<<source))distortionInputsDirty=true;
+      if(distortionSources&(1u<<source))distortionNeedsEvaluation=true;
       if(widthSources&(1u<<source))widthNeedsEvaluation=true;
     }
     // Spread is read per sample; it does not invalidate unrelated control caches.
@@ -1693,7 +1693,10 @@ public:
       }
     }
     if(changed)prepare();
-    if(distortionControl.live())advanceRoutedDistortion();
+    if(distortionControl.live()){
+      if(distortionNeedsEvaluation)updateRoutedDistortion();
+      distortionControl.advance();
+    }
     refreshLfoModifierFeedback();
     if(!freeze){lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);} if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
     selectSharedNotes();
@@ -1787,7 +1790,7 @@ public:
     if((routeDestinations&(LfoModifierMask|LfoFeedbackMask))||lfoRouteCount||lfoModifierFeedbackMayExist||lfoFeedbackMayExist)return false; // LFO2-4 target routes read every voice
     // Workers read one shared distortion configuration per span. An LFO can
     // retarget its coefficients on the next sample even with settled ramps.
-    if(!distortionSteady(distortionControl)||(distortionControl.live()&&distortionNeedsUpdate()))return false;
+    if(!distortionSteady(distortionControl)||(distortionNeedsEvaluation&&distortionControl.live()))return false;
     for(const auto&r:retirePool)if(r.count)return false;
     job.groupCount=0;int lastGroup=-1;
     for(int i=0;i<MemberCapacity;++i)if(const auto&v=pool[i];v.active){
@@ -1930,7 +1933,10 @@ public:
       }
     }
     if(changed)prepare();
-    if(distortionControl.live())advanceRoutedDistortion();
+    if(distortionControl.live()){
+      if(distortionNeedsEvaluation)updateRoutedDistortion();
+      distortionControl.advance();
+    }
     refreshLfoModifierFeedback();
     if(!freeze){lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);} if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
     selectSharedNotes();

@@ -13,15 +13,19 @@ inline constexpr const char* Names[]={"OFF","SOFT CLIP","SINE FOLD","HARMONIC","
 inline double zap(double x){return std::abs(x)<1e-20?0:x;}
 inline double blend(double a,double b,double m){return m==0?a:m==1?b:a+(b-a)*m;}
 inline double foldSin(double x){
- // Legitimate raw and oversampled paths are bounded below 2164 radians
- // (maximum drive 2, |input| <= 32, interpolation L1 norm < 2.048).
- // Retain libm for nonfinite or unexpected out-of-range callers.
- if(!(std::abs(x)<=2200.))return std::sin(x);
- // The integer conversion truncates regardless of the host's MXCSR rounding.
- // Round the bounded quotient to nearest, with half ties away from zero.
- const double q=x*0.31830988618379067154;
- const int n=_mm_cvttsd_si32(_mm_set_sd(q+std::copysign(.5,q)));
- const double r=(x-n*3.141592653589793116)-n*1.2246467991473532e-16,z=r*r,z2=z*z,z4=z2*z2;
+ const double magnitude=std::abs(x);
+ int n=0;
+ double r=(x-0.)-0.; // Same signed-zero arithmetic as reduction with n=0.
+ // For |x|<=1.5, |x/pi| + .5 < 1 in every MXCSR rounding mode.
+ // Small ADAA differences and unamplified inputs need no integer conversion.
+ if(!(magnitude<=1.5)){
+  // Bounded raw/oversampled inputs stay below 2164 radians.
+  if(!(magnitude<=2200.))return std::sin(x);
+  const double q=x*0.31830988618379067154;
+  n=_mm_cvttsd_si32(_mm_set_sd(q+std::copysign(.5,q)));
+  r=(x-n*3.141592653589793116)-n*1.2246467991473532e-16;
+ }
+ const double z=r*r,z2=z*z,z4=z2*z2;
  const double poly=(-1./6+z*(1./120))+z2*(-1./5040+z*(1./362880))+z4*((-1./39916800+z*(1./6227020800.))+z2*(-1./1307674368000.));
  const double s=r+r*z*poly;return n&1?-s:s;
 }
@@ -90,12 +94,15 @@ inline double harmonicAverage(double g,double x,double x0){
  double a=g*x,b=g*x0;if(std::abs(a-b)<1e-5)return harmonicCurve(std::clamp(.5*(a+b),-1.,1.));
  return (harmonicIntegral(a)-harmonicIntegral(b))/(a-b);
 }
+// Above the first fold, the prepared normalizer is generally exactly one.
+// Preserve division for every other value, including host rounding variants.
+inline double normalizedFold(double value,double norm){return norm==1.?value:value/norm;}
 // Anti-aliased value of the complete memoryless transfer (including its internal dry term).
 inline double adaaValue(double x,double x0,const Configuration&p){
  double d=p.drive,dry=.5*(x+x0);
  switch(p.mode){
  case SoftClip:return p.law==NewLaw?p.softNorm*(x+x0)/(std::sqrt(1+p.soft*p.soft*x*x)+std::sqrt(1+p.soft*p.soft*x0*x0)):dry+(softAverage(p.pre,x,x0)-dry)*d;
- case SineFold:return p.law==NewLaw?(p.fold<1e-9?dry:foldAverage(p.fold,x,x0)/p.foldNorm):dry+(foldAverage(p.k,x,x0)-dry)*d;
+ case SineFold:return p.law==NewLaw?(p.fold<1e-9?dry:normalizedFold(foldAverage(p.fold,x,x0),p.foldNorm)):dry+(foldAverage(p.k,x,x0)-dry)*d;
  case Harmonic:return dry+(harmonicAverage(1+3*d,x,x0)-dry)*d;
  case Wrap:return p.law==NewLaw?wrapAverage(p.pre,x,x0):dry+(wrapAverage(p.pre,x,x0)-dry)*d;
  default:return x;
@@ -107,7 +114,7 @@ inline double shape(double x,const Configuration&p,History&s,double fsScale=1){
  double d=p.drive,y=x;
  switch(p.mode){
  case SoftClip:if(p.law==NewLaw)return p.softNorm*x/std::sqrt(1+p.soft*p.soft*x*x);{double z=x*p.pre;y=z/std::sqrt(1+z*z);break;}
- case SineFold:if(p.law==NewLaw)return p.fold<1e-9?x:foldSin(p.fold*x)/p.foldNorm;y=foldSin(p.k*x);break;
+ case SineFold:if(p.law==NewLaw)return p.fold<1e-9?x:normalizedFold(foldSin(p.fold*x),p.foldNorm);y=foldSin(p.k*x);break;
  case Harmonic:{double u=std::clamp(x*(1+3*d),-1.,1.);double t3=4*u*u*u-3*u,t5=16*std::pow(u,5)-20*u*u*u+5*u;y=.5*t3+.5*t5;break;}
  case RectifyDC:{double a=std::min(1.,2*d);y=d<.5?(1-a)*x+a*std::max(0.,x):(2-2*d)*std::max(0.,x)+(2*d-1)*std::abs(x);double q=y-s.dcX+p.dcPole*s.dcY;s.dcX=y;s.dcY=zap(q);y=q;if(p.law==NewLaw)return y;break;}
  case Sub:{
@@ -118,7 +125,7 @@ inline double shape(double x,const Configuration&p,History&s,double fsScale=1){
   double raw=(s.negative?-1:1)*a,pole=fsScale==1?p.combPole:p.combPole2;double q=(1+pole)*.5*(raw-s.subDcX)+pole*s.subDcY;s.subDcX=raw;s.subDcY=zap(q);y=q;break;}
  case FeedbackFold:{
   double feedback=fsScale==1?s.previous:s.previous2;
-  if(p.law==NewLaw)y=p.fold<1e-9?x:foldSin(p.fold*x+.5*d*feedback)/p.foldNorm;else y=foldSin(p.k*x+.5*feedback);
+  if(p.law==NewLaw)y=p.fold<1e-9?x:normalizedFold(foldSin(p.fold*x+.5*d*feedback),p.foldNorm);else y=foldSin(p.k*x+.5*feedback);
   if(fsScale!=1)s.previous2=s.previous;s.previous=zap(y);if(p.law==NewLaw)return y;break;}
  case Comb:{double core=foldSin((1+5*d)*x+(.15+.65*d)*delayed(s,fsScale==1?p.delay:p.delay2));s.delay[s.position]=float(zap(core));if(++s.position==768)s.position=0;
   double pole=fsScale==1?p.combPole:p.combPole2;

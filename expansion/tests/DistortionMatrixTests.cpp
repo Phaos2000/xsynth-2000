@@ -27,6 +27,7 @@ namespace xs {struct DspValidationProbe{
  static std::array<double,3> targets(const Engine&e){
    const auto&c=e.distortionControl;return {c.mix.target,c.requestedOutput,c.drive.target};
  }
+ static bool matrixAwake(const Engine&e){return e.distortionNeedsEvaluation;}
  static bool isolated(const Engine&e){
    return e.routeDestinations==0&&e.routeCount==0&&e.lfoRouteCount==0&&!e.arpMatrixSlots();
  }
@@ -51,6 +52,7 @@ void model(){
   static_assert(DestinationCount==64&&Count==302&&ArpGateDestination==73&&ArpDestinationEnd==76);
   static_assert(DistMixDestination==76&&DistOutputDestination==77&&DistDriveDestination==78);
   auto e=synth();Targets doc{};e->set(31,.375);e->set(Pressure,.625);e->set(30,.875);e->setArpMods(-.5f,.25f);
+  check(!DspValidationProbe::matrixAwake(*e),"untagged DIST prepared matrix levels");
   for(int target=DistMixDestination;target<=DistDriveDestination;++target){
     doc[11]=uint8_t(target);e->setMatrixTargets(doc);
     for(int src=0;src<SourceCount;++src){
@@ -62,6 +64,7 @@ void model(){
       auto host=e->state;e->next();
       check(DspValidationProbe::targets(*e)==expected,"wrong global source or DIST destination range");
       check(e->state==host,"DIST matrix wrote a host parameter");
+      check(DspValidationProbe::matrixAwake(*e)==(src==1||(src>=11&&src<=13)),"only a live LFO route should run again without an edit");
       check(DspValidationProbe::isolated(*e),"DIST leaked into a voice, LFO or ARP route");
     }
   }
@@ -75,6 +78,7 @@ void model(){
   source(*e,0,10,.5);e->next();doc.fill(0);e->setMatrixTargets(doc);
   for(int i=0;i<MatrixSlots;++i)source(*e,i,0,0.);
   e->next();check(DspValidationProbe::targets(*e)[2]==1.25,"clearing the last route did not restore Drive");
+  check(!DspValidationProbe::matrixAwake(*e),"last-route restore did not clear the update flag");
 }
 void manualDrive(Engine&e,double d){
   if(effectiveDrive(e.state)==d)return;
