@@ -624,11 +624,12 @@ class Engine {
 
   int laneIndex(int lane, int64_t g) const {
     const int len = pattern.len(lane);
+    auto phase=[&](int period){const int q=int(g%period);return q<0?q+period:q;};
     switch(pattern.laneDir[lane]) {
-      case Dir::Rev: return len - 1 - int(g % len);
-      case Dir::Pendulum: { if(len == 1) return 0; const int per = 2 * len - 2, q = int(g % per); return q < len ? q : per - q; }
+      case Dir::Rev: return len - 1 - phase(len);
+      case Dir::Pendulum: { if(len == 1) return 0; const int per = 2 * len - 2, q = phase(per); return q < len ? q : per - q; }
       case Dir::Random: return int(hash(settings.seed, g, 100u + lane) % uint32_t(len));
-      default: return int(g % len);
+      default: return phase(len);
     }
   }
   const Step &at(int lane, int64_t g) const { return pattern.steps[laneIndex(lane, g)]; }
@@ -707,9 +708,22 @@ class Engine {
 
   void fire(int64_t g, double t, int off) {
     if(queuedSlot >= 0 && (g - gBegin) % pattern.len(Trig) == 0) {
+      const double oldSwing=settings.swing;
       switchSlot();
       if(settings.stepBeats != L && settings.restart == Restart::Key) {   // the new rate starts with this step
         const double tg = anchor + g * L; L = std::clamp(settings.stepBeats, 1. / 64, 4.); anchor = tg - g * L;
+      } else if(settings.restart!=Restart::Key&&(settings.stepBeats!=L||settings.swing!=oldSwing)){
+        // BAR/SONG stay on the new global grid. Re-anchor here, not at the next
+        // process() call: otherwise its retime sees the just-fired step again.
+        const int64_t oldG=g;
+        L=std::clamp(settings.stepBeats,1./64,4.);
+        const double boundary=timeOf(off);
+        anchor=settings.restart==Restart::Bar?barStart(boundary):0.;override=-1;
+        int64_t first=std::max<int64_t>(0,int64_t(std::floor((boundary-anchor)/L))-1);
+        while(sampleOf(stepTime(first))<off)++first;
+        gBegin+=first-oldG;
+        if(sampleOf(stepTime(first))>off){nextG=first;return;} // no new-grid event at the old loop boundary
+        g=first;t=stepTime(g);nextG=g+1; // coincident sample consumed once, using new rate/gate/swing
       }
     }
     mods(off, at(ModA, g).modA / 100.f, at(ModB, g).modB / 100.f);   // mod lanes run every step, like an LFO

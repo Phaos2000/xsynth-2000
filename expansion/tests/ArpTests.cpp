@@ -383,6 +383,30 @@ int main() {
     CHECK(on.size() == 6 && on[3].pitch == 60 && on[4].pitch == 72 && on[4].t == 24000 && on[5].t == 36000 && h.e.slot() == 1 && h.e.settings.stepBeats == .5, "slot switch at loop end");
     Host k; k.e.settings.state = State::On; k.e.keepSettings = true; k.e.slots[1] = h.e.slots[1]; k.e.selectSlot(1); k.run(100);
     CHECK(k.e.slot() == 1 && k.e.settings.stepBeats == .25, "keep my settings"); }
+  // Live slot rate/swing transitions must not fire the loop boundary twice.
+  for(auto restart:{Restart::Key,Restart::Bar,Restart::Song})for(int block:{17,64,127,512}){
+    Host h;h.minBlock=h.maxBlock=block;h.e.settings.state=State::On;h.e.settings.restart=restart;h.e.settings.collectMs=0;
+    h.e.pattern=plain(4);h.e.slots[1]=plain(4);for(auto&st:h.e.slots[1].steps)st.note=12;
+    auto&p=h.e.slots[1].play;p.valid=true;p.stepBeats=.5f;p.gate=.8f;p.swing=.625f;
+    h.run(6100,{{0,down(60)}});h.e.selectSlot(1);h.run(72000-6100);
+    std::vector<long long> on,off;
+    for(const auto&e:h.ev){if(e.k==Out::NoteOn)on.push_back(e.t);if(e.k==Out::NoteOff)off.push_back(e.t);}
+    CHECK((on==std::vector<long long>{0,6000,12000,18000,24000,39000,48000,63000}),"slot grid restarted/doubled boundary (mode %d, block %d)",int(restart),block);
+    CHECK((off==std::vector<long long>{3000,9000,15000,21000,30000,42600,54000,66600}),"slot gate/swing not active on boundary (mode %d, block %d)",int(restart),block);
+    CHECK(h.e.slot()==1&&h.e.settings.stepBeats==.5&&h.overlapFree(),"slot switch timing state");
+    // A backward seek after a rate change can shift the phrase origin negative.
+    h.e.settings.restAdvance=false;h.ppqOffset=-h.ppq();h.run(15000);
+    CHECK(h.overlapFree(),"slot rate change then seek overlapped notes");
+  }
+  for(auto restart:{Restart::Key,Restart::Bar,Restart::Song})for(int block:{17,64,127}){
+    Host h;h.minBlock=h.maxBlock=block;h.e.settings.state=State::On;h.e.settings.restart=restart;h.e.settings.collectMs=0;
+    h.e.pattern=plain(3);h.e.slots[1]=plain(4);for(auto&st:h.e.slots[1].steps)st.note=12;
+    auto&p=h.e.slots[1].play;p.valid=true;p.stepBeats=.5f;p.gate=1.f;p.swing=.5f;
+    h.run(6100,{{0,down(60)}});h.e.selectSlot(1);h.run(42000-6100);
+    std::vector<long long> b;for(auto&e:h.ons())if(e.pitch==72)b.push_back(e.t);
+    const auto expected=restart==Restart::Key?std::vector<long long>{18000,30000}:std::vector<long long>{24000,36000};
+    CHECK(b==expected,"noncoincident new grid (mode %d, block %d)",int(restart),block);
+  }
   { // rest advance: rests consume a chord note
     auto run = [](bool adv) { Host h; h.e.settings.state = State::On; h.e.settings.restAdvance = adv; h.e.pattern = plain(4); h.e.pattern.steps[1].on = false;
       h.run(4 * 6000 - 10, {{0, down(60)}, {0, down(64)}, {0, down(67)}}); std::vector<int> r; for(auto &x : h.ons()) r.push_back(x.pitch); return r; };
