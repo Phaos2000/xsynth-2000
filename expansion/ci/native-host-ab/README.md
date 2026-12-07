@@ -1,3 +1,6 @@
+# Windows CRT fold isolated experiment
+
+This branch compares 182d7fef (previous combined candidate, 302 parameters) with a3593cdb (Windows uses original UCRT sine in all rounding modes; otherwise identical production DSP). Both DLLs receive the same 266-parameter input and must read back 302 parameters with shared bits preserved. Both run serial with XSYNTH_WORKERS=0. The optional helper comparison is disabled for this experiment. All timing conditions, PCM gates, scenes and trial counts are unchanged. References below to the original production baseline or one-helper phase describe the original harness, not this isolated experiment.
 # Windows native VST3 A/B
 
 The validation workflow builds `Xsynth2000` in Release x64 from pinned
