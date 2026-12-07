@@ -34,16 +34,21 @@ static int soundOf(const std::filesystem::path &p) { std::ifstream in(p, std::io
 int main() {
   namespace fs = std::filesystem;
   auto root = fs::temp_directory_path() / "xsynth-preset-host-test"; std::error_code ec; fs::remove_all(root, ec); fs::create_directories(root / "Leads");
+  // Exhausting the bounded name search must not return the existing bare file.
+  { auto folder = root / "collision"; fs::create_directories(folder); std::ofstream(folder/"Same.XseDev") << "keep"; std::ofstream(folder/"Same 2.XseDev") << "keep too";
+    check(uniquePresetPath(folder, "Same", 2).empty(), "name exhaustion fails closed");
+    check(uniquePresetPath(folder, "Same", 3) == folder/"Same 3.XseDev", "unused suffix remains available");
+    fs::remove_all(folder, ec); }
   int sound = 7;           // the "synth": which sound is playing
-  bool rejectLoad = false;
+  bool rejectLoad = false, rejectRestore = false;
   int written = 0, settingsStored = 0, ids = 0, mutated = 0;
   std::vector<std::string> revealed;
   EditorHost<int> host; host.root = root;
   auto &h = host.hooks;
   h.capture = [&] { return sound; };
-  h.restore = [&](const int &s) { sound = s; return true; };
+  h.restore = [&](const int &s) { if (rejectRestore) return false; sound = s; return true; };
   h.load = [&](const Entry &e, const fs::path &p) { if (rejectLoad) return false; sound = e.source == Source::Factory ? 100 + e.factoryIndex : soundOf(p); return true; };
-  h.write = [&](const fs::path &p, const Meta &m) { auto bytes = presetFile(m, sound); std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size())); ++written; return true; };
+  h.write = [&](const fs::path &p, const Meta &m, bool replace) { if (!replace && fs::exists(p)) return false; auto bytes = presetFile(m, sound); std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size())); ++written; return true; };
   h.factory = [] {
     std::vector<Entry> out; const char *names[] = {"Acid Rain", "Bell Tower", "Cold Pad", "Dust Lead"};
     for (int i = 0; i < 4; ++i) { Entry e; e.source = Source::Factory; e.factoryIndex = i; e.meta.name = names[i]; e.meta.author = "Phaos"; e.meta.pack = "Xsynth 2000 Factory";
@@ -93,8 +98,10 @@ int main() {
   host.key(p, Key::Down); host.key(p, Key::Enter);
   check(host.browser.query.sort == Sort::Name, "SORT returns to name order");
   check(host.key(p, Key::Down) && sound == 102, "Down auditions the next row");
-  host.key(p, Key::Escape);
-  check(!host.isOpen() && sound == 7 && host.current == -1, "Escape cancels: previous sound and preset are back");
+  rejectRestore = true; host.key(p, Key::Escape);
+  check(host.isOpen() && sound == 102 && host.current == 2 && host.browser.selected == 2 && !host.browser.error.empty(), "failed CANCEL retains audition, selection and retry status");
+  rejectRestore = false; host.key(p, Key::Escape);
+  check(!host.isOpen() && sound == 7 && host.current == -1 && host.browser.error.empty(), "retry Escape cancels: previous sound and preset are back");
 
   // 2. KEEP by double-click; recent and settings are updated.
   host.openBrowser(); int stored = settingsStored;

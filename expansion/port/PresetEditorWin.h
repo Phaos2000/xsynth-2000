@@ -13,6 +13,7 @@
 #include "PresetEditorHost.h"
 #include "Theme.h"
 #include <fstream>
+#include <atomic>
 #include <sstream>
 #include <windows.h>
 #include <bcrypt.h>
@@ -92,15 +93,39 @@ inline bool writeSettings(const wchar_t *key, const std::string &json) {
 }
 
 // ---- Files ----
-// Writes `bytes` next to `path`, then swaps it in, so a crash never leaves half a preset.
-inline bool writeAtomic(const std::filesystem::path &path, const std::vector<uint8_t> &bytes) {
-  auto temp = path; temp += L".tmp";
-  {
-    std::ofstream out(temp, std::ios::binary | std::ios::trunc); if (!out) return false;
-    out.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size())); out.flush(); if (!out) { out.close(); DeleteFileW(temp.c_str()); return false; }
+// Write a uniquely owned temporary file next to the destination, then publish the
+// complete file in one operation. New files never replace an existing preset,
+// even when another plugin instance wins a race after name selection.
+inline bool writeAtomicBytes(const std::filesystem::path &path, const uint8_t *bytes, size_t size, bool replace) {
+  if (path.empty()) return false;
+  static std::atomic<uint64_t> sequence{0};
+  std::filesystem::path temp;
+  HANDLE out = INVALID_HANDLE_VALUE;
+  for (int attempt = 0; attempt < 16; ++attempt) {
+    temp = path;
+    temp += L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(sequence.fetch_add(1, std::memory_order_relaxed));
+    out = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out != INVALID_HANDLE_VALUE) break;
+    if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) return false;
   }
-  if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { DeleteFileW(temp.c_str()); return false; }
+  if (out == INVALID_HANDLE_VALUE) return false;
+  bool ok = true;
+  while (size && ok) {
+    const DWORD chunk = DWORD(std::min<size_t>(size, 1u << 20)); DWORD written = 0;
+    ok = WriteFile(out, bytes, chunk, &written, nullptr) && written == chunk;
+    if (ok) { bytes += written; size -= written; }
+  }
+  if (ok) ok = FlushFileBuffers(out) != 0;
+  if (!CloseHandle(out)) ok = false;
+  const DWORD flags = MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0);
+  if (!ok || !MoveFileExW(temp.c_str(), path.c_str(), flags)) { DeleteFileW(temp.c_str()); return false; }
   return true;
+}
+inline bool writeAtomic(const std::filesystem::path &path, const std::vector<uint8_t> &bytes, bool replace = true) {
+  return writeAtomicBytes(path, bytes.data(), bytes.size(), replace);
+}
+inline bool writeNewPreset(const std::filesystem::path &path, const uint8_t *bytes, size_t size) {
+  return writeAtomicBytes(path, bytes, size, false);
 }
 // Scan index lives in the library folder (only .XseDev files are presets).
 inline constexpr wchar_t IndexFile[] = L"xsynth-preset-index.json";

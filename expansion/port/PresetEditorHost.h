@@ -36,13 +36,15 @@ inline bool safeRelativeFolder(const std::string &rel) {
   return true;
 }
 // "<dir>/<stem>.XseDev", or "<stem> 2.XseDev", "<stem> 3.XseDev"... if taken.
-inline std::filesystem::path uniquePresetPath(const std::filesystem::path &dir, const std::string &stem) {
+inline std::filesystem::path uniquePresetPath(const std::filesystem::path &dir, const std::string &stem, int limit = 9999) {
   std::error_code ec;
-  for (int n = 1; n < 10000; ++n) {
+  for (int n = 1; n <= limit; ++n) {
     auto p = dir / std::filesystem::u8path(n == 1 ? stem + ".XseDev" : stem + " " + std::to_string(n) + ".XseDev");
-    if (!std::filesystem::exists(p, ec)) return p;
+    const bool exists = std::filesystem::exists(p, ec);
+    if (ec) return {}; // do not guess on a failed file check
+    if (!exists) return p;
   }
-  return dir / std::filesystem::u8path(stem + ".XseDev");
+  return {}; // all names taken; never fall back to a known existing file
 }
 
 // ---- The host ----
@@ -52,7 +54,7 @@ public:
     std::function<Snapshot()> capture;                              // the sound playing now
     std::function<bool(const Snapshot &)> restore;                  // put a captured sound back
     std::function<bool(const Entry &, const std::filesystem::path &)> load; // entry (+ absolute path for user files)
-    std::function<bool(const std::filesystem::path &, const Meta &)> write; // current sound + meta to this file
+    std::function<bool(const std::filesystem::path &, const Meta &, bool replace)> write; // explicit overwrite only
     std::function<std::vector<Entry>()> factory;                    // embedded factory (+ hidden Legacy) entries
     std::function<std::string()> newId, today;                      // UUID v4, "YYYY-MM-DD"
     std::function<void(const std::string &)> storeSettings;         // favourites/recent/author/folder JSON
@@ -98,23 +100,27 @@ public:
     menu.close(); reload();
     before = hooks.capture ? std::optional<Snapshot>(hooks.capture()) : std::nullopt;
     beforeId = currentEntry() ? currentEntry()->meta.id : std::string();
-    browser.selected = current; browser.keyboardFocus = {}; browser.refresh(lib); browser.reveal();
+    browser.selected = current; browser.keyboardFocus = {}; browser.error.clear(); browser.refresh(lib); browser.reveal();
     mode = Mode::Browser;
   }
   // KEEP: the auditioned sound stays.
-  void keep() { if (auto *e = currentEntry()) { lib.touch(e->meta.id); persist(); } before.reset(); mode = Mode::Closed; menu.close(); }
+  void keep() { if (auto *e = currentEntry()) { lib.touch(e->meta.id); persist(); } before.reset(); beforeId.clear(); browser.error.clear(); mode = Mode::Closed; menu.close(); }
   // CANCEL / Escape: the sound from before the browser opened comes back.
-  void cancel() {
-    if (before && hooks.restore) hooks.restore(*before);
+  bool cancel() {
+    if (before && (!hooks.restore || !hooks.restore(*before))) {
+      browser.error = "COULD NOT RESTORE - RETRY CANCEL";
+      return false; // retain the heard sound, selection and original snapshot
+    }
     current = beforeId.empty() ? -1 : lib.find(beforeId);
-    browser.selected = current; before.reset(); beforeId.clear(); mode = Mode::Closed; menu.close();
+    browser.error.clear(); browser.selected = current; before.reset(); beforeId.clear(); mode = Mode::Closed; menu.close();
+    return true;
   }
   bool audition(int entry) {
     auto failed = [&] { browser.selected = current; browser.reveal(); return false; };
     if (entry < 0 || entry >= int(lib.entries.size()) || !hooks.load) return failed();
     auto &e = lib.entries[size_t(entry)];
     if (!hooks.load(e, absolute(e))) return failed();
-    current = entry; browser.selected = entry; browser.reveal(); return true;
+    current = entry; browser.error.clear(); browser.selected = entry; browser.reveal(); return true;
   }
   // Header < > arrows: next/previous in the browser's current filter (wraps). Loads and keeps.
   // With nothing visible at all (no bank, no user presets) they walk the hidden Legacy pack in
@@ -262,12 +268,14 @@ private:
     auto rel = sheet.folder >= 0 && sheet.folder < int(sheet.folders.size()) ? sheet.folders[size_t(sheet.folder)] : std::string();
     if (!safeRelativeFolder(rel)) { sheet.error = "That folder is outside the preset folder."; return false; }
     std::filesystem::path path; auto *e = currentEntry();
-    std::filesystem::path replaced;
+    std::filesystem::path replaced; bool replace = false;
     if (sheet.canOverwrite && e && e->source == Source::User) {
       path = absolute(*e); auto stem = safeFileStem(sheet.meta.name);
       if (lower(path.stem().u8string()) != lower(stem)) { replaced = path; path = uniquePresetPath(path.parent_path(), stem); } // renamed: new file name
+      else replace = true; // overwrite only the exact existing preset the user elected to save
     } else { std::error_code ec; auto dir = root / std::filesystem::u8path(rel); std::filesystem::create_directories(dir, ec); path = uniquePresetPath(dir, safeFileStem(sheet.meta.name)); }
-    if (!hooks.write || !hooks.write(path, sheet.meta)) { sheet.error = "Could not write the preset file."; return false; }
+    if (path.empty()) { sheet.error = "No unused preset file name available."; return false; }
+    if (!hooks.write || !hooks.write(path, sheet.meta, replace)) { sheet.error = "Could not write the preset file."; return false; }
     if (!replaced.empty()) { std::error_code ec; std::filesystem::remove(replaced, ec); }
     if (!sheet.meta.author.empty() && sheet.meta.author != lib.author) lib.author = sheet.meta.author;
     std::string id = sheet.meta.id; reload(); current = lib.find(id);

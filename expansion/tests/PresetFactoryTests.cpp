@@ -90,6 +90,20 @@ int main() {
     check(seedWip(root, twoSlices, &safeFileStem) == 0 && !fs::exists(root / WipFolder / "Beta.XseDev"), "a deleted WIP preset is not brought back");
     auto three = buildBank({doc(a), doc(b), doc(c)}); auto threeSlices = parseBank(three.data(), three.size());
     check(seedWip(root, threeSlices, &safeFileStem) == 1 && fs::exists(root / WipFolder / "Alpha 2.XseDev"), "a new bank preset is added without overwriting an edited one");
+    auto alpha = root/WipFolder/"Alpha.XseDev";
+    auto original = fs::file_size(alpha);
+    // A missing marker must not recreate an already installed id at a new suffix.
+    fs::remove(root/WipFolder/WipSeededList, ec);
+    auto justA = buildBank({doc(a)}); auto aSlices = parseBank(justA.data(), justA.size());
+    check(seedWip(root, aSlices, &safeFileStem) == 0 && !fs::exists(root/WipFolder/"Alpha 3.XseDev"), "recover marker from already installed id");
+    Meta d = c; d.id = "00000000-0000-4000-8000-000000000004";
+    auto justD = buildBank({doc(d)}); auto dSlices = parseBank(justD.data(), justD.size());
+    check(seedWip(root, dSlices, &safeFileStem, &seedFile, 2) == 0 && fs::file_size(alpha) == original && seedIdAt(alpha, a.id), "WIP name exhaustion never overwrites");
+    auto fail = +[](const fs::path&, const uint8_t*, size_t) { return false; };
+    check(seedWip(root, dSlices, &safeFileStem, fail) == 0, "failed atomic publication leaves no seeded id");
+    check(seedWip(root, dSlices, &safeFileStem) == 1 && seedIdAt(root/WipFolder/"Alpha 3.XseDev",d.id), "failed publication can retry");
+    auto dbytes = doc(d);
+    check(!seedFile(alpha, dbytes.data(), dbytes.size()) && seedIdAt(alpha,a.id), "atomic seed publication cannot overwrite an existing file");
     fs::remove_all(root, ec);
   }
   if (failures) { std::cerr << failures << " factory check(s) failed\n"; return 1; }

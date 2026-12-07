@@ -26,7 +26,12 @@ int main() {
   auto dir = std::filesystem::temp_directory_path() / L"xsynth-preset-win-test"; std::error_code ec; std::filesystem::remove_all(dir, ec); std::filesystem::create_directories(dir);
   auto file = dir / L"Prëset.XseDev";
   check(win::writeAtomic(file, {1, 2, 3}) && std::filesystem::file_size(file) == 3 && win::writeAtomic(file, {9}) && std::filesystem::file_size(file) == 1, "atomic write and replace");
-  check(!std::filesystem::exists(dir / L"Prëset.XseDev.tmp"), "no temp file left behind");
+  check(!win::writeAtomic(file, {2, 3}, false) && std::filesystem::file_size(file) == 1, "new-file publication cannot overwrite a concurrent destination");
+  auto fresh = dir / L"new.XseDev";
+  check(win::writeAtomic(fresh, {4, 5}, false) && std::filesystem::file_size(fresh) == 2, "exclusive publication succeeds on an unused name");
+  std::filesystem::remove(fresh, ec);
+  size_t fileCount = 0; for (const auto &entry : std::filesystem::directory_iterator(dir)) { (void)entry; ++fileCount; }
+  check(fileCount == 1, "no staging file left behind after success or collision");
   ScanCache cache; CachedFile f; f.size = 3; f.mtime = 42; f.meta.name = "X"; cache["a.XseDev"] = f;
   win::writeIndex(dir, cache); auto back = win::readIndex(dir); check(back.size() == 1 && back["a.XseDev"].mtime == 42, "scan index round trip");
   check(win::recycle(file) && !std::filesystem::exists(file), "delete goes to the Recycle Bin");

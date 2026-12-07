@@ -20,6 +20,7 @@ struct BrowserState {
   int scroll = 0;          // first visible row
   int selected = -1;       // entry index (the preset currently heard)
   int tagPage = 0;         // which page of curated tags the strip shows
+  std::string error;       // transactional CANCEL failure; footer stays visible for retry
   std::vector<int> list;   // cached results(query); refresh() after any query change
   void refresh(const Library &lib) {
     list = lib.results(query);
@@ -158,7 +159,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
   } else p.text(InfoX, y + Row / 2, "No preset selected", Text11, false, c.dim, Align::Left);
   // Footer
   button(p, c, Mutate, "MUTATE...");
-  p.text(FooterHintX, FooterY + Button / 2, "Click to hear; right-click or Shift+F10 for actions. CANCEL restores the previous sound.", Text11, false, c.dim, Align::Left, ColumnBrowse - Pad - FooterHintX);
+  p.text(FooterHintX, FooterY + Button / 2, s.error.empty() ? "Click to hear; right-click or Shift+F10 for actions. CANCEL restores the previous sound." : s.error, Text11, false, s.error.empty() ? c.dim : c.star, Align::Left, ColumnBrowse - Pad - FooterHintX);
   button(p, c, Cancel, "CANCEL"); primaryButton(p, c, Keep, "KEEP");
   if (s.keyboardFocus.w && !s.searchFocused) { auto stops = browserStops(lib, s); if (std::any_of(stops.begin(), stops.end(), [&](Rect r) { return sameRect(r, s.keyboardFocus); })) focusOutline(p, c, s.keyboardFocus); }
 }

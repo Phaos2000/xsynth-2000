@@ -109,19 +109,66 @@ template <class P, size_t N> std::vector<Entry> legacyEntries(const P (&presets)
 inline constexpr bool FactoryBankIsWip = true;
 inline constexpr const char *WipFolder = "Factory (WIP)";
 inline constexpr const char *WipSeededList = "seeded-ids.txt"; // ids already copied once
-// Copies bank presets whose id was never copied before. A preset the user deleted or
-// renamed is not brought back. Returns how many files were written.
-inline int seedWip(const std::filesystem::path &root, const std::vector<BankSlice> &bank, std::string (*stem)(const std::string &)) {
+// Publish a complete copy without replacing an existing path. The portable
+// implementation stages in an exclusively created directory and links the
+// closed file; Windows production supplies its native atomic move equivalent.
+// Unsupported filesystem operations fail closed and leave the seed unmarked.
+using SeedWriter = bool (*)(const std::filesystem::path&, const uint8_t*, size_t);
+inline bool seedFile(const std::filesystem::path &path, const uint8_t *data, size_t size) {
   namespace fs = std::filesystem; std::error_code ec;
+  fs::path dir;
+  for (int n = 1; n <= 999; ++n) {
+    auto candidate = path; candidate += fs::u8path(".seed-stage-" + std::to_string(n));
+    if (fs::create_directory(candidate, ec)) { dir = std::move(candidate); break; }
+    if (ec) return false;
+  }
+  if (dir.empty()) return false;
+  auto temp = dir / "data"; bool ok = false;
+  {
+    std::ofstream out(temp, std::ios::binary);
+    if (out) { out.write(reinterpret_cast<const char *>(data), std::streamsize(size)); out.close(); ok = bool(out); }
+  }
+  if (ok) { fs::create_hard_link(temp, path, ec); ok = !ec; }
+  fs::remove_all(dir, ec); // only the staging directory we created
+  return ok;
+}
+inline bool seedIdAt(const std::filesystem::path &path, const std::string &id) {
+  namespace fs = std::filesystem; std::error_code ec;
+  if (!fs::is_regular_file(path, ec) || ec) return false;
+  auto size = fs::file_size(path, ec); if (ec) return false;
+  std::ifstream in(path, std::ios::binary); Meta m;
+  auto read = [&](uint64_t at, size_t n, uint8_t *dest) { in.clear(); in.seekg(std::streamoff(at)); return bool(in.read(reinterpret_cast<char *>(dest), std::streamsize(n))); };
+  return in && findMeta(size, read, m) && m.id == id;
+}
+// Copies bank presets whose id was never copied before. A preset the user deleted or
+// renamed is not brought back. Returns how many files were written. If writing the
+// marker failed after publishing, detect the already present id on a later startup
+// instead of seeding a duplicate under the next suffix.
+inline int seedWip(const std::filesystem::path &root, const std::vector<BankSlice> &bank, std::string (*stem)(const std::string &),
+                   SeedWriter write = &seedFile, int limit = 999) {
+  namespace fs = std::filesystem; std::error_code ec;
+  if (root.empty() || !write) return 0;
   auto dir = root / fs::u8path(WipFolder); fs::create_directories(dir, ec); if (ec) return 0;
-  std::set<std::string> seeded; { std::ifstream in(dir / WipSeededList); std::string line; while (std::getline(in, line)) if (!line.empty()) seeded.insert(line); }
+  auto list = dir / WipSeededList;
+  std::set<std::string> seeded; { std::ifstream in(list); std::string line; while (std::getline(in, line)) if (!line.empty()) seeded.insert(line); }
   int written = 0;
   for (auto &slice : bank) {
     Meta m; if (!peekMeta(slice.data, slice.size, m) || m.id.empty() || seeded.count(m.id)) continue;
-    auto base = stem(m.name); auto path = dir / fs::u8path(base + ".XseDev");
-    for (int n = 2; fs::exists(path, ec) && n < 1000; ++n) path = dir / fs::u8path(base + " " + std::to_string(n) + ".XseDev");
-    std::ofstream out(path, std::ios::binary); out.write(reinterpret_cast<const char *>(slice.data), std::streamsize(slice.size)); if (!out) continue;
-    std::ofstream(dir / WipSeededList, std::ios::app) << m.id << '\n'; seeded.insert(m.id); ++written;
+    auto base = stem(m.name); bool installed = false;
+    for (int n = 1; n <= limit; ++n) {
+      auto path = dir / fs::u8path(base + (n == 1 ? "" : " " + std::to_string(n)) + ".XseDev");
+      bool exists = fs::exists(path, ec); if (ec) break;
+      if (exists) {
+        if (seedIdAt(path, m.id)) { installed = true; break; } // recover a missing marker
+        continue;
+      }
+      if (write(path, slice.data, slice.size)) { ++written; installed = true; }
+      else if (seedIdAt(path, m.id)) installed = true; // another instance won this name
+      break; // if the write failed for another reason, do not guess or mark
+    }
+    if (!installed) continue;
+    std::ofstream marker(list, std::ios::app); marker << m.id << '\n'; marker.close();
+    seeded.insert(m.id); // avoid repeat attempts within this call, even if the marker failed
   }
   return written;
 }
