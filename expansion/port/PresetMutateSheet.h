@@ -181,8 +181,13 @@ inline void draw(Painter &p, const Palette &c, const State &s) {
 inline Outcome click(State &s, int x, int y, bool doubleClick = false) {
   using namespace layout; Outcome redraw{Outcome::Redraw};
   if (!MutSheet.contains(x, y)) return {};
+  const bool focusChanged = s.keyboardFocus.w || s.seedFocused;
+  const Outcome inactive = focusChanged ? redraw : Outcome{};
   s.keyboardFocus = {};
-  if (s.busy) return mutButton(MutGenerate).contains(x, y) ? Outcome{Outcome::Stop} : mutButton(MutCancel).contains(x, y) ? Outcome{Outcome::Cancel} : Outcome{};
+  if (s.busy) {
+    s.seedFocused = false;
+    return mutButton(MutGenerate).contains(x, y) ? Outcome{Outcome::Stop} : mutButton(MutCancel).contains(x, y) ? Outcome{Outcome::Cancel} : inactive;
+  }
   s.seedFocused = MutSeed.contains(x, y);
   if (s.seedFocused) return redraw;
   for (int i = 0; i < 4; ++i) if (mutMode(i).contains(x, y)) { s.mode = Mode(i); return redraw; }
@@ -201,12 +206,12 @@ inline Outcome click(State &s, int x, int y, bool doubleClick = false) {
   if (MutNote.contains(x, y)) { s.render = (s.render + 1) % 5; return redraw; }
   if (MutHold.contains(x, y)) { s.hold = (s.hold + 1) % 3; return redraw; }
   for (int i = 0; i < CandidateCount; ++i) if (mutTile(i).contains(x, y)) {
-    if (i >= int(s.tiles.size())) return {};
+    if (i >= int(s.tiles.size())) return inactive;
     s.selected = i; return {doubleClick ? Outcome::Keep : Outcome::Audition, i};
   }
   if (mutButton(MutGenerate).contains(x, y)) return {Outcome::Generate};
-  if (mutButton(MutUndo).contains(x, y)) return s.generations > 1 ? Outcome{Outcome::Undo} : Outcome{};
-  if (mutButton(MutKeepButton).contains(x, y)) return s.selected >= 0 ? Outcome{Outcome::Keep, s.selected} : Outcome{};
+  if (mutButton(MutUndo).contains(x, y)) return s.generations > 1 ? Outcome{Outcome::Undo} : inactive;
+  if (mutButton(MutKeepButton).contains(x, y)) return s.selected >= 0 ? Outcome{Outcome::Keep, s.selected} : inactive;
   if (mutButton(MutCancel).contains(x, y)) return {Outcome::Cancel};
   return redraw;
 }

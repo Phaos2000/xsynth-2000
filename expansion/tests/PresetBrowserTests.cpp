@@ -116,6 +116,12 @@ int main() {
     check(browserKey(kb, lib, Key::Enter).kind == BrowserOutcome::SortMenu, "Enter opens focused SORT menu");
     kb.keyboardFocus = {};
     check(browserKey(kb, lib, Key::Enter).kind == BrowserOutcome::Keep, "Enter keeps by default without an explicit control focus");
+    browserKey(kb, lib, Key::Tab);
+    check(kb.searchFocused && browserClick(kb, lib, ContentLeft + 1, FooterY + 1).kind == BrowserOutcome::Redraw &&
+      !kb.searchFocused && !kb.keyboardFocus.w, "blank click clears search focus and requests repaint");
+    check(browserClick(kb, lib, ContentLeft + 1, FooterY + 1).kind == BrowserOutcome::None, "unfocused blank click needs no repaint");
+    kb.keyboardFocus = SortButton;
+    check(browserClick(kb, lib, ContentLeft + 1, FooterY + 1).kind == BrowserOutcome::Redraw && !kb.keyboardFocus.w, "blank click clears keyboard outline and requests repaint");
 
   }
 

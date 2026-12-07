@@ -168,6 +168,7 @@ struct BrowserOutcome { enum Kind { None, Redraw, Load, Cancel, Keep, Import, Fo
 
 inline BrowserOutcome browserClick(BrowserState &s, Library &lib, int x, int y, bool doubleClick = false) {
   using namespace layout; BrowserOutcome redraw{BrowserOutcome::Redraw};
+  bool focusChanged = s.keyboardFocus.w || s.searchFocused;
   s.keyboardFocus = {}; s.searchFocused = Search.contains(x, y);
   if (s.searchFocused) return redraw;
   for (int i = 0; i < 3; ++i) if (scope(i).contains(x, y)) { s.query.scope = Scope(i); s.refresh(lib); return redraw; }
@@ -206,7 +207,7 @@ inline BrowserOutcome browserClick(BrowserState &s, Library &lib, int x, int y, 
     }
   }
   if (InfoStar.contains(x, y) && s.selected >= 0) { auto &e = lib.entries[size_t(s.selected)]; lib.setFavourite(e, !lib.isFavourite(e)); s.refresh(lib); return {BrowserOutcome::FavouriteChanged, s.selected}; }
-  return {};
+  return focusChanged ? redraw : BrowserOutcome{};
 }
 // A row menu targets the clicked entry without changing the preset being heard.
 inline BrowserOutcome browserRightClick(const BrowserState &s, int x, int y) {

@@ -91,6 +91,13 @@ int main() {
     check(ms::key(kb, Key::Enter).kind == ms::Outcome::Stop, "Enter can stop the busy operation");
     kb.keyboardFocus = mutButton(MutUndo);
     check(ms::key(kb, Key::Enter).kind == ms::Outcome::Redraw, "Stale disabled focus cannot trigger a default action");
+    kb.busy = false; kb.seedFocused = true;
+    check(ms::click(kb, mutTile(0).x + 4, mutTile(0).y + 4).kind == ms::Outcome::Redraw && !kb.seedFocused, "empty tile clears seed caret and repaints");
+    kb.keyboardFocus = MutStrength;
+    check(ms::click(kb, mutButton(MutUndo).x + 4, mutButton(MutUndo).y + 4).kind == ms::Outcome::Redraw && !kb.keyboardFocus.w, "disabled button clears focus outline and repaints");
+    check(ms::click(kb, mutButton(MutUndo).x + 4, mutButton(MutUndo).y + 4).kind == ms::Outcome::None, "disabled button with no focus remains a no-op");
+    kb.busy = true; kb.keyboardFocus = mutButton(MutGenerate);
+    check(ms::click(kb, mutTile(0).x + 4, mutTile(0).y + 4).kind == ms::Outcome::Redraw && !kb.keyboardFocus.w, "busy inactive target clears focus and repaints");
 
   }
   if (failures) { std::cerr << failures << " mutate sheet check(s) failed\n"; return 1; }
