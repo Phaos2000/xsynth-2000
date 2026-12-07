@@ -274,8 +274,8 @@ public:
       while(eventReady && (n==0 || event.sampleOffset<start+n || start+n>=data.numSamples)) {
         if(inCount<int(arpIn.size())){
           const int off=std::clamp(int(event.sampleOffset)-start,0,std::max(0,n-1));
-          if(event.type==Event::kNoteOnEvent&&event.noteOn.pitch>=0&&event.noteOn.pitch<128)arpIn[inCount++]={off,uint8_t(event.noteOn.pitch),event.noteOn.velocity>0,event.noteOn.velocity,event.noteOn.noteId};
-          else if(event.type==Event::kNoteOffEvent&&event.noteOff.pitch>=0&&event.noteOff.pitch<128)arpIn[inCount++]={off,uint8_t(event.noteOff.pitch),false,0.f,event.noteOff.noteId};
+          if(event.type==Event::kNoteOnEvent&&event.noteOn.pitch>=0&&event.noteOn.pitch<128)arpIn[inCount++]={off,uint8_t(event.noteOn.pitch),event.noteOn.velocity>0,event.noteOn.velocity,event.noteOn.noteId,xs::arp::Input::Note,uint8_t(event.noteOn.channel)};
+          else if(event.type==Event::kNoteOffEvent&&event.noteOff.pitch>=0&&event.noteOff.pitch<128)arpIn[inCount++]={off,uint8_t(event.noteOff.pitch),false,0.f,event.noteOff.noteId,xs::arp::Input::Note,uint8_t(event.noteOff.channel)};
         }
         ++eventIndex;
         eventReady=eventIndex<eventCount && data.inputEvents->getEvent(eventIndex,event)==kResultOk;
@@ -292,7 +292,7 @@ public:
           case xs::arp::Out::NoteOn:
             if(morph.isActive()){morphNoise=morphNoise*1664525u+1013904223u;morph.noteOn(o.value,o.pitch,(morphNoise>>8)/16777216.);}
             engine.note(o.pitch,true,o.value,o.noteId);break;
-          case xs::arp::Out::NoteOff:engine.note(o.pitch,false,0,o.noteId);break;
+          case xs::arp::Out::NoteOff:engine.note(o.pitch,false,0,o.noteId,(o.flags&xs::arp::Out::KeepPitch)!=0);break;
           case xs::arp::Out::ModA:engine.setArpMods(o.value,engine.arpMod(1));break;
           case xs::arp::Out::ModB:engine.setArpMods(engine.arpMod(0),o.value);break;
           case xs::arp::Out::ToDirect:if((engine.state[xs::Sustain]>=.5)!=sustainRouter.physical)engine.set(xs::Sustain,sustainRouter.physical?1.:0.);break;

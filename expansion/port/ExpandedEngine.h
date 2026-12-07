@@ -1453,14 +1453,14 @@ public:
     if(changedTempo){lfoTick=0;updateLfoFeatures();}
     if(state[LfoClock]>=.5 && !tempoValid)lfoIncrement=lfoIncrementStep=0;
   }
-  void note(int n,bool down,float velocity=1,int id=-1) {
+  void note(int n,bool down,float velocity=1,int id=-1,bool keepPitch=false) {
     if(n<21 || n>96)return;
     if(down&&lfoFeaturesActive)for(auto &r:lfoMotionState){r.age=0;r.beatAge=0;r.onset=true;}
-    unshareNotes();LegacyEngine::note(n,down);
+    unshareNotes();LegacyEngine::note(n,down||keepPitch);
     if(changed)prepare();
-    if(!down&&topologyTailRemaining)for(auto&v:topologyVoices)if(v.active&&v.note==n&&(id<0||v.noteId==id)){v.keyDown=false;if(!sustainDown&&!v.pedalLatched)release(v);}
+    if(!down&&topologyTailRemaining&&(!keepPitch||voiceMode==2))for(auto&v:topologyVoices)if(v.active&&v.note==n&&(id<0||v.noteId==id)){v.keyDown=false;if(!sustainDown&&!v.pedalLatched)release(v);}
     if(groupLive){groupNote(n,down,velocity,id);return;}
-    bool wasHeld=key!=0; held[n]=down; velocities[n]=std::clamp(velocity,0.f,1.f);
+    bool wasHeld=key!=0; if(keepPitch&&!down&&voiceMode!=2)return; held[n]=down||keepPitch; if(down||!keepPitch)velocities[n]=std::clamp(velocity,0.f,1.f);
     if(voiceMode==2) {
       if(down) {
         Voice *chosen=nullptr;

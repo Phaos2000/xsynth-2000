@@ -317,6 +317,18 @@ int main() {
     for(size_t i=1;i<input.size();++i)CHECK(input[i-1].offset<input[i].offset || (input[i-1].offset==input[i].offset && input[i-1].noteId<input[i].noteId),"unstable input sort");
   }
 
+  { // Bounded host identity ledger never sounds an untrackable key; panic releases all accepted keys.
+    Engine e;std::array<Input,MaxPhysicalKeys+1> in{};
+    for(int i=0;i<int(in.size());++i)in[i]={0,60,true,1.f,i};
+    std::array<Out,MinOutCapacity> out{};
+    const int n=e.process({120,true,0,true,48000},1,in.data(),in.size(),out.data(),out.size());
+    int on=0;for(int i=0;i<n;++i)on+=out[i].kind==Out::NoteOn;
+    CHECK(on==MaxPhysicalKeys&&e.dropped()==1,"host identity capacity must refuse untrackable notes");
+    e.panic();const int m=e.process({120,true,1./24000,true,48000},1,nullptr,0,out.data(),out.size());
+    int off=0;for(int i=0;i<m;++i)off+=out[i].kind==Out::NoteOff;
+    CHECK(off==on,"panic did not release every accepted identity");
+  }
+
   // ===== rev 3 additions: accent, slide, nudge, scale lock, ratchets 8, slots, play settings, rest advance
   { // accent: louder and flagged
     Host h; h.e.settings.state = State::On; h.e.pattern = plain(2); h.e.pattern.steps[0].accent = true; h.e.pattern.steps[0].vel = 64; h.e.pattern.steps[1].vel = 64;

@@ -43,12 +43,14 @@ static std::vector<Event> replay(int hostBlock,int enableAt){
 // owned by the direct engine, and newly direct MIDI must inherit the held pedal.
 namespace xs {struct StealProbe {
   static int gates(const Engine&e,int pitch){int count=0;for(const auto&v:e.pool)count+=v.active&&v.gate&&v.note==pitch;return count;}
+  static int idGates(const Engine&e,int pitch,int id){int count=0;for(const auto&v:e.pool)count+=v.active&&v.gate&&v.note==pitch&&v.noteId==id;return count;}
+  static int key(const Engine&e){return e.key;}
 };}
 struct PedalHost {
   std::unique_ptr<xs::Engine> synth=std::make_unique<xs::Engine>();
   ar::Engine arp;ar::SustainRouter router;int sample=0;
-  explicit PedalHost(){
-    synth->set(VoiceMode,1);synth->set(Voices,1);synth->set(Unison,0);synth->reset(48000);synth->next();
+  explicit PedalHost(bool poly=true){
+    synth->set(VoiceMode,poly?1.:0.);if(poly)synth->set(Voices,1);synth->set(Unison,0);synth->reset(48000);synth->next();
     for(auto&step:arp.pattern.steps)step.note=12;
     arp.settings.collectMs=0;
   }
@@ -72,7 +74,7 @@ struct PedalHost {
     for(int k=0;k<count;++k){
       const auto&e=out[k];
       if(e.kind==ar::Out::ToDirect&&!old)synth->set(Sustain,router.physical?1.:0.);
-      if(e.kind==ar::Out::NoteOn||e.kind==ar::Out::NoteOff)synth->note(e.pitch,e.kind==ar::Out::NoteOn,e.value,e.noteId);
+      if(e.kind==ar::Out::NoteOn||e.kind==ar::Out::NoteOff)synth->note(e.pitch,e.kind==ar::Out::NoteOn,e.value,e.noteId,(e.flags&ar::Out::KeepPitch)!=0);
     }
     synth->next();++sample;
   }
@@ -118,6 +120,48 @@ static void pedalTransition(){
     check(h.synth->state[Sustain]==0&&h.gates(60)==0,"old reverse route must reproduce lost held pedal");
   }
 }
+static ar::Input key(bool down,int id,int channel=0){return {0,60,down,down?1.f:0.f,id,ar::Input::Note,uint8_t(channel)};}
+static void noteIdentity(){
+  // Original failure: re-created voice had -1, but the real host release is 1234.
+  {
+    PedalHost h;h.synth->note(60,true,1.f,-1);h.synth->note(60,false,0.f,1234);
+    check(h.gates(60)==1,"old missing host-ID fixture no longer reproduces stuck gate");
+  }
+  for(bool pedal:{false,true}){
+    PedalHost h;auto down=key(true,1234,3),up=key(false,1234,3);
+    h.run(ar::State::On,pedal,&down);h.run(ar::State::Off,pedal);
+    check(StealProbe::idGates(*h.synth,60,1234)==1,"mode-off failed to replay original positive host ID");
+    h.run(ar::State::Off,pedal,&up);
+    check(h.gates(60)==(pedal?1:0),"positive note-ID release failed after mode switch");
+    h.run(ar::State::Off,false);check(h.gates(60)==0,"positive note-ID pedal release left stuck gate");
+  }
+  for(bool pedal:{false,true}){
+    PedalHost h;auto a=key(true,11,2),b=key(true,12,2),au=key(false,11,2),bu=key(false,12,2);
+    h.run(ar::State::On,pedal,&a);h.run(ar::State::On,pedal,&b);
+    check(h.arp.heldCount()==1,"overlapping same-pitch identities duplicated the ARP pitch pool");
+    h.run(ar::State::Off,pedal);
+    check(StealProbe::idGates(*h.synth,60,11)==1&&StealProbe::idGates(*h.synth,60,12)==1,"both overlapping IDs not replayed");
+    h.run(ar::State::Off,pedal,&au);
+    check(h.gates(60)==(pedal?2:1)&&StealProbe::idGates(*h.synth,60,12)==1,"first overlapping ID killed second");
+    h.run(ar::State::Off,pedal,&bu);h.run(ar::State::Off,false);
+    check(h.gates(60)==0,"both overlapping IDs not released");
+  }
+  for(int id:{77,-1}){
+    PedalHost h;auto a=key(true,id,1),b=key(true,id,9),au=key(false,id,1),bu=key(false,id,9);
+    h.run(ar::State::On,false,&a);h.run(ar::State::On,false,&b);h.run(ar::State::Off,false);
+    check(h.gates(60)==2,"channel-distinct identities not replayed");
+    h.run(ar::State::Off,false,&au);check(h.gates(60)==1,"release crossed MIDI channels");
+    h.run(ar::State::Off,false,&bu);check(h.gates(60)==0,"channel-distinct identities not released");
+  }
+  { // Original legacy/mono engine is pitch-based; releasing one ID must keep the other pitch playing.
+    PedalHost h(false);auto a=key(true,7),b=key(true,8),au=key(false,7),bu=key(false,8);
+    check(h.synth->usingLegacy(),"legacy fixture did not use legacy engine");
+    h.run(ar::State::On,false,&a);h.run(ar::State::On,false,&b);h.run(ar::State::Off,false);
+    check(StealProbe::key(*h.synth)==60,"legacy missed held identity replay");
+    h.run(ar::State::Off,false,&au);check(StealProbe::key(*h.synth)==60,"legacy dropped overlapping pitch");
+    h.run(ar::State::Off,false,&bu);check(StealProbe::key(*h.synth)==0,"legacy pitch remained held");
+  }
+}
 int main(){try{
   check(ar::chunkSamples<Lane>(nullptr,0,0,512)==64,"normal chunk changed");
   check(ar::chunkSamples<Lane>(nullptr,0,0,17)==17,"short block changed");
@@ -137,7 +181,7 @@ int main(){try{
     check(ref==expected,"note leaked through muted ARP or was delayed at a boundary");
     for(int block:{7,17,64,127,256})check(replay(block,offset)==ref,"automation timing depended on host block size");
   }
-  pedalTransition();
+  pedalTransition();noteIdentity();
   std::cout<<"PASS ARP scheduler "<<checks<<" checks; exact on/off/panic at samples 101/137/138, block sizes 1,7,17,64,127,256\n";
   return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -30,6 +30,7 @@ template<class It,class Before> inline void stableSort(It first,It last,Before b
 }
 
 inline constexpr int MaxSteps = 32, MaxHeld = 16, MaxPool = 32, MaxSeq = 256, MaxPending = 512;   // MaxPool: held keys after chord mode
+inline constexpr int MaxPhysicalKeys = 256; // bounded host identities, independent from the distinct-pitch ARP pool
 inline constexpr int UserChords = chords::UserSlots;
 inline constexpr int MinPitch = 21, MaxPitch = 96;   // ExpandedEngine::note() range
 
@@ -138,13 +139,14 @@ struct Clock {
 };
 struct Input {
   enum Kind : uint8_t { Note, Sustain };
-  int offset; uint8_t pitch; bool down; float velocity; int32_t noteId = -1; Kind kind = Note;   // Sustain: down = pedal
+  int offset; uint8_t pitch; bool down; float velocity; int32_t noteId = -1; Kind kind = Note; uint8_t channel = 0; // Sustain: down = pedal
 };
 struct Out {
   enum Kind : uint8_t { NoteOff, NoteOn, ModA, ModB, ToDirect }; // pedal transfer barrier, before direct MIDI
-  enum Flag : uint8_t { Accent = 1, Glide = 2 };
+  enum Flag : uint8_t { Accent = 1, Glide = 2, KeepPitch = 4 }; // direct off: another key of this pitch remains held
   int offset; Kind kind; uint8_t pitch; float value; int32_t noteId = -1;   // value: velocity 0..1 or mod -1..1
-  uint8_t flags = 0;                                                       // NoteOn: Accent, Glide (play legato)
+  uint8_t flags = 0; // NoteOn: Accent, Glide; direct NoteOff: KeepPitch
+  uint8_t channel = 0; // original channel for direct notes
 };
 // Largest block the caller should hand in so the output never overflows: run in chunks of <= 64 samples
 // and give out[] at least MinOutCapacity entries.
@@ -255,11 +257,14 @@ class Engine {
   struct Pending { double t; uint8_t pitch; bool on; float vel; uint8_t flags = 0; };
   std::array<Held, MaxHeld> held{}; int nHeld = 0; uint32_t serial = 0;
   std::array<uint8_t, 128> physical{}; std::array<float, 128> physVel{}; std::array<uint32_t, 128> physOrder{};
+  struct PhysicalKey { uint8_t pitch,channel; int32_t hostId,voiceId; float vel; uint32_t order; bool passed=false; };
+  std::array<PhysicalKey,MaxPhysicalKeys> keys{}; int keyCount=0;
+  int32_t nextVoiceId=std::numeric_limits<int32_t>::max();
   int nPhysical = 0; bool sustain = false;
   std::array<uint8_t, MaxSeq> seq{}; std::array<float, MaxSeq> seqVel{}; int nSeq = 0; bool dirty = true;
   std::array<uint8_t, MaxPool> sorted{}; std::array<float, MaxPool> sortedVel{}; int nSorted = 0, passes = 1;
   std::array<Pending, MaxPending> pend{}; int nPend = 0;
-  std::array<uint8_t, 128> sound{}, pass{}; int soundTotal = 0;
+  std::array<uint8_t, 128> sound{}; std::array<uint16_t,128> pass{}; int soundTotal = 0;
   std::array<uint8_t, MaxPool> tied{}; int nTied = 0; bool tieCarry = false;
   double pos = 0, expected = 0, pps = 1e-5, L = .25, anchor = 0, override = -1, beatsPerBar = 4, barPpq = 0;
   bool barKnown = false; double bpmNow = 120; int prevN = 0;
@@ -287,11 +292,11 @@ class Engine {
   double stepTime(int64_t g) const { return g == nextG && override >= 0 ? override : nominal(g) + nudgeOf(g); }
 
   // ---- output (bounded, allocation-free)
-  bool emit(int off, Out::Kind k, uint8_t p, float v, int32_t id = -1, uint8_t flags = 0) {
+  bool emit(int off, Out::Kind k, uint8_t p, float v, int32_t id = -1, uint8_t flags = 0, uint8_t channel=0) {
     // keep room for the note-offs of everything that sounds, so a full buffer never strands a note
     const int need = k == Out::NoteOn ? 2 + soundTotal : 1;
     if(oc + need > ocap) { ++droppedEvents; return false; }
-    o[oc++] = {off, k, p, v, id, flags}; return true;
+    o[oc++] = {off, k, p, v, id, flags, channel}; return true;
   }
   void finish() {
     // insertion sort: offsets ascending, note-offs first at equal offsets, otherwise stable
@@ -318,7 +323,13 @@ class Engine {
     slots[curSlot] = pattern; curSlot = queuedSlot; queuedSlot = -1; slotNow = false;
     pattern = slots[curSlot]; applyPlay(); dirty = true;
   }
-  void releasePass(int off) { for(int p = 0; p < 128; ++p) while(pass[p]) { emit(off, Out::NoteOff, uint8_t(p), 0); --pass[p]; } }
+  void directOn(PhysicalKey &k,int off){if(emit(off,Out::NoteOn,k.pitch,k.vel,k.voiceId,0,k.channel)){k.passed=true;++pass[k.pitch];}}
+  void directOff(PhysicalKey &k,int off){
+    if(!k.passed)return;
+    if(pass[k.pitch])--pass[k.pitch];
+    emit(off,Out::NoteOff,k.pitch,0,k.voiceId,pass[k.pitch]?Out::KeepPitch:0,k.channel);k.passed=false;
+  }
+  void releasePass(int off) {for(int p=0;p<128;++p)for(int i=0;i<keyCount;++i)if(keys[i].pitch==p)directOff(keys[i],off);}
   void mods(int off, float a, float b) {
     if(!modSent || a != lastModA) { if(emit(off, Out::ModA, 0, a)) lastModA = a; }
     if(!modSent || b != lastModB) { if(emit(off, Out::ModB, 0, b)) lastModB = b; }
@@ -326,7 +337,7 @@ class Engine {
   }
   void doPanic() {
     panicRequest = false; releaseAll(0); releasePass(0); mods(0, 0, 0);
-    nHeld = 0; physical.fill(0); nPhysical = 0; sustain = false; run = false; dirty = true;
+    nHeld = 0; physical.fill(0); keyCount=0;pass.fill(0); nPhysical = 0; sustain = false; run = false; dirty = true;
   }
 
   // ---- clock
@@ -396,7 +407,7 @@ class Engine {
       releaseAll(0); mods(0, 0, 0); run = false;
       rebuildHeldFromPhysical();
       emit(0, Out::ToDirect, 0, 0); // generated offs precede this; direct notes follow
-      for(int p = 0; p < 128; ++p) if(physical[p] && emit(0, Out::NoteOn, uint8_t(p), physVel[p])) ++pass[p];
+      for(int p=0;p<128;++p)for(int i=0;i<keyCount;++i)if(keys[i].pitch==p)directOn(keys[i],0);
     } else if(prevState == State::Latch && s == State::On) {   // latched notes that are no longer down go away
       rebuildHeldFromPhysical(); if(!nHeld) stop();
     }
@@ -434,27 +445,57 @@ class Engine {
     if(nHeld < MaxHeld) for(int q = 0; q < 128 && nHeld < MaxHeld; ++q)
       if(physical[q]) { bool in = false; for(int i = 0; i < nHeld; ++i) in |= held[i].pitch == q; if(!in) addHeld(uint8_t(q), physVel[q], physOrder[q]); }
   }
+  // Match the original VST identity (pitch/channel/id); use a positive internal
+  // voice ID for unavailable or simultaneously colliding IDs. This avoids the
+  // synth's -1 wildcard from releasing another channel's same-pitch voice.
+  int32_t voiceId(const Input &k){
+    for(int i=0;i<keyCount;++i)if(keys[i].pitch==k.pitch&&keys[i].channel==k.channel&&keys[i].hostId==k.noteId)return keys[i].voiceId;
+    auto used=[&](int32_t id){for(int i=0;i<keyCount;++i)if(keys[i].pitch==k.pitch&&keys[i].voiceId==id)return true;return false;};
+    if(k.noteId>=0&&!used(k.noteId))return k.noteId;
+    for(;;){
+      const int32_t candidate=nextVoiceId;nextVoiceId=nextVoiceId>0?nextVoiceId-1:std::numeric_limits<int32_t>::max();
+      if(!used(candidate))return candidate;
+    }
+  }
   void input(const Input &k, int off) {
     if(k.kind == Input::Sustain) { sustainPedal(k.down, off); return; }
-    if(k.down) { if(!physical[k.pitch]) ++nPhysical; physical[k.pitch] = 1; physVel[k.pitch] = k.velocity; physOrder[k.pitch] = serial++; }
-    else if(physical[k.pitch]) { physical[k.pitch] = 0; --nPhysical; }
-    if(settings.state == State::Off) {   // pass-through, keeping count so the arp can end these notes later
-      if(k.down) { if(emit(off, Out::NoteOn, k.pitch, k.velocity, k.noteId)) ++pass[k.pitch]; }
-      else if(pass[k.pitch]) { emit(off, Out::NoteOff, k.pitch, 0, k.noteId); --pass[k.pitch]; }
-      else emit(off, Out::NoteOff, k.pitch, 0, k.noteId);
-      if(k.down) addHeld(k.pitch, k.velocity, physOrder[k.pitch]); else removeHeld(k.pitch);
+    if(k.pitch>=128)return;
+    const bool firstPhysical=nPhysical==0;
+    if(k.down){
+      if(keyCount==MaxPhysicalKeys){++droppedEvents;return;} // never pass an untrackable note
+      auto &key=keys[keyCount];key={k.pitch,k.channel,k.noteId,voiceId(k),k.velocity,serial++,false};++keyCount;
+      if(!physical[k.pitch])++nPhysical;
+      physical[k.pitch]=1;physVel[k.pitch]=k.velocity;physOrder[k.pitch]=key.order;
+      if(settings.state==State::Off)directOn(key,off);
+    }else{
+      bool matched=false;
+      for(int i=0;i<keyCount;){
+        auto &key=keys[i];
+        if(key.pitch==k.pitch&&key.channel==k.channel&&(k.noteId<0||key.hostId==k.noteId)){
+          if(settings.state==State::Off)directOff(key,off);matched=true;
+          for(int j=i+1;j<keyCount;++j)keys[j-1]=keys[j];
+          --keyCount;
+        }else ++i;
+      }
+      if(!matched)return; // stale/mismatched release cannot kill another channel or identity
+      bool remains=false;
+      for(int i=keyCount-1;i>=0;--i)if(keys[i].pitch==k.pitch){physVel[k.pitch]=keys[i].vel;physOrder[k.pitch]=keys[i].order;remains=true;break;}
+      if(!remains&&physical[k.pitch]){physical[k.pitch]=0;--nPhysical;}
+    }
+    if(settings.state==State::Off){
+      if(physical[k.pitch])addHeld(k.pitch,physVel[k.pitch],physOrder[k.pitch]);else removeHeld(k.pitch);
       return;
     }
     const bool latch = settings.state == State::Latch;
     const bool wasRunning = nHeld > 0;
     if(k.down) {
-      const bool fresh = latch && nPhysical == 1 && nHeld;   // first key after all were up replaces the latched chord
+      const bool fresh = latch && firstPhysical && nHeld;   // first key after all were up replaces the latched chord
       if(fresh) { nHeld = 0; dirty = true; }
       addHeld(k.pitch, k.velocity, physOrder[k.pitch]);
       if(!wasRunning || fresh) { if(fresh) releaseAll(off); begin(off); }
       else collect(off);
     } else if(!latch && !sustain) {
-      removeHeld(k.pitch);
+      if(physical[k.pitch])addHeld(k.pitch,physVel[k.pitch],physOrder[k.pitch]);else removeHeld(k.pitch);
       if(nHeld == 0) stop();
     }
   }
