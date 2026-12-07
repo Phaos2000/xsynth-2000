@@ -100,7 +100,8 @@ public:
   uint32 PLUGIN_API getLatencySamples() override {return uint32(protection.latency);}
   uint32 PLUGIN_API getProcessContextRequirements() override {
     return IProcessContextRequirements::kNeedTempo | IProcessContextRequirements::kNeedProjectTimeMusic |
-           IProcessContextRequirements::kNeedTransportState;
+           IProcessContextRequirements::kNeedTransportState | IProcessContextRequirements::kNeedBarPositionMusic |
+           IProcessContextRequirements::kNeedTimeSignature;
   }
   static FUnknown *create(void *) { return static_cast<IAudioProcessor *>(new Processor); }
   tresult PLUGIN_API initialize(FUnknown *c) override {
@@ -204,13 +205,13 @@ public:
       else if(restoredAssets)engine.setMatrixTargets(restoredAssets->matrixTargets);
       stateGeneration=restored.generation;numericChanged=true;
     }
-    xs::arp::Clock arpClock;arpClock.sampleRate=processSetup.sampleRate>0?processSetup.sampleRate:44100;
+    xs::arp::Clock arpClock;arpClock.sigValid=false;arpClock.sampleRate=processSetup.sampleRate>0?processSetup.sampleRate:44100;
     if(data.processContext) {
       const auto &c=*data.processContext;
       arpClock.bpm=(c.state&ProcessContext::kTempoValid)?c.tempo:0;arpClock.playing=(c.state&ProcessContext::kPlaying)!=0;
       arpClock.ppq=c.projectTimeMusic;arpClock.ppqValid=(c.state&ProcessContext::kProjectTimeMusicValid)!=0;
       arpClock.barPpq=c.barPositionMusic;arpClock.barValid=(c.state&ProcessContext::kBarPositionValid)!=0;
-      if(c.state&ProcessContext::kTimeSigValid){arpClock.sigNum=c.timeSigNumerator;arpClock.sigDen=c.timeSigDenominator;}
+      if(c.state&ProcessContext::kTimeSigValid){arpClock.sigNum=c.timeSigNumerator;arpClock.sigDen=c.timeSigDenominator;arpClock.sigValid=true;}
       bool playing=(c.state&ProcessContext::kPlaying)!=0;
       if(wasPlaying && !playing){engine.allOff();if(xs::discrete(xs::ArpState,engine.state[xs::ArpState])==0)sustainRouter.reset();numericChanged=true;}
       wasPlaying=playing;
@@ -281,8 +282,7 @@ public:
         eventReady=eventIndex<eventCount && data.inputEvents->getEvent(eventIndex,event)==kResultOk;
       }
       xs::arp::stableSort(arpIn.begin(),arpIn.begin()+inCount,[](const xs::arp::Input&a,const xs::arp::Input&b){return a.offset<b.offset;});
-      xs::arp::Clock c=arpClock;if(c.ppqValid&&c.bpm>0)c.ppq+=start*c.bpm/(60*c.sampleRate);
-      if(start>0)c.valid=arpClock.valid;
+      xs::arp::Clock c=xs::arp::offsetClock(arpClock,start,arp.settings.freeBpm);
       arpOutCount=arp.process(c,n,arpIn.data(),inCount,arpOut.data(),int(arpOut.size()));arpOutNext=0;arpChunkStart=start;arpChunkEnd=start+n;
     };
     auto applyArp=[&](int sample) {

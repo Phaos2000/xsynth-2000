@@ -135,8 +135,17 @@ struct Clock {
   double bpm = 0; bool playing = false; double ppq = 0; bool ppqValid = false; double sampleRate = 48000;
   bool valid = true;               // false: the host sent no process context this block (keep extrapolating)
   double barPpq = 0; bool barValid = false;   // ProcessContext::barPositionMusic
-  int sigNum = 4, sigDen = 4;      // time signature
+  int sigNum = 4, sigDen = 4; bool sigValid = true; // time signature; false keeps last valid meter
 };
+inline double effectiveBpm(double bpm,double fallback) {
+  if(std::isfinite(bpm)&&bpm>0)return bpm;
+  return std::isfinite(fallback)&&fallback>0?fallback:120.;
+}
+// Host PPQ is reported for the block start, not each internal chunk.
+inline Clock offsetClock(Clock c,int offset,double fallback){
+  if(c.ppqValid&&std::isfinite(c.ppq))c.ppq+=offset*effectiveBpm(c.bpm,fallback)/(60.*c.sampleRate);
+  return c;
+}
 struct Input {
   enum Kind : uint8_t { Note, Sustain };
   int offset; uint8_t pitch; bool down; float velocity; int32_t noteId = -1; Kind kind = Note; uint8_t channel = 0; // Sustain: down = pedal
@@ -228,9 +237,9 @@ class Engine {
   int process(const Clock &c, int n, const Input *in, int inCount, Out *out, int cap) {
     o = out; oc = 0; ocap = cap; cursor = 0;
     if(panicRequest) doPanic();
-    const double bpm = c.bpm > 0 && std::isfinite(c.bpm) ? c.bpm : settings.freeBpm;
+    const double bpm = effectiveBpm(c.bpm,settings.freeBpm);
     pps = bpm / (60. * c.sampleRate); bpmNow = bpm;
-    beatsPerBar = c.sigDen > 0 && c.sigNum > 0 ? c.sigNum * 4.0 / c.sigDen : 4;
+    if(c.valid&&c.sigValid&&c.sigDen>0&&c.sigNum>0)beatsPerBar=c.sigNum*4.0/c.sigDen;
     if(c.barValid && std::isfinite(c.barPpq)) { barPpq = c.barPpq; barKnown = true; }
     if(n > 0 && c.valid) clock(c);
     stateChange();

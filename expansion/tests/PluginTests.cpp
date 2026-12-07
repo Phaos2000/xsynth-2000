@@ -109,6 +109,11 @@ int main(int argc, char **argv) {
     check(component->queryInterface(IAudioProcessor::iid.toTUID(),
                                     reinterpret_cast<void **>(&processor)) == kResultOk,
           "audio interface");
+    IProcessContextRequirements *contextRequirements{};
+    check(component->queryInterface(IProcessContextRequirements::iid.toTUID(),reinterpret_cast<void**>(&contextRequirements))==kResultOk,"process context requirements");
+    constexpr auto meterFlags=IProcessContextRequirements::kNeedBarPositionMusic|IProcessContextRequirements::kNeedTimeSignature;
+    check((contextRequirements->getProcessContextRequirements()&meterFlags)==meterFlags,"ARP needs bar position and time signature");
+    contextRequirements->release();
     factory->getClassInfo(1, &info);
     check(std::strcmp(info.name,"Xsynth 2000 Controller")==0,"Xsynth 2000 controller name");
     IEditController *controller{};

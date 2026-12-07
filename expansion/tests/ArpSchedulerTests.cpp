@@ -162,6 +162,42 @@ static void noteIdentity(){
     h.run(ar::State::Off,false,&bu);check(StealProbe::key(*h.synth)==0,"legacy pitch remained held");
   }
 }
+// Compare the host's block-level PPQ against subdivided ARP processing, including
+// absent/invalid tempo and irregular meters. The incoming key is late enough
+// that the first note must wait for the exact .375-beat grid of the next bar.
+static std::vector<int> barGrid(int hostBlock,int num,int den,double tempo,bool missingContext,bool old=false){
+  ar::Engine arp;arp.settings.state=ar::State::On;arp.settings.restart=ar::Restart::Bar;arp.settings.stepBeats=.375;
+  arp.settings.collectMs=0;
+  const double barLen=4.*num/den,origin=.125,base=origin+3*barLen-.05,pps=1./24000.;
+  std::vector<int> notes;
+  for(int block=0;block<24000;block+=hostBlock){
+    const int end=std::min(block+hostBlock,24000);
+    ar::Clock clock;clock.playing=true;clock.ppqValid=true;clock.sampleRate=48000;clock.bpm=tempo;clock.ppq=base+block*pps;
+    clock.sigNum=num;clock.sigDen=den;clock.barValid=true;clock.barPpq=origin+std::floor((clock.ppq-origin)/barLen)*barLen;
+    if(missingContext&&block<=12000&&12000<end){clock.valid=false;clock.sigValid=false;clock.ppqValid=false;clock.barValid=false;}
+    for(int i=0;i<end-block;){
+      const int n=std::min(64,end-block-i),now=i+block;
+      ar::Input note{3600-now,60,true,1.f,99};
+      const bool in=now<=3600&&3600<now+n;
+      ar::Clock c=old?clock:ar::offsetClock(clock,i,arp.settings.freeBpm);
+      if(old&&c.ppqValid&&c.bpm>0)c.ppq+=i*c.bpm/(60*c.sampleRate);
+      std::array<ar::Out,ar::MinOutCapacity>out{};
+      const int count=arp.process(c,n,in?&note:nullptr,in?1:0,out.data(),out.size());
+      for(int j=0;j<count;++j)if(out[j].kind==ar::Out::NoteOn)notes.push_back(now+out[j].offset);
+      i+=n;
+    }
+  }
+  return notes;
+}
+static void gridContext(){
+  for(auto meter:{std::array<int,2>{3,4},std::array<int,2>{7,8}}){
+    const std::vector<int> expected={10200,19200};
+    for(double tempo:{120.,0.,-1.,std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()})
+      for(int block:{7,64,127,512,4096})
+        for(bool missing:{false,true})check(barGrid(block,meter[0],meter[1],tempo,missing)==expected,"BAR restart grid depends on invalid tempo, meter or host block size");
+    check(barGrid(4096,meter[0],meter[1],0.,false,true)!=expected,"old zero-tempo reanchor must reproduce grid error");
+  }
+}
 int main(){try{
   check(ar::chunkSamples<Lane>(nullptr,0,0,512)==64,"normal chunk changed");
   check(ar::chunkSamples<Lane>(nullptr,0,0,17)==17,"short block changed");
@@ -181,7 +217,7 @@ int main(){try{
     check(ref==expected,"note leaked through muted ARP or was delayed at a boundary");
     for(int block:{7,17,64,127,256})check(replay(block,offset)==ref,"automation timing depended on host block size");
   }
-  pedalTransition();noteIdentity();
+  pedalTransition();noteIdentity();gridContext();
   std::cout<<"PASS ARP scheduler "<<checks<<" checks; exact on/off/panic at samples 101/137/138, block sizes 1,7,17,64,127,256\n";
   return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}
