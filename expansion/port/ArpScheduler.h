@@ -32,10 +32,10 @@ template<class ProcessContext> inline Clock processClock(const ProcessContext* c
   }
   return clock;
 }
-inline constexpr bool chunkRelevant(int id) {
+inline constexpr bool chunkRelevant(int id,bool previewSlotCurve=false) {
   // A snapshot change can replace a plan; a queued slot previews Gate/Swing
   // using the host curve even between regular MORPH ticks.
-  return arpParameter(id)||id==Sustain||id==AllNotesOff||id==AllSoundsOff||id==MorphSnapshots||id==MorphCurve;
+  return arpParameter(id)||id==Sustain||id==AllNotesOff||id==AllSoundsOff||id==MorphSnapshots||(id==MorphCurve&&previewSlotCurve);
 }
 // Input gathering must never silently discard a later NoteOff. Keep the normal
 // capacity and reserve one additional item for a safety panic at the first
@@ -71,11 +71,11 @@ struct SustainRouter {
 };
 // Called after applying automation at sample. Split before future ARP-affecting
 // events; continuous ramps must be sampled until their next point.
-template<class Lane> int chunkSamples(const Lane*lanes,int count,int sample,int remaining) {
+template<class Lane> int chunkSamples(const Lane*lanes,int count,int sample,int remaining,bool previewSlotCurve=false) {
   int n=std::min(64,remaining);
   for(int i=0;i<count;++i){
     const auto&lane=lanes[i];
-    if(!lane.available||!chunkRelevant(lane.id))continue;
+    if(!lane.available||!chunkRelevant(lane.id,previewSlotCurve))continue;
     if(lane.continuous)n=std::min(n,1);
     else n=std::min(n,std::max(1,lane.offset-sample));
   }

@@ -299,6 +299,49 @@ int main(int argc, char **argv) {
     // Native ARP target source menu: unsafe generated-voice/ARP feedback sources
     // remain visible but disabled, and an injected disabled result cannot write.
     pointerScale=1;editor.resize(xs::NativeWidth,xs::NativeHeight);
+    {
+      // Keep the cursor at the Width marker while document and host automation arrive.
+      const auto priorState=state;const auto priorTargets=document.matrixTargets;
+      const int firstSlot=0,otherSlot=6;
+      state=defaults();document.matrixTargets.fill(0);
+      for(int slot:{firstSlot,otherSlot}) {
+        writeSource([&](int id,double v){state[id]=v;},slot,6);
+        state[matrixId(slot,2)]=.75;
+      }
+      document.matrixTargets[firstSlot]=UnisonWidthDestination;
+      state[matrixId(firstSlot,2)]=.5;
+      SendMessageW(w,WM_MOUSELEAVE,0,0);
+      auto frame=[&]{return capture(w,NativeWidth,NativeHeight);};
+      const auto plain=frame();
+      state[matrixId(firstSlot,2)]=.75;
+      const auto routed=frame();
+      const auto knob=std::find_if(std::begin(mainControls),std::end(mainControls),[](const Control& c){return c.id==Width;});
+      check(knob!=std::end(mainControls),"missing Width knob");
+      const int markerY=knob->y+faceGrid::HeaderHeight+39;
+      int markerX=knob->x+15;
+      while(markerX<knob->x+52&&plain[markerY*NativeWidth+markerX]==routed[markerY*NativeWidth+markerX])++markerX;
+      check(markerX<knob->x+52,"Width route did not paint its marker");
+      // The top line extends across the destination column in both matrix halves.
+      auto outline=[&](const std::vector<uint32_t>& image,int slot){
+        return image[(matrixGrid::row(slot)+faceGrid::HeaderHeight-2)*NativeWidth+matrixGrid::origin(slot)+160];
+      };
+      auto highlighted=[&](bool first,bool other,const char* message){
+        const auto current=frame();
+        check((outline(current,firstSlot)!=outline(plain,firstSlot))==first&&
+              (outline(current,otherSlot)!=outline(plain,otherSlot))==other,message);
+      };
+      SendMessageW(w,WM_MOUSEMOVE,0,MAKELPARAM(markerX,markerY));
+      highlighted(true,false,"hover did not outline the Width route");
+      document.matrixTargets[firstSlot]=0;document.matrixTargets[otherSlot]=UnisonWidthDestination;
+      highlighted(false,true,"stationary hover kept an old document route");
+      state[matrixId(otherSlot,2)]=.5;
+      highlighted(false,false,"stationary hover kept a neutral route");
+      state[matrixId(otherSlot,2)]=.75;
+      highlighted(false,true,"stationary hover missed the reactivated route");
+      SendMessageW(w,WM_MOUSELEAVE,0,0);
+      highlighted(false,false,"leaving the Width marker kept an outline");
+      state=priorState;document.matrixTargets=priorTargets;
+    }
     constexpr int arpMenuTargets[]={ArpGateDestination,ArpRateDestination,ArpSwingDestination};
     for(int target:arpMenuTargets)for(int slot=0;slot<MatrixSlots;++slot){
       state=defaults();document.matrixTargets.fill(0);document.matrixTargets[slot]=uint8_t(target);

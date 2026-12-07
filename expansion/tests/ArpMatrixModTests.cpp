@@ -33,7 +33,7 @@ static void chunkDependencies(){
     const unsigned mask=1u<<slot;
     auto limit=[&](int id,bool ramp){
       Lane lane{true,ramp,22,id};
-      return am::limitedChunk(ar::chunkSamples(&lane,1,5,64),s,mask,&lane,1,5);
+      return am::limitedChunk(ar::chunkSamples(&lane,1,5,64,true),s,mask,&lane,1,5);
     };
     for(int source=0;source<SourceCount;++source){
       route(s,slot,source,0);
@@ -60,7 +60,8 @@ static void chunkDependencies(){
                 {true,false,13,matrixId(0,2)},{true,false,29,Pressure}};
   check(am::limitedChunk(64,s,7,lanes,5,5)==8,"missed the earliest change among different tagged rows");
   Lane curve{true,false,22,MorphCurve};
-  check(ar::chunkSamples(&curve,1,5,64)==17,"untagged slot recall read a future MORPH curve");
+  check(ar::chunkSamples(&curve,1,5,64,true)==17,"untagged slot recall read a future MORPH curve");
+  check(ar::chunkSamples(&curve,1,5,64)==64,"unrelated curve changed the untagged MIDI gathering boundary");
 }
 static void denseInputBoundaries(){
   auto state=init();route(state,0,0,1.);

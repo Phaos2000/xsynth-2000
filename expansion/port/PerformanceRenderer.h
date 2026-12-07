@@ -109,7 +109,10 @@ public:
     for(int i=0;i<frames;) {
       if(active)apply(i);else slotExplicitWrites=0;
       if(i==arpChunkEnd){
-        int n=xs::arp::chunkSamples(lanes,active,i,frames-i);
+        const int queued=arp.queued();
+        const bool previewSlotCurve=active&&queued>=0&&morph.isActive()&&!arp.keepSettings&&arp.authoredPattern(queued).play.valid&&
+          (morph.currentPlan().morphed(xs::ArpGate)||morph.currentPlan().morphed(xs::ArpSwing));
+        int n=xs::arp::chunkSamples(lanes,active,i,frames-i,previewSlotCurve);
         n=xs::arp::matrix::limitedChunk(n,engine.state,engine.arpMatrixSlots(),lanes,active,i,preserveInputBoundaries);
         if(morph.isActive())n=std::min(n,morphTick.arpSpan());
         runArp(i,n);

@@ -124,7 +124,8 @@ struct Editor::Impl {
   bool dithering = true;
   bool aboutOpen = false;
   bool modalActive = false;
-  unsigned highlightedRoutes=0,lastHighlightedRoutes=0;
+  const Control* hoveredRouteControl=nullptr;
+  unsigned lastHighlightedRoutes=0;
   bool lastAboutOpen=false,lastProtect=false;
   static constexpr int ProtectX=942,ProtectY=114,ProtectW=38,ProtectH=18;
   int lastPressedAction=0;
@@ -403,14 +404,14 @@ struct Editor::Impl {
     return {left,top,left+std::max(1,z(3)),top+std::max(1,z(3))};
   }
   void hoverRoutes(POINT point) {
-    unsigned mask=0;auto state=shown();auto targets=matrixTargetSnapshot();
+    const Control* hovered=nullptr;auto state=shown();auto targets=matrixTargetSnapshot();
     for(const auto &c:controls)if(c.kind==ControlKind::Knob) {
-      unsigned routes=modulationRoutes(state,effectiveId(c,state),targets);if(!routes)continue;
+      if(&c!=hoveredRouteControl&&!modulated(state,effectiveId(c,state),targets))continue;
       auto bounds=markerBounds(c.x,c.y,c.label);InflateRect(&bounds,z(2),z(2));
-      if(contains(bounds,point)){mask=routes;break;}
+      if(contains(bounds,point)){hovered=&c;break;}
     }
-    if(mask!=highlightedRoutes){highlightedRoutes=mask;InvalidateRect(window,nullptr,FALSE);}
-    if(mask){TRACKMOUSEEVENT track{sizeof track,TME_LEAVE,window,0};TrackMouseEvent(&track);}
+    if(hovered!=hoveredRouteControl){hoveredRouteControl=hovered;InvalidateRect(window,nullptr,FALSE);}
+    if(hovered){TRACKMOUSEEVENT track{sizeof track,TME_LEAVE,window,0};TrackMouseEvent(&track);}
   }
   std::array<uint8_t,MatrixSlots> matrixTargetSnapshot()const{return owner->readAssets?owner->readAssets().matrixTargets:std::array<uint8_t,MatrixSlots>{};}
   int matrixRouteDestination(const State&s,int slot)const{return effectiveRouteDestination(routeDestination(s,slot),matrixTargetSnapshot()[slot]);}
@@ -1194,7 +1195,7 @@ struct Editor::Impl {
   void arpPage(int page){
     finishPointer();arpExpanded=false;
     if(page==2)exitMorphEdit();
-    owner->morphPage=page;highlightedRoutes=0;
+    owner->morphPage=page;hoveredRouteControl=nullptr;
     InvalidateRect(window,nullptr,FALSE);
   }
   void arpPaint(){
@@ -1411,6 +1412,7 @@ struct Editor::Impl {
     const bool protecting=owner->readProtect&&owner->readProtect();
     const auto morphNow=morphKey();
     const auto matrixNow=matrixTargetSnapshot();
+    const unsigned highlightedRoutes=hoveredRouteControl?modulationRoutes(s,effectiveId(*hoveredRouteControl,s),matrixNow):0;
     if(owner->morphPage!=2 && !background.empty() && s==last && protecting==lastProtect && presetLabel==lastPresetLabel && aboutOpen==lastAboutOpen &&
        pressedAction==lastPressedAction && pressedParam==lastPressedParam && highlightedRoutes==lastHighlightedRoutes && bridge.revision==lastBridgeRevision && morphNow==lastMorphKey&&matrixNow==renderedMatrixTargets)return;
     renderedMatrixTargets=matrixNow;
@@ -1779,7 +1781,7 @@ struct Editor::Impl {
       if (contains(self->logoBounds(), point) && self->drag < 0) {
         self->finishPointer();
         self->aboutOpen = !self->aboutOpen;
-        self->highlightedRoutes=0;
+        self->hoveredRouteControl=nullptr;
         InvalidateRect(w, nullptr, FALSE);
         return 0;
       }
@@ -1879,7 +1881,7 @@ struct Editor::Impl {
       }
       return 0;
     case WM_MOUSELEAVE:
-      if(self->highlightedRoutes){self->highlightedRoutes=0;InvalidateRect(w,nullptr,FALSE);}
+      if(self->hoveredRouteControl){self->hoveredRouteControl=nullptr;InvalidateRect(w,nullptr,FALSE);}
       return 0;
     case WM_MOUSEMOVE:
       if(!self->aboutOpen&&self->arpMove(self->unscaled(GET_X_LPARAM(lp)),self->unscaled(GET_Y_LPARAM(lp))-48,bool(wp&MK_SHIFT)))return 0;
@@ -2081,7 +2083,7 @@ void Editor::close() {
   morphEdit=0;impl->morphHold=-1;impl->morphLatch=false;
   impl->programmer.reset();
   impl->aboutOpen = false;
-  impl->highlightedRoutes=0;
+  impl->hoveredRouteControl=nullptr;
   if (impl->window) {
     if (impl->drag >= 0) {
       if(!impl->morphOwns(impl->drag))end(impl->drag);
@@ -2098,6 +2100,7 @@ void Editor::close() {
 void Editor::resize(int w, int h) {
   if (w <= 0 || h <= 0 || (impl->dc && w==impl->width && h==impl->height))
     return;
+  impl->hoveredRouteControl=nullptr;
   impl->width = w;
   impl->height = h;
   impl->prepare();
