@@ -1,6 +1,11 @@
 // GPL-2.0-or-later. Private Engine implementation; fixed bounded member storage.
+// Cache-line alignment is a worker-engine policy, not a frozen serial layout.
+#ifndef XS_THREAD_ALIGN
+#define XS_THREAD_ALIGN
+#define XS_LOCAL_THREAD_ALIGN
+#endif
   struct Intent {bool held=false;int note=0,id=-1;float velocity=0;uint32_t age=0;bool keyDown=true,pedalLatched=false;};
-  struct Group {bool active=false,gate=false,fault=false,noteCoherent=false,noteShared=false,noteFinished=false,discreteShared=false;uint8_t topologyDominant=0;int intent=-1,fade=0,sharingDelay=0;uint32_t age=0,intentAge=0;float last=0,previous=0,lastLeft=0,lastRight=0,previousLeft=0,previousRight=0;float envelopeValue[2]{};};
+  struct XS_THREAD_ALIGN Group {bool active=false,gate=false,fault=false,noteCoherent=false,noteShared=false,noteFinished=false,discreteShared=false;uint8_t topologyDominant=0;int intent=-1,fade=0,sharingDelay=0;uint32_t age=0,intentAge=0;float last=0,previous=0,lastLeft=0,lastRight=0,previousLeft=0,previousRight=0;float envelopeValue[2]{};};
   std::array<Intent,MemberCapacity> intents{};
   std::array<Group,MemberCapacity> groups{};
   bool groupLive=false;
@@ -164,3 +169,8 @@
   }
 
 
+
+#ifdef XS_LOCAL_THREAD_ALIGN
+#undef XS_LOCAL_THREAD_ALIGN
+#undef XS_THREAD_ALIGN
+#endif

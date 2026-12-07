@@ -241,6 +241,29 @@ static void inputOverflow(){
     check(n<=int(out.size())&&n>0&&out[n-1].kind==ar::Out::Panic&&out[n-1].offset==37,"saturated output list dropped emergency marker");
   }
 }
+// Compare every render-span clamp against an independent per-sample stop
+// oracle. In particular a slot writeback marker can occur without any Out.
+static void renderSpanBoundaries(){
+  struct RenderLane {int offset,previousOffset;bool available,continuous;};
+  for(int sample:{0,1,15,16,63,64,65})
+    for(int remaining:{1,7,17,63,64,65,127})
+      for(int chunk:{1,7,17,63,64})
+        for(int output:{-1,1,7,15,16,63,64})
+          for(int slot:{-1,1,7,15,16,63,64})
+            for(int tick:{1,7,16,64})
+              for(RenderLane lane: {RenderLane{sample+5,sample-1,false,true},
+                                     RenderLane{sample+5,sample-1,true,true},
+                                     RenderLane{sample+5,sample-1,true,false},
+                                     RenderLane{sample+23,sample-1,true,false}}){
+                int expected=1;
+                while(expected<64&&expected<remaining&&expected<chunk&&expected<tick
+                      &&(output<0||expected<output)&&(slot<0||expected<slot)
+                      &&(!lane.available||(!lane.continuous&&sample+expected<lane.offset)))++expected;
+                check(ar::renderSpan(&lane,1,sample,remaining,sample+chunk,
+                    output<0?-1:sample+output,slot<0?-1:sample+slot,tick)==expected,
+                    "render span crossed a sample-accurate boundary");
+              }
+}
 int main(){try{
   check(ar::chunkSamples<Lane>(nullptr,0,0,512)==64,"normal chunk changed");
   check(ar::chunkSamples<Lane>(nullptr,0,0,17)==17,"short block changed");
@@ -260,7 +283,7 @@ int main(){try{
     check(ref==expected,"note leaked through muted ARP or was delayed at a boundary");
     for(int block:{7,17,64,127,256})check(replay(block,offset)==ref,"automation timing depended on host block size");
   }
-  pedalTransition();noteIdentity();gridContext();inputOverflow();
+  pedalTransition();noteIdentity();gridContext();inputOverflow();renderSpanBoundaries();
   std::cout<<"PASS ARP scheduler "<<checks<<" checks; exact on/off/panic at samples 101/137/138, block sizes 1,7,17,64,127,256\n";
   return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -42,4 +42,18 @@ template<class Lane> int chunkSamples(const Lane*lanes,int count,int sample,int 
   }
   return n;
 }
+// Called after the current sample's automation, ARP outputs, slot writeback
+// and MORPH tick. Workers may render a half-open event-free span [sample,end).
+// All lane writes (not merely ARP-related ones) can change the engine.
+template<class Lane> int renderSpan(const Lane*lanes,int count,int sample,int remaining,
+                                   int chunkEnd,int nextOut,int nextSlot,int untilMorph) {
+  int n=std::min({64,remaining,chunkEnd-sample,untilMorph});
+  if(nextOut>=0)n=std::min(n,std::max(1,nextOut-sample));
+  if(nextSlot>=0)n=std::min(n,std::max(1,nextSlot-sample));
+  for(int i=0;i<count&&n>1;++i){const auto&lane=lanes[i];if(!lane.available)continue;
+    if(lane.continuous&&lane.offset>lane.previousOffset)n=1;
+    else n=std::min(n,std::max(1,lane.offset-sample));}
+  return n;
+}
+
 }

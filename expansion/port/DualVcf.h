@@ -1,4 +1,9 @@
 // GPL-2.0-or-later. Included inside Engine after the unchanged TPT batch arithmetic.
+// Frozen serial engines include this fragment without worker frame storage.
+#ifndef XS_DUALFRAMES
+#define XS_DUALFRAMES(v) dualControlFrames
+#define XS_LOCAL_DUALFRAMES
+#endif
   float bCutoffBase=50,bNominalBase=2,bTrackingBase=1;int bTypeKind=0,bFilterStages=1;
   int filterRoute=0,dualControlFrames=0;bool dualEverUsed=false;
   template<class To,class From>static void copyFilterControl(To&to,const From&from){
@@ -6,7 +11,7 @@
     to.cachedCutoff=from.cachedCutoff;to.cachedHighCoefficient=from.cachedHighCoefficient;to.cachedDamping=from.cachedDamping;to.cachedCalibration=from.cachedCalibration;to.cachedFilterType=from.cachedFilterType;to.cachedFilterStages=from.cachedFilterStages;to.types=from.types;to.slope=from.slope;
   }
   void secondaryControl(Voice&v){
-    if(!filterRoute&&!dualControlFrames)return;
+    if(!filterRoute&&!XS_DUALFRAMES(v))return;
     auto&b=v.dual.b;int type=bTypeKind,stages=bFilterStages;
     b.types.select(type,transitionSamples);b.slope.select(stages-1,transitionSamples);
     float tracking=bTrackingBase,hz=v.hz*tuneBend*v.tune;
@@ -21,7 +26,7 @@
     if(law||cutoff!=b.cachedCutoff){b.cachedCutoff=cutoff;b.cachedDamping=nominal;b.cachedFilterType=type;b.cachedFilterStages=stages;float g=highcut::coefficient(cutoff,sr);b.cachedHighCoefficient=type==0?g/b.cachedCalibration:type==1?g*b.cachedCalibration:g;}
     b.highStep=(b.cachedHighCoefficient-b.highG)*.125f;b.dampingStep=(highcut::resonanceDamping(nominal)-b.damping)*.125f;b.resonanceStep=(highcut::resonanceStrength(nominal)-b.resonanceStrength)*.125f;
   }
-  void advanceSecondary(Voice&v){if(!filterRoute&&!dualControlFrames)return;auto&b=v.dual.b;b.types.advance();b.slope.advance();b.highG=std::max(0.f,b.highG+b.highStep);b.damping=std::clamp(b.damping+b.dampingStep,-.04f,2.f);b.resonanceStrength=std::clamp(b.resonanceStrength+b.resonanceStep,0.f,1.f);}
+  void advanceSecondary(Voice&v){if(!filterRoute&&!XS_DUALFRAMES(v))return;auto&b=v.dual.b;b.types.advance();b.slope.advance();b.highG=std::max(0.f,b.highG+b.highStep);b.damping=std::clamp(b.damping+b.dampingStep,-.04f,2.f);b.resonanceStrength=std::clamp(b.resonanceStrength+b.resonanceStep,0.f,1.f);}
   template<class C>static float filterHistory(float*history,float input,const C&coefficient){
     int stages=coefficient.slope.remaining?2:coefficient.slope.target+1;float highInput=input,highFirst=0;double alpha=coefficient.resonanceStrength>0?highcut::radialAlpha(coefficient.highG,coefficient.resonanceStrength):0;
     for(int i=0;i<stages;++i){float output[4]{};float damping=coefficient.damping;
@@ -94,3 +99,8 @@
     if(!distortionControl.place){PreparedVoice q[N];for(int i=0;i<N;++i)q[i]={distortedSample(*v[i],p[i].input),p[i].env1};plainNetworkBatch<N>(v,q,note,out);}
     else {plainNetworkBatch<N>(v,p,note,out);for(int i=0;i<N;++i)out[i]=distortedSample(*v[i],out[i]);}
   }
+
+#ifdef XS_LOCAL_DUALFRAMES
+#undef XS_LOCAL_DUALFRAMES
+#undef XS_DUALFRAMES
+#endif

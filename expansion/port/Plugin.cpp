@@ -1,5 +1,11 @@
 // GPL-2.0-or-later. Original Xsynth (C) 1999 S. J. Brookes.
 #include "ParamText.h"
+#ifdef XSYNTH_WORKER_THREADS
+#include "GroupWorkers.h"
+#include <memory>
+#include <vector>
+#include <algorithm>
+#endif
 #include "Core.h"
 #include "Morph.h"
 #include "Arp.h"
@@ -142,10 +148,30 @@ public:
     protection.prepare(s.sampleRate,1,20,-1,true);
     return AudioEffect::setupProcessing(s);
   }
+#ifdef XSYNTH_WORKER_THREADS
+  // Helper threads exist while the processor is active. Default: one helper
+  // (2 threads, phaos 2026-12-06). XSYNTH_WORKERS=<helpers> overrides; 0 = serial.
+  std::unique_ptr<xs::GroupWorkers> workers;
+  static int workerHelpers(){
+    if(const char*value=std::getenv("XSYNTH_WORKERS"))return std::clamp(std::atoi(value),0,xs::GroupWorkers::MaxHelpers);
+    DWORD bytes=0;GetLogicalProcessorInformation(nullptr,&bytes);std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> info(bytes/sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
+    int cores=0;if(!info.empty()&&GetLogicalProcessorInformation(info.data(),&bytes))for(const auto&i:info)cores+=i.Relationship==RelationProcessorCore;
+    return std::clamp(cores-1,0,1);
+  }
+#endif
   tresult PLUGIN_API setActive(TBool on) override {
     wasPlaying = false;
     protection.reset();
     engine.reset(processSetup.sampleRate > 0 ? processSetup.sampleRate : 44100);arpReset();
+#ifdef XSYNTH_WORKER_THREADS
+    engine.attachWorkers(nullptr);workers.reset();
+    // Resource exhaustion must leave a usable serial processor, not an exception
+    // crossing the VST3 ABI or a partially created, joinable worker pool.
+    if(on){
+      try{if(int helpers=workerHelpers()){workers=std::make_unique<xs::GroupWorkers>(helpers);engine.attachWorkers(workers.get());}}
+      catch(...){engine.attachWorkers(nullptr);workers.reset();}
+    }
+#endif
     return AudioEffect::setActive(on);
   }
   tresult PLUGIN_API setProcessing(TBool on) override {
@@ -337,7 +363,8 @@ public:
     bool silent=true;
     const bool protecting=protectEnabled.load(std::memory_order_relaxed);
     arpChunkEnd=0;arpOutCount=arpOutNext=0;
-    for(int i=0;i<data.numSamples;++i) {
+    float blockLeft[64],blockRight[64];
+    for(int i=0;i<data.numSamples;) {
       if(active)apply(i);else slotExplicitWrites=0;
       if(i==arpChunkEnd){
         int n=xs::arp::chunkSamples(lanes.data(),active,i,data.numSamples-i);
@@ -346,13 +373,26 @@ public:
       }
       applyArp(i);
       if(morph.isActive()&&i%xs::morph::TickSamples==0){xs::morph::Inputs in;in.wheel=engine.state[31];in.pressure=engine.state[xs::Pressure];in.bend=engine.state[30];for(int l=0;l<4;++l)in.lfo[l]=engine.morphLfo(l);in.arp[0]=engine.arpMod(0);in.arp[1]=engine.arpMod(1);if(morph.wantsEnvelope()){in.eg[0]=engine.morphEnvelope(0);in.eg[1]=engine.morphEnvelope(1);}morph.tick(engine,in);}
-      engine.next();float left=engine.outputLeft(),right=engine.outputRight();protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
-      if(data.numOutputs>0 && data.outputs)
-        for(int c=0;c<data.outputs[0].numChannels;++c) {
-          float y=data.outputs[0].numChannels==1?(left+right)*.5f:c==0?left:right;
-          if(data.symbolicSampleSize==kSample32) { if(data.outputs[0].channelBuffers32[c])data.outputs[0].channelBuffers32[c][i]=y; }
-          else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
-        }
+      int span=1;
+#ifdef XSYNTH_WORKER_THREADS
+      // Host note events are already consumed by runArp. Bound the render by
+      // its pending outputs AND the independent slot writeback marker.
+      const int nextOut=arpOutNext<arpOutCount?arpChunkStart+arpOut[arpOutNext].offset:-1;
+      const int nextSlot=slotTransition.offset>=0?arpChunkStart+slotTransition.offset:-1;
+      const int untilMorph=morph.isActive()?xs::morph::TickSamples-i%xs::morph::TickSamples:64;
+      span=xs::arp::renderSpan(lanes.data(),active,i,data.numSamples-i,arpChunkEnd,nextOut,nextSlot,untilMorph);
+#endif
+      const int rendered=engine.nextBlock(blockLeft,blockRight,span);
+      for(int k=0;k<rendered;++k,++i) {
+        float left=blockLeft[k],right=blockRight[k];
+        protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
+        if(data.numOutputs>0 && data.outputs)
+          for(int c=0;c<data.outputs[0].numChannels;++c) {
+            float y=data.outputs[0].numChannels==1?(left+right)*.5f:c==0?left:right;
+            if(data.symbolicSampleSize==kSample32) { if(data.outputs[0].channelBuffers32[c])data.outputs[0].channelBuffers32[c][i]=y; }
+            else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
+          }
+      }
     }
     if(data.numOutputs>0 && data.outputs)data.outputs[0].silenceFlags=silent?((uint64(1)<<data.outputs[0].numChannels)-1):0;
     publishState();
