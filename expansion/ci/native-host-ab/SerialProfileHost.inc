@@ -8,6 +8,9 @@ void profileScene(const Module& module, HostApplication& host, const Scene& scen
     auto end = reinterpret_cast<void(*)(sp::Result*)>(GetProcAddress(loaded,"XsynthProfileEnd"));
     auto clockFloor = reinterpret_cast<uint64_t(*)()>(GetProcAddress(loaded,"XsynthProfileClockFloor"));
     require(begin && end && clockFloor, "audited diagnostic exports absent");
+    auto count = reinterpret_cast<int(*)()>(GetProcAddress(loaded,"XsynthProfileStateCount"));
+    const int expectedCount = count ? count() : xs::Count; // first audited diagnostic predates this export
+    require(expectedCount == xs::Count || expectedCount == sharedCount, "unknown diagnostic component schema");
     auto state = sharedState(scene);
     const auto floor = clockFloor();
     uint64_t referenceHash = 0;
@@ -16,7 +19,7 @@ void profileScene(const Module& module, HostApplication& host, const Scene& scen
         const unsigned stride = region == sp::Region::Callback ? 1 : 257;
         for (unsigned pass = 0; pass < 2; ++pass) {
             Runtime runtime(module);
-            runtime.open(host, state, xs::Count);
+            runtime.open(host, state, expectedCount);
             Input input(scene);
             for (int i = 0; i < warmBlocks; ++i) {
                 input.prepare(runtime,i);

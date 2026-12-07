@@ -1,5 +1,8 @@
 """Inject serial-region probes and replace main only in a disposable Windows diagnostic checkout.
 
+For production a4d9301, use --production and compile only that checkout's DLL.
+The diagnostic host is always built from an instrumented audited checkout and reads
+an exported schema count to apply the right VST3 round-trip contract to either DLL.
 The baseline is the audited 146efe0 engine. Run with --check on the source checkout
 to validate anchors. Run without --check on a separate full checkout, then use the
 native A/B workflow's existing build commands for plugin and host, passing the
@@ -20,6 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 EXPORTS = r'''
 // Private serial diagnostic ABI. All three calls run on the host processing thread.
+extern "C" __declspec(dllexport) int XsynthProfileStateCount() { return xs::Count; }
 extern "C" __declspec(dllexport) void XsynthProfileBegin(unsigned region, unsigned stride, unsigned phase) {
     xs::serial_profile::state = {};
     xs::serial_profile::state.stride = stride;
@@ -52,6 +56,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
     parser.add_argument("--check", action="store_true", help="validate the complete plan without writing files")
+    parser.add_argument("--production", action="store_true", help="instrument the production DLL only; use the audited diagnostic host for both DLLs")
     args = parser.parse_args()
     root = args.checkout.resolve()
     if not args.check and root in HERE.parents:
@@ -65,7 +70,9 @@ def main():
     header = port / "SerialProfile.h"
     if header.exists():
         parser.error(f"Diagnostic header exists: {header}. Use a fresh checkout.")
-    changes = {p: p.read_text(encoding="utf-8") for p in (engine, distortion, network, plugin, host)}
+    changes = {p: p.read_text(encoding="utf-8") for p in (engine, distortion, network, plugin)}
+    if not args.production:
+        changes[host] = host.read_text(encoding="utf-8")
     changes[header] = (HERE / "SerialProfile.h").read_text(encoding="utf-8")
     changes[distortion] = insert_once(changes[distortion], "#pragma once", '\n#include "SerialProfile.h"')
     probes = [
@@ -84,19 +91,23 @@ def main():
         (distortion, "inline double oversampled(double x,const Configuration&p,History&s){", "FoldOversampled"),
     ]
     for path, anchor, name in probes:
+        if args.production and name == "FilterControl":
+            anchor = anchor.replace("const float*destinations", "const std::array<float,DestinationCount>&destinations")
         changes[path] = insert_once(changes[path], anchor,
             f"\n    ::xs::serial_profile::Scope profileScope(::xs::serial_profile::Region::{name});")
-    anchor = "std::array<float,2*DestinationCount> destinations{};"
+    anchor = ("std::array<float,DestinationCount> destinations{},continuous{};" if args.production
+              else "std::array<float,2*DestinationCount> destinations{};")
     changes[engine] = insert_once(changes[engine], anchor, """
     ::xs::serial_profile::Scope fullControlScope(routeCount == 0 && v.controlDestinations == 0
         ? ::xs::serial_profile::Region::FullControlUnrouted
         : ::xs::serial_profile::Region::FullControlRoutedOrTail);
     """, before=True)
     changes[plugin] += EXPORTS
-    main_anchor = "int main(int argc, char** argv) {"
-    if changes[host].count(main_anchor) != 1:
-        raise ValueError("Unique benchmark main not found")
-    changes[host] = changes[host].split(main_anchor)[0] + (HERE / "SerialProfileHost.inc").read_text(encoding="utf-8")
+    if not args.production:
+        main_anchor = "int main(int argc, char** argv) {"
+        if changes[host].count(main_anchor) != 1:
+            raise ValueError("Unique benchmark main not found")
+        changes[host] = changes[host].split(main_anchor)[0] + (HERE / "SerialProfileHost.inc").read_text(encoding="utf-8")
     for path, source in changes.items():
         data = source.encode("utf-8")
         if not args.check:
