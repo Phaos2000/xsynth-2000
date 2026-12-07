@@ -2,7 +2,7 @@ name: Integration full build and tests (Windows, MSVC)
 on:
   workflow_dispatch:
   push:
-    branches: [ 'integration/xsynth2000' ]
+    branches: [ 'integration/xsynth2000', 'validation/xsynth-wave-preset-*' ]
 permissions:
   contents: read
 # A running full build always finishes. Newer pushes wait as one pending run

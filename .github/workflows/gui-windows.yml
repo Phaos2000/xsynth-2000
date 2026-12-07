@@ -1,7 +1,7 @@
 name: GUI tests (Windows, MSVC)
 on:
   push:
-    branches: [ 'claude/project-thread-0i2fwr', 'integration/xsynth2000' ]
+    branches: [ 'claude/project-thread-0i2fwr', 'integration/xsynth2000', 'validation/xsynth-wave-preset-*' ]
     paths: [ 'expansion/port/**', 'expansion/tests/**', 'expansion/ci/gui/**', 'expansion/assets/**', '.github/workflows/gui-windows.yml' ]
   workflow_dispatch:
 concurrency:
