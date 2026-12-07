@@ -73,7 +73,7 @@ struct AUView
 		{
 			plugView = getVariable<IPlugView*> (VarNamePlugView);
 			editController = getVariable<Vst::IEditController*> (VarNameEditController);
-			audioUnit = getVariable<AudioUnit> (VarNamePlugView);
+			audioUnit = getVariable<AudioUnit> (VarNameAudioUnit);
 			dynlib = getVariable<FObject*> (VarNameDynlib);
 			plugFrame = getVariable<AUPlugFrame*> (VarNamePlugFrame);
 			isAttached = getVariable<BOOL> (VarNameIsAttached);
@@ -130,13 +130,13 @@ private:
 				editController->addRef ();
 				inst.audioUnit->set (au);
 				auto plugView = editController->createView (Vst::ViewType::kEditor);
+				inst.plugView->set (plugView);
 				if (!plugView ||
 				    plugView->isPlatformTypeSupported (kPlatformTypeNSView) != kResultTrue)
 				{
 					[self dealloc];
 					return nil;
 				}
-				inst.plugView->set (plugView);
 				auto plugFrame = NEW AUPlugFrame (self);
 				inst.plugFrame->set (plugFrame);
 				plugView->setFrame (plugFrame);
@@ -209,25 +209,23 @@ private:
 			Instance inst (self);
 			if (auto plugView = inst.plugView->get ())
 			{
+				if (inst.plugFrame->get ())
+					plugView->setFrame (nullptr);
 				if (inst.isAttached->get ())
-				{
-					plugView->setFrame (0);
 					plugView->removed ();
-				}
 				plugView->release ();
 				if (auto plugFrame = inst.plugFrame->get ())
 					plugFrame->release ();
+			}
+			if (auto editController = inst.editController->get ())
+			{
+				auto refCount = editController->addRef ();
+				if (refCount == 2)
+					editController->terminate ();
 
-				if (auto editController = inst.editController->get ())
-				{
-					auto refCount = editController->addRef ();
-					if (refCount == 2)
-						editController->terminate ();
-
-					editController->release ();
-					editController->release ();
-					inst.editController->set (nullptr);
-				}
+				editController->release ();
+				editController->release ();
+				inst.editController->set (nullptr);
 			}
 			if (auto dynlib = inst.dynlib->get ())
 				dynlib->release ();

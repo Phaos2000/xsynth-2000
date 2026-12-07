@@ -59,6 +59,7 @@ jobs:
           if [[ "${{ matrix.arch }}" == i686 ]]; then prefix=(linux32); fi
           "${prefix[@]}" bash expansion/tools/test_native_package.sh "${{ matrix.arch }}"
       - name: Open and recall a real REAPER project
+        if: ${{ !cancelled() && hashFiles('native-output/evidence/SHA256SUMS') != '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -67,7 +68,7 @@ jobs:
           mkdir -p "$logs"
           save_proof() {
             if [[ -d "$proof" ]]; then
-              find "$proof" -maxdepth 1 -type f \( -name '*.log' -o -name '*-module.txt' -o -name 'expected-cutoff.txt' -o -name '*.rpp' -o -name '*.ini' -o -name 'offline-pcm.json' \) -exec cp {} "$logs/" \;
+              find "$proof" -maxdepth 1 -type f \( -name '*.log' -o -name '*-module.txt' -o -name 'expected-cutoff.txt' -o -name '*.rpp' -o -name 'reaper.ini' -o -name 'reaper-vstplugins*.ini' -o -name 'offline-pcm.json' \) -exec cp {} "$logs/" \;
             fi
           }
           trap save_proof EXIT
@@ -80,7 +81,7 @@ jobs:
               prefix=(linux32)
             fi
             sudo apt-get update
-            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb xauth jackd2 "libgtk-3-0:$debarch" "libasound2:$debarch" "libstdc++6:$debarch" "libgl1:$debarch" "libjack-jackd2-0:$debarch"
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb xauth "jackd2:$debarch" "libgtk-3-0:$debarch" "libasound2:$debarch" "libstdc++6:$debarch" "libgl1:$debarch" "libjack-jackd2-0:$debarch"
             jackd -r -d dummy -r 48000 -p 512 > "$logs/jackd.log" 2>&1 &
             prefix+=(xvfb-run -a)
           else
