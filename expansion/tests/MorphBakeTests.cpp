@@ -51,6 +51,31 @@ int main(){
   auto heldB=morph::bakeMorph(s,users,m,frozen,morph::BakePath{1,0,1,0});
   for(int f=0;f<heldB.frames;++f)
     CHECK(corr(heldB,f,frozenB,f)>.999,"constant B path frame "<<f<<" matches B: "<<corr(heldB,f,frozenB,f));
+  // The requested frame count limits retained adaptive frames, not the
+  // dense morph trajectory. The same dense render must yield the same
+  // retained frames as the direct adaptive bake.
+  for(bool freeze:{false,true}){
+    BakeOptions adaptive=o;adaptive.frames=8;adaptive.length=256;adaptive.seconds=.75;adaptive.freeze=freeze;adaptive.adaptive=true;
+    auto dense=adaptive;dense.adaptive=false;dense.frames=freeze?64:analyze::MaxFrames;
+    auto reference=morph::bakeMorph(s,users,m,dense);adaptFrames(reference,adaptive.frames);
+    auto reduced=morph::bakeMorph(s,users,m,adaptive);
+    double worst=0;if(reduced.samples.size()==reference.samples.size())for(size_t i=0;i<reduced.samples.size();++i)
+      worst=std::max(worst,std::abs(double(reduced.samples[i])-reference.samples[i]));
+    std::cout<<(freeze?"frozen":"continuous")<<" adaptive count "<<reduced.frames<<" / reference "<<reference.frames
+             <<" | peak sample error "<<worst<<" | map equal "<<(reduced.positions==reference.positions)<<"\n";
+    CHECK(reduced.frames<=adaptive.frames&&validPositions(reduced.positions,reduced.frames),"adaptive morph dimensions/map");
+    CHECK(reduced.samples==reference.samples&&reduced.positions==reference.positions,"adaptive morph matches dense trajectory then reduction");
+  }
+  // AtNoteOn holds discrete switches at the custom path's initial B state
+  // even when the path later moves towards A and a new engine replays.
+  auto switched=s;switched[MorphSwitch]=1;
+  morph::Set switchSet;switchSet.overlays[0].put(24,0);
+  auto noteOn=morph::sweep(switchSet,switched,frozen,morph::BakePath{1,0,0,0});
+  for(int replay=0;replay<2;++replay){
+    auto engine=std::make_unique<Engine>();engine->state=switched;engine->reset(48000);
+    noteOn(*engine,-.05);CHECK(engine->state[24]==0,"nondefault start sets discrete B during preroll");
+    noteOn(*engine,frozen.seconds);CHECK(engine->state[24]==0,"AtNoteOn retains initial B discrete value at end");
+  }
   // The live patch and the morph set are untouched; an empty morph is refused.
   CHECK(s[21]==newInstanceState()[21]&&m.overlays[0].count==1,"inputs untouched");
   bool threw=false;try{morph::bakeMorph(s,users,morph::Set{},o);}catch(const std::runtime_error&){threw=true;}CHECK(threw,"empty morph refused");

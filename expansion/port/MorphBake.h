@@ -20,7 +20,7 @@ inline std::function<void(Engine &, double)> sweep(const Set &s, const State &pa
   auto plan = std::make_shared<Plan>();
   plan->build(s, points(patch[MorphSnapshots]), patch.data(), vector(patch[MorphSnapshots]));
   std::array<double, MaxEntries> last; last.fill(std::nan(""));
-  const int c = int(std::round(patch[MorphCurve] * 3)), policy = int(std::round(patch[MorphSwitch] * 2)), frames = std::max(1, o.frames);
+  const int c = int(std::round(patch[MorphCurve] * 3)), policy = int(std::round(patch[MorphSwitch] * 2)), frames = table::bake::renderedFrameCount(o);
   const double start = o.start, span = std::max(1e-9, o.seconds - o.start), lead = std::min(.25 * span / frames, .03);
   return [=, previousTime = std::numeric_limits<double>::infinity()](Engine &e, double t) mutable {
     // FREEZE replays a new private engine for every frame. Its state must be
