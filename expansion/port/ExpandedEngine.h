@@ -1933,10 +1933,23 @@ public:
     return !capture&&workers&&groupLive&&groupSize>=4&&expandedLive&&!changed;
   }
   int nextBlock(float*left,float*right,int n){
-    auto serial=[&]{next();left[0]=outputLeftValue;right[0]=outputRightValue;++serialSamples;return 1;};
-    if(n<2||!canAttemptWorkerBlock())return serial();
+    if(n>=2&&canAttemptWorkerBlock()){
+      const int rendered=tryParallelBlock(left,right,n);
+      if(rendered)return rendered;
+    }
+    next();left[0]=outputLeftValue;right[0]=outputRightValue;++serialSamples;return 1;
+  }
+private:
+  // Isolate the large parallel stack frame and job setup from the serial
+  // dispatcher. A rejected job returns zero before advancing any state.
+#if defined(_MSC_VER)
+  __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+  __attribute__((noinline))
+#endif
+  int tryParallelBlock(float*left,float*right,int n){
     BlockJob job;job.engine=this;
-    if(!blockEligible(job))return serial();
+    if(!blockEligible(job))return 0;
     n=std::min(n,MaxBlock);job.count=n;job.shares=std::min(job.groupCount,workers->shares());
     for(int q=0;q<job.groupCount;++q){int g=job.group[q],p=q;while(p>0&&groupCost[job.order[p-1]]<groupCost[g]){job.order[p]=job.order[p-1];--p;}job.order[p]=g;}
     for(int k=0;k<n;++k){   // serial prefix of next(), minus selectSharedNotes (per group, in step 2)
@@ -1966,6 +1979,7 @@ public:
     while(poolEnd&&!pool[poolEnd-1].active)--poolEnd;
     parallelSamples+=n;return n;
   }
+public:
 #else
   // Without the candidate option: the same API, one sample per call through next().
   int nextBlock(float*left,float*right,int){next();left[0]=outputLeftValue;right[0]=outputRightValue;return 1;}
