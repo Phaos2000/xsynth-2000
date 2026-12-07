@@ -26,3 +26,13 @@ gain, so a quieter replacement table is not hidden by independent normalization.
 FREEZE aligns its frames to one another as before. The phase selector's KEEP/OFF
 choices apply to continuous bakes, not the existing FREEZE algorithm; this is an
 existing limitation, not a change to the baked phase behaviour.
+
+Recipe validation is transactional per file: an unreadable, empty or malformed
+file fails before the bake starts. Use `# comment` for comments and `#21 = n:0.25`
+(or `B:#21 = n:0.25` for a MORPH overlay) for explicit parameter IDs. Normalized
+values and wheel values must be finite in [0,1].
+
+Parser regression (synthetic inputs and the public auxiliary recipe; no sound
+rendering): use the build command above with `tools/tablebake/ParserTests.cpp`
+in place of `tools/tablebake/tablebake.cpp`, then run the test executable with
+an empty test directory and the path to `tools/tablebake/tables-src.txt`.

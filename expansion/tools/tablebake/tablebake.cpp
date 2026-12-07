@@ -12,8 +12,14 @@
 #include "MorphBake.h"
 #include "WaveImport.h"
 #include <cstdio>
+#include <cerrno>
+#include <cctype>
+#include <charconv>
+#include <cstdlib>
+#include <cmath>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -22,6 +28,26 @@
 using namespace xs;
 static std::string lower(std::string s){for(auto&c:s)c=char(std::tolower((unsigned char)c));return s;}
 static std::string trim(std::string s){size_t a=s.find_first_not_of(" \t\r"),b=s.find_last_not_of(" \t\r");return a==std::string::npos?"":s.substr(a,b-a+1);}
+static bool parseDouble(const std::string&text,double&value){
+  const std::string input=trim(text); if(input.empty())return false;
+  char*end=nullptr; errno=0; value=std::strtod(input.c_str(),&end);
+  return end!=input.c_str()&&end==input.c_str()+input.size()&&errno!=ERANGE&&std::isfinite(value);
+}
+static bool numericId(const std::string&key,int&id){
+  if(key.size()<2||key[0]!='#')return false;
+  const auto first=key.data()+1,last=key.data()+key.size();
+  if(*first<'0'||*first>'9')return false;
+  const auto result=std::from_chars(first,last,id);
+  return result.ec==std::errc{}&&result.ptr==last&&id>=0&&id<Count;
+}
+static bool comment(const std::string&line){
+  // A leading # is a comment except an explicit numeric assignment. Never
+  // silently accept a malformed numeric assignment as a comment.
+  if(line.empty()||line[0]!='#')return false;
+  if(line.size()==1||std::isspace(static_cast<unsigned char>(line[1])))return true;
+  const unsigned char next=static_cast<unsigned char>(line[1]);
+  return !std::isdigit(next)&&next!='-'&&next!='+'&&line.find('=')==std::string::npos;
+}
 static State ctxState;
 static std::string hostText(int id,double n){char b[96]{};n=stepped(id,n);auto c=text::context(ctxState);
   if(!text::format(id,n,c,b,sizeof b)){if(id>=ExtraLfoFirst&&id<NewMatrixFirst&&lfoBase(id)==6&&c.hzLaw)text::format(6,n,c,b,sizeof b);else extraText(id,n,b,sizeof b);}return b;}
@@ -35,10 +61,10 @@ static std::string name(int id){
     case MorphYPosition:return "Morph Y position";case MorphYSource:return "Morph Y source";}
   char b[64];morph::paramName(id,b,64);return b;}
 static std::map<std::string,int> names(){std::map<std::string,int>m;for(int i=0;i<Count;++i){auto n=lower(name(i));if(n.rfind("param ",0)!=0&&!m.count(n))m[n]=i;}m["vco1 shape"]=1;m["vco2 shape"]=3;m["vco1 position"]=150;m["vco2 position"]=156;return m;}
-static bool number(const std::string&s0,double&v,std::string&unit){std::string s=s0.rfind("+/-",0)==0?s0.substr(3):s0;char*e=nullptr;v=std::strtod(s.c_str(),&e);if(e==s.c_str())return false;unit=lower(trim(e));
+static bool number(const std::string&s0,double&v,std::string&unit){std::string s=s0.rfind("+/-",0)==0?s0.substr(3):s0;char*e=nullptr;errno=0;v=std::strtod(s.c_str(),&e);if(e==s.c_str()||errno==ERANGE||!std::isfinite(v))return false;unit=lower(trim(e));
   if(unit.rfind("khz",0)==0){v*=1000;unit="hz"+unit.substr(3);} if(unit.rfind("s",0)==0&&unit.rfind("st",0)!=0){v*=1000;unit="ms"+unit.substr(1);} return true;}
 static double resolve(int id,const std::string&want,bool&ok){
-  ok=true;if(lower(want)=="vco1 shape"||lower(want)=="vco2 shape"){auto w=want+" / Position";bool k;double v=resolve(id,w,k);if(k)return v;}if(want.rfind("n:",0)==0)return std::stod(want.substr(2));
+  ok=true;if(lower(want)=="vco1 shape"||lower(want)=="vco2 shape"){auto w=want+" / Position";bool k;double v=resolve(id,w,k);if(k)return v;}if(want.rfind("n:",0)==0){double value=0;ok=parseDouble(want.substr(2),value)&&valid(value);return ok?value:0;}
   if(id==24||id==25||id==26){const char*w[]={"sine","tri","saw up","saw dn","square","pulse"};for(int k=0;k<6;++k)if(lower(want)==w[k])return k/5.;}
   if(id==27||id==28){auto x=lower(want);if(x=="off"||x=="12")return 0;if(x=="on"||x=="24")return 1;}
   int steps=stepsFor(id);
@@ -113,22 +139,51 @@ static void appendAudition(Render&out,const Render&clip,double gain){
 
 
 static bool parseSpec(const std::string&file,std::vector<Preset>&ps){
-  std::ifstream in(file);auto nm=names();std::string line;int ln=0;bool bad=false;
-  while(std::getline(in,line)){++ln;line=trim(line);if(line.empty()||line[0]=='#')continue;
-    if(line[0]=='@'){Preset p;std::stringstream ss(line.substr(1));std::string f[6];for(int i=0;i<6&&std::getline(ss,f[i],'|');++i)f[i]=trim(f[i]);
-      p.name=f[0];p.category=f[1];p.tags=f[2];p.phrase=f[3];p.bpm=f[4].empty()?125:std::stod(f[4]);p.notes=f[5];p.s=newInstanceState();ctxState=p.s;ps.push_back(p);continue;}
-    if(ps.empty())continue;auto&p=ps.back();int point=0;std::string l=line;
+  std::ifstream in(file);
+  if(!in){std::cerr<<"cannot read recipe file: "<<file<<"\n";return false;}
+  auto nm=names();std::string line;int ln=0;bool bad=false;
+  std::vector<Preset> parsed; // append only after a wholly valid file
+  auto error=[&](const std::string&why){std::cerr<<file<<":"<<ln<<": "<<why<<"\n";bad=true;};
+  while(std::getline(in,line)){
+    ++ln;line=trim(line);if(line.empty()||comment(line))continue;
+    if(line[0]=='@'){
+      Preset p;std::stringstream ss(line.substr(1));std::string f[6];
+      for(int i=0;i<6&&std::getline(ss,f[i],'|');++i)f[i]=trim(f[i]);
+      std::string extra;
+      if(std::getline(ss,extra,'|')){error("too many preset header fields");continue;}
+      if(f[0].empty()){error("preset name is missing");continue;}
+      p.name=f[0];p.category=f[1];p.tags=f[2];p.phrase=f[3];p.notes=f[5];
+      if(!f[4].empty()&&(!parseDouble(f[4],p.bpm)||p.bpm<=0)){error("invalid positive BPM");continue;}
+      p.s=newInstanceState();ctxState=p.s;parsed.push_back(p);continue;
+    }
+    if(parsed.empty()){error("parameter before preset header");continue;}
+    auto&p=parsed.back();int point=0;std::string l=line;
     if(l.size()>2&&l[1]==':'&&std::string("BCD").find(l[0])!=std::string::npos){point=l[0]-'A';l=l.substr(2);}
-    auto eq=l.find('=');if(eq==std::string::npos){std::cerr<<ln<<": no =\n";bad=true;continue;}
+    auto eq=l.find('=');if(eq==std::string::npos){error("no =");continue;}
     std::string key=lower(trim(l.substr(0,eq))),val=trim(l.substr(eq+1));
-    if(key=="wheel"){p.wheel={{0,std::stod(val)}};continue;}
-    int id=-1;if(key[0]=='#')id=std::stoi(key.substr(1));else if(nm.count(key))id=nm[key];
-    if(id<0){std::cerr<<ln<<": unknown parameter '"<<key<<"'\n";bad=true;continue;}
-    ctxState=p.s;bool ok;double n=resolve(id,val,ok);if(!ok){std::cerr<<ln<<": "<<name(id)<<" can't be '"<<val<<"' (e.g. "<<hostText(id,0)<<" .. "<<hostText(id,1)<<")\n";bad=true;continue;}
-    if(point){if(!p.m.overlays[point-1].put(id,n)){std::cerr<<ln<<": "<<name(id)<<" can't morph\n";bad=true;}p.hasMorph=true;}else p.s[id]=stepped(id,n);
+    if(key.empty()||val.empty()){error("missing parameter name or value");continue;}
+    if(key=="wheel"){
+      double value=0;
+      if(!parseDouble(val,value)||!valid(value)){error("wheel must be finite and in [0,1]");continue;}
+      p.wheel={{0,value}};continue;
+    }
+    int id=-1;
+    if(key[0]=='#'){if(!numericId(key,id)){error("invalid or out-of-range parameter id: "+key);continue;}}
+    else if(auto it=nm.find(key);it!=nm.end())id=it->second;
+    if(id<0||id>=Count){error("unknown parameter '"+key+"'");continue;}
+    ctxState=p.s;bool ok;double n=resolve(id,val,ok);
+    if(!ok||!valid(n)){error(name(id)+" can't be '"+val+"' (e.g. "+hostText(id,0)+" .. "+hostText(id,1)+")");continue;}
+    if(point){
+      if(!p.m.overlays[point-1].put(id,n)){error(name(id)+" can't morph");continue;}
+      p.hasMorph=true;
+    }else p.s[id]=stepped(id,n);
   }
-  
-  return !bad;}
+  if(!in.eof()||in.bad())error("read error");
+  if(parsed.empty())error("no presets found");
+  if(bad)return false;
+  ps.insert(ps.end(),std::make_move_iterator(parsed.begin()),std::make_move_iterator(parsed.end()));
+  return true;
+}
 static const Preset&find(const std::vector<Preset>&ps,const std::string&n){for(auto&p:ps)if(p.name==n)return p;std::cerr<<"no preset "<<n<<"\n";std::exit(3);}
 static int idOf(const std::string&n){auto m=names();return m.at(lower(n));}
 static void setText(Preset&p,const std::string&key,const std::string&val){int id=idOf(key);ctxState=p.s;bool ok;double n=resolve(id,val,ok);if(!ok){std::cerr<<key<<" can't be "<<val<<"\n";std::exit(4);}p.s[id]=stepped(id,n);}
