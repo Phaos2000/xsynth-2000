@@ -451,6 +451,96 @@ void writePcm(const fs::path& path, const Pcm& pcm) {
     require(bool(file), "PCM write failed: " + path.string());
 }
 
+// Untimed oscillator and LFO replays run under the fixed transport in Runtime::prepare.
+struct TransitionInput {
+    static constexpr int revealBlock = 211;
+    std::array<ParameterChanges, warmBlocks + timedBlocks> changes;
+    EventList on{2}, off{2};
+    int onset;
+
+    TransitionInput(bool idle, int omitted) : onset(idle ? revealBlock : 0) {
+        for (int n : {60, 67}) {
+            Event event{};
+            event.type = Event::kNoteOnEvent;
+            event.sampleOffset = 17;
+            event.noteOn.pitch = int16(n);
+            event.noteOn.noteId = n;
+            event.noteOn.velocity = .7f;
+            require(on.addEvent(event) == kResultOk, "transition note-on rejected");
+            event = {};
+            event.type = Event::kNoteOffEvent;
+            event.sampleOffset = 53;
+            event.noteOff.pitch = int16(n);
+            event.noteOff.noteId = n;
+            require(off.addEvent(event) == kResultOk, "transition note-off rejected");
+        }
+        if (idle) {
+            for (int lfo = 0; lfo < 4; ++lfo) {
+                // A counterfactual omits only ONE early rate edit. All four final
+                // rates match by block 147, well before the first pitch-depth reveal.
+                if (omitted != lfo) point(24 + lfo, 29, xs::lfoParam(lfo, 0), .63 + lfo * .041);
+                point(100 + lfo, 31, xs::lfoParam(lfo, 3), lfo % 2 ? .2 : .4);
+                point(128 + lfo, 43, xs::lfoParam(lfo, 6), 1.);
+                point(144 + lfo, 23, xs::lfoParam(lfo, 0), .45 + lfo * .034);
+                point(revealBlock - 1, 23, xs::lfoParam(lfo, 1), .12 + lfo * .02);
+                point(280 + lfo, 41, xs::lfoParam(lfo, 1), 0.);
+                point(312 + lfo, 47, xs::lfoParam(lfo, 2), .14 + lfo * .03);
+            }
+        } else {
+            point(13, 25, xs::XDepth, .68);
+            if (omitted != 0) point(17, 37, xs::XMode, 1.); // PM, two held oscillators
+            point(30, 89, xs::XDirection, 1.);
+            point(45, 101, 27, 1.); // hard sync; crossfade extends into the following block
+            point(60, 87, xs::XMode, .5); // FM
+            if (omitted != 1) point(75, 111, xs::oscParam(0, 0), .5); // public ROM ID 0
+            point(91, 67, xs::XDirection, 0.);
+            point(114, 113, xs::oscParam(0, 0), 0.);
+            point(139, 117, xs::Engine1, 1.); // CLEAN analytic renderer
+            point(151, 79, 27, 0.);
+            point(170, 93, xs::XMode, 1.);
+        }
+    }
+
+    void point(int block, int offset, int id, double value) {
+        int32 queueIndex = 0, pointIndex = 0;
+        auto* q = changes[block].addParameterData(xs::hostId(id), queueIndex);
+        require(q && q->addPoint(offset, value, pointIndex) == kResultOk, "transition edit rejected");
+    }
+
+    void prepare(Runtime& runtime, int block) {
+        auto* events = block == onset ? &on : block == 440 ? &off : nullptr;
+        runtime.prepare(block, events, changes[block].getParameterCount() ? &changes[block] : nullptr);
+    }
+};
+
+bool transitionPcm(const std::array<Module::Ptr, 2>& modules, HostApplication& host,
+                   int baselineCount, const fs::path& out, std::ostream& csv, bool idle) {
+    const Scene scene{idle ? "stress-idle-lfo-reveal" : "stress-oscillator-transitions", 32, 1, Workload::Static};
+    auto state = sharedState(scene);
+    TransitionInput input(idle, -1);
+    const auto before = capture(*modules[0], host, scene, input, state, baselineCount);
+    const auto after = capture(*modules[1], host, scene, input, state, xs::Count);
+    writePcm(out / "pcm" / (std::string(scene.name) + "-baseline.f32le"), before);
+    writePcm(out / "pcm" / (std::string(scene.name) + "-candidate.f32le"), after);
+    const bool pass = comparePcm(scene, before, after, csv);
+    const size_t reveal = 2 * (TransitionInput::revealBlock * blockSize + 17);
+    if (idle) require(std::all_of(before.begin(), before.begin() + reveal,
+                                  [](float v) { return v == 0.f; }), "LFO prefix must be silent");
+    for (int omitted = 0; omitted < (idle ? 4 : 2); ++omitted) {
+        TransitionInput control(idle, omitted);
+        const auto other = capture(*modules[0], host, scene, control, state, baselineCount);
+        const size_t start = idle ? reveal : 2 * ((omitted ? 75 : 17) * blockSize + (omitted ? 111 : 37));
+        require(std::memcmp(before.data(), other.data(), start * sizeof(float)) == 0,
+                "counterfactual diverged before the controlled edit was audible");
+        const size_t end = start + 2 * 12 * blockSize;
+        double peak = 0.;
+        for (size_t i = start; i < end; ++i) peak = std::max(peak, std::abs(double(before[i]) - other[i]));
+        require(peak > 1.e-6, "counterfactual did not change audio");
+        std::cout << scene.name << " omitted edit " << omitted << " peak difference=" << peak << '\n';
+    }
+    return pass;
+}
+
 bool stressPcm(const std::array<Module::Ptr, 2>& modules, HostApplication& host,
                int baselineCount, const fs::path& out) {
     std::ofstream csv(out / "stress-pcm.csv");
@@ -476,6 +566,8 @@ bool stressPcm(const std::array<Module::Ptr, 2>& modules, HostApplication& host,
         allPassed &= pass;
         std::cout << scene.name << " exact stereo PCM=" << (pass ? "PASS" : "FAIL") << std::endl;
     }
+    allPassed &= transitionPcm(modules, host, baselineCount, out, csv, false);
+    allPassed &= transitionPcm(modules, host, baselineCount, out, csv, true);
     csv.flush();
     require(bool(csv), "stress PCM CSV write failed");
     return allPassed;

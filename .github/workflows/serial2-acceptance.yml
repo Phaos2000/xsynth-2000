@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/serial2-acceptance.yml'
       - 'expansion/port/**'
+      - 'expansion/tests/PhaseWrapTests.cpp'
+      - 'expansion/tests/FourLfoRoutingTests.cpp'
       - 'expansion/ci/native-host-ab/NativeHostAB.cpp'
       - 'expansion/ci/native-host-ab/serial_summary.py'
 permissions:
@@ -12,6 +14,8 @@ permissions:
 env:
   PRODUCTION: a4d9301eef067a014e1c955245cd5426b0217453
   AUDITED: 146efe0f72ca6a886061e0d1fe3f259b907b8721
+  CONTROLS: f4e3b122c9b5165ab55922783bcf833cdb6ac1bd
+  OSCILLATOR: 377fe39fa60104e854ee14588c4d1048bdf97503
   _CL_: /MP1
 jobs:
   compare:
@@ -35,14 +39,25 @@ jobs:
           ref: ${{ env.PRODUCTION }}
           path: production
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: controls
+          ref: ${{ env.CONTROLS }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: oscillator
+          ref: ${{ env.OSCILLATOR }}
+          persist-credentials: false
       - name: Build clean VST3 modules and host sequentially
+        id: build
         run: |
           (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
           New-Item -ItemType Directory evidence | Out-Null
           "image=$env:ImageOS $env:ImageVersion" | Set-Content evidence/identity.txt
           Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List | Out-String | Add-Content evidence/identity.txt
-          $expected = @{production=$env:PRODUCTION; audited=$env:AUDITED; candidate=$env:GITHUB_SHA}
-          foreach ($arm in @('production','audited','candidate')) {
+          $expected = @{production=$env:PRODUCTION; audited=$env:AUDITED; controls=$env:CONTROLS; oscillator=$env:OSCILLATOR; candidate=$env:GITHUB_SHA}
+          foreach ($arm in @('production','audited','controls','oscillator','candidate')) {
             $rev = git -C $arm rev-parse HEAD
             if ($rev -ne $expected[$arm]) { throw "Wrong $arm source revision" }
             cmake -S "$arm/expansion" -B "build-$arm" -A x64 -DXSYNTH_BUILD_PC_ONLY_TESTS=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
@@ -70,28 +85,33 @@ jobs:
           $arms = @(
             @{name='audited-optimized'; first=$env:AUDITED_DLL; second=$env:CANDIDATE_DLL; opts=@('--current-baseline')},
             @{name='production-optimized'; first=$env:PRODUCTION_DLL; second=$env:CANDIDATE_DLL; opts=@()},
+            @{name='controls-oscillator'; first=$env:CONTROLS_DLL; second=$env:OSCILLATOR_DLL; opts=@('--current-baseline')},
+            @{name='oscillator-final'; first=$env:OSCILLATOR_DLL; second=$env:CANDIDATE_DLL; opts=@('--current-baseline')},
             @{name='optimized-audited'; first=$env:CANDIDATE_DLL; second=$env:AUDITED_DLL; opts=@('--current-baseline')}
           )
+          $failed = @()
           foreach ($pair in $arms) {
             $dir = "evidence/$($pair.name)"
             $opts = $pair.opts
             & $exe $pair.first $pair.second $dir 0 @opts 2>&1 | Tee-Object "$dir.log"
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($LASTEXITCODE) { $failed += $pair.name; continue }
             $switches = if ($pair.name -eq 'optimized-audited') { @('--inverted') } else { @() }
             python $summary $dir @switches
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($LASTEXITCODE) { $failed += $pair.name }
           }
           & $exe $env:AUDITED_DLL $env:CANDIDATE_DLL evidence/stress 0 --current-baseline --stress-pcm
-          exit $LASTEXITCODE
+          if ($LASTEXITCODE) { $failed += 'stress' }
+          if ($failed.Count) { throw "Failed comparisons: $failed" }
       - name: Check voice, filter, saturation and worker compatibility
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
-          $targets = @('xsynth_plugin_tests','xsynth_voice_steal_tests','xsynth_steal_batch_tests','xsynth_filter_topology_tests','xsynth_distortion_tests','xsynth_distortion_matrix_tests','cpu_cut_golden','cpu_cut_golden_threads','xsynth_worker_pool_lifecycle_tests','xsynth_arp_worker_tests','xsynth_expansion_tests','xsynth_discrete_choice_cadence_tests','xsynth_control_setup_tests','xsynth_four_lfo_routing_tests')
+          $targets = @('xsynth_plugin_tests','xsynth_voice_steal_tests','xsynth_steal_batch_tests','xsynth_filter_topology_tests','xsynth_distortion_tests','xsynth_distortion_matrix_tests','cpu_cut_golden','cpu_cut_golden_threads','xsynth_worker_pool_lifecycle_tests','xsynth_arp_worker_tests','xsynth_expansion_tests','xsynth_discrete_choice_cadence_tests','xsynth_control_setup_tests','xsynth_four_lfo_routing_tests','xsynth_phase_wrap_tests')
           cmake --build build-candidate --config Release --target @targets --parallel 2 -- /p:CL_MPCount=1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $match = '^(plugin|arp_worker_host_exact|voice_stealing|steal_batch_saturation|filter_topology_audit|distortion_production|distortion_matrix|worker_threads_exact|worker_threads_exact_drive6|worker_pool_lifecycle|arp_worker_exact|expansion|discrete_choice_cadence|control_setup|four_lfo_routing)$'
+          $match = '^(plugin|arp_worker_host_exact|voice_stealing|steal_batch_saturation|filter_topology_audit|distortion_production|distortion_matrix|worker_threads_exact|worker_threads_exact_drive6|worker_pool_lifecycle|arp_worker_exact|expansion|discrete_choice_cadence|control_setup|four_lfo_routing|phase_wrap_exact)$'
           $inventory = ctest --test-dir build-candidate -C Release --show-only=json-v1 -R $match | ConvertFrom-Json
-          if ($inventory.tests.Count -ne 15) { throw "Expected 15 selected tests, found $($inventory.tests.Count)" }
+          if ($inventory.tests.Count -ne 16) { throw "Expected 16 selected tests, found $($inventory.tests.Count)" }
           ctest --test-dir build-candidate -C Release -j 1 --no-tests=error --output-on-failure -R $match 2>&1 | Tee-Object evidence/compatibility.log
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
