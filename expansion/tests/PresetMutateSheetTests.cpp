@@ -59,6 +59,16 @@ int main() {
   check(at(mutButton(MutGenerate)).kind == ms::Outcome::Generate && mutButton(MutGenerate).r() == MutSheet.r() - Pad, "GENERATE is the right-most (primary) button");
   s.tiles.resize(8); for (int i = 0; i < 8; ++i) { s.tiles[size_t(i)].distance = i / 8.; for (int k = 0; k < 64; ++k) s.tiles[size_t(i)].thumb[size_t(k)] = float(std::fabs(std::sin(k * .2 + i))); } s.generations = 2;
   s.ran = true; s.kept = 8; s.tried = 17; s.rejected[4] = 3;
+  // Selected incompatible tile disables KEEP for MORPH B without disabling PATCH.
+  s.tiles[1].morphBReason = "B NEEDS SAME USER TABLE - USE PATCH";
+  check(at(mutTile(1), true).kind == ms::Outcome::Audition && !s.canKeep(1) &&
+        !s.keepReason(1).empty(), "incompatible double-click cannot KEEP B");
+  check(at(mutButton(MutKeepButton)).kind != ms::Outcome::Keep, "blocked KEEP cannot run");
+  s.keyboardFocus = mutButton(MutKeepButton);
+  check(ms::key(s, Key::Enter).kind != ms::Outcome::Keep, "stale keyboard KEEP focus cannot bypass incompatibility");
+  check(at(mutTarget(0)).kind == ms::Outcome::TargetChanged && s.canKeep(1) &&
+        s.keepReason(1).empty(), "PATCH target restores KEEP for selected tile");
+  check(at(mutTarget(1)).kind == ms::Outcome::TargetChanged && !s.canKeep(1), "switch back to B blocks the same tile");
   { Recorder q; ms::draw(q, Palette{}, s); check(!q.outside, "tiles draw inside"); }
   auto o = at(mutTile(2)); check(o.kind == ms::Outcome::Audition && o.tile == 2 && s.selected == 2, "click auditions a tile");
   o = at(mutTile(4), true); check(o.kind == ms::Outcome::Keep && o.tile == 4, "double-click keeps a tile");

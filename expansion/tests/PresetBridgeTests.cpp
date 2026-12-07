@@ -127,8 +127,13 @@ int main() {
     check(factory::sameSound(ui.state, kept) && bridge.host.mode == presets::EditorHost<PresetBridge<FakeUi>::Sound>::Mode::Save && bridge.host.sheet.meta.notes.find("Mutated (MUTATE") != std::string::npos, "KEEP plays the candidate and opens the save sheet");
     bridge.message(WM_KEYDOWN, VK_ESCAPE, 0, r);
     // INTO MORPH B: the source stays, the differences go into snapshot B, the wheel drives it.
-    ui.state = origin; ui.doc = {}; bridge.host.hooks.mutate(); click(L::mutTarget(1)); click(L::mutButton(L::MutGenerate)); bridge.message(PresetBridge<FakeUi>::MutateDone, 0, 0, r);
-    State cand = bridge.mutation.candidate(0)->state; click(L::mutTile(0)); click(L::mutButton(L::MutKeepButton));
+    origin[MorphSwitch] = .5; ui.state = origin; ui.doc = {}; bridge.host.hooks.mutate(); click(L::mutTarget(1));
+    bridge.mutation.sheet.locks = ((1u << mutate::SectionCount) - 1u) & ~(1u << mutate::Vcf);
+    bridge.mutation.sheet.guards = 0;
+    click(L::mutButton(L::MutGenerate)); bridge.message(PresetBridge<FakeUi>::MutateDone, 0, 0, r);
+    State cand = bridge.mutation.candidate(0)->state; click(L::mutTile(0));
+    check(bridge.mutation.sheet.canKeep(0) && ui.state[21] == cand[21] && !ui.doc.morph, "compatible B previews its actual scalar endpoint");
+    click(L::mutButton(L::MutKeepButton));
     int diffs = 0; for (int id = 0; id < Count; ++id) diffs += cand[id] != origin[id] && morph::kind(id) != morph::Kind::Excluded;
     check(ui.doc.morph && ui.doc.morph->overlays[0].count == diffs && diffs > 0 && ui.state[21] == origin[21] && morph::sourceIndex(ui.state[MorphSource]) == morph::Wheel, "INTO MORPH B writes snapshot B and keeps the source");
     bridge.message(WM_KEYDOWN, VK_ESCAPE, 0, r); (void)ms::CandidateCount; }
@@ -164,6 +169,16 @@ int main() {
       generate(); check(bridge.mutation.candidate(0) != nullptr, "RANDOM candidate from embedded factory during WIP");
       if (bridge.mutation.candidate(0)) {
         click(L::mutTile(0)); check(ui.state == seeded && sameAssets(seedDoc), "RANDOM tile applies the complete selected seed, not origin assets");
+        click(L::mutTarget(1));
+        check(!bridge.mutation.sheet.canKeep(0) && !bridge.mutation.sheet.keepReason(0).empty() &&
+              ui.state == origin && sameAssets(assets), "incompatible B target restores origin and explains why");
+        click(L::mutButton(L::MutKeepButton));
+        auto tile = L::mutTile(0);
+        bridge.message(WM_LBUTTONDBLCLK, 0, at(tile.x + tile.w / 2, tile.y + tile.h / 2), r);
+        check(bridge.host.mode == presets::EditorHost<PresetBridge<FakeUi>::Sound>::Mode::Mutate &&
+              ui.state == origin && sameAssets(assets), "rejected KEEP and double-click do not open Save");
+        click(L::mutTarget(0));
+        check(bridge.mutation.sheet.canKeep(0) && ui.state == seeded && sameAssets(seedDoc), "switch back to PATCH resumes exact candidate audition");
       }
       click(L::mutButton(L::MutCancel)); check(ui.state == origin && sameAssets(assets), "RANDOM Cancel restores original USER table and state");
       generate();

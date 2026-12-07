@@ -62,7 +62,7 @@ public:
     std::function<void(const Entry &)> moreLikeThis, breed;         // open the MUTATE sheet (NEARBY / BREED)
     // MUTATE sheet events the host does not handle itself: Generate, Stop, Undo, Audition,
     // Keep (apply the candidate before the save sheet opens), Cancel (restore the origin).
-    std::function<void(const mutatesheet::Outcome &)> mutateEvent;
+    std::function<bool(const mutatesheet::Outcome &)> mutateEvent;
     std::function<void(const Entry &)> partner;                     // BREED partner picked
     std::function<void(const std::filesystem::path &)> reveal, remove;
   };
@@ -235,8 +235,8 @@ private:
       for (int i = 0; i < int(Category::Count); ++i) m.push_back(MenuItem::radio(CategoryNames[i], RandomCommand + i, mutation->category == CategoryNames[i]));
       menuOwner = MenuOwner::RandomCategory; menu.open(p, m, layout::MutOption.x, layout::MutOption.b()); return true;
     }
-    case Outcome::Cancel: if (hooks.mutateEvent) hooks.mutateEvent(o); closeMutate(); return true;
-    case Outcome::Keep: if (hooks.mutateEvent) hooks.mutateEvent(o); closeMutate(); saveMutation("Mutated (" + std::string(mutatesheet::ModeNames[int(mutation->mode)]) + ", seed " + std::to_string(mutation->tiles.size() > size_t(o.tile) && o.tile >= 0 ? mutation->tiles[size_t(o.tile)].seed : mutation->seed) + ")."); return true;
+    case Outcome::Cancel: if (hooks.mutateEvent && !hooks.mutateEvent(o)) return true; closeMutate(); return true;
+    case Outcome::Keep: if (!mutation->canKeep(o.tile) || !hooks.mutateEvent || !hooks.mutateEvent(o)) return true; closeMutate(); saveMutation("Mutated (" + std::string(mutatesheet::ModeNames[int(mutation->mode)]) + ", seed " + std::to_string(mutation->tiles.size() > size_t(o.tile) && o.tile >= 0 ? mutation->tiles[size_t(o.tile)].seed : mutation->seed) + ")."); return true;
     default: if (hooks.mutateEvent) hooks.mutateEvent(o); return true;
     }
   }

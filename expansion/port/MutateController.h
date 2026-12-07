@@ -58,23 +58,26 @@ public:
   // Opens the sheet on the current patch. `from` is the preset name for the title bar.
   void begin(const Patch &origin, std::string from) {
     origin_ = origin; history_.clear(); auditioning_ = false;
-    sheet.from = std::move(from); sheet.tiles.clear(); sheet.selected = -1; sheet.generations = 0; sheet.busy = false; sheet.ran = false; sheet.note.clear();
+    sheet.from = std::move(from); sheet.tiles.clear(); sheet.selected = -1; sheet.generations = 0; sheet.busy = false; sheet.ran = false; sheet.note.clear(); sheet.actionError.clear();
   }
   const Patch &origin() const { return origin_; }
   bool auditioning() const { return auditioning_; }
   // GENERATE: marks the sheet busy and returns the request for the worker.
-  Request start() { sheet.busy = true; sheet.seedFocused = false; return request(sheet); }
+  Request start() { sheet.busy = true; sheet.seedFocused = false; sheet.actionError.clear(); return request(sheet); }
   // The worker's answer. Candidates are kept as a new generation; the next GENERATE continues
   // from the next unused seed, so pressing it again always gives new candidates.
   template <class Result> void accept(const Result &r) { accept(r, [](const auto &c) { return c.state; }); }
   // Projection permits the bridge to store the full state+document pair while
   // keeping this controller independent of the engine or asset definitions.
   template <class Result, class Capture> void accept(const Result &r, Capture capture) {
+    accept(r, capture, [](const auto &) { return std::string{}; });
+  }
+  template <class Result, class Capture, class Compat> void accept(const Result &r, Capture capture, Compat compatibility) {
     sheet.busy = false;
     Generation g; g.seed = sheet.seed; g.result = outcome(r);
     for (auto &c : r.kept) {
       if (int(g.patches.size()) == ms::CandidateCount) break;
-      g.patches.push_back(capture(c)); ms::Tile t; t.thumb = c.thumb; t.distance = c.distance; t.seed = c.seed; g.tiles.push_back(t);
+      g.patches.push_back(capture(c)); ms::Tile t; t.thumb = c.thumb; t.distance = c.distance; t.seed = c.seed; t.morphBReason = compatibility(c); g.tiles.push_back(t);
     }
     if (g.patches.empty() && !history_.empty()) showResult(g.result); // nothing new: keep the previous tiles, show why
     else { history_.push_back(std::move(g)); show(); }
@@ -95,7 +98,7 @@ private:
   void show() {
     auto &g = history_.back(); sheet.tiles = g.tiles; showResult(g.result); sheet.selected = -1; sheet.generations = int(history_.size());
   }
-  void showResult(const Outcome &o) { sheet.ran = true; sheet.rejected = o.rejected; sheet.kept = o.kept; sheet.tried = o.tried; sheet.note = o.note; }
+  void showResult(const Outcome &o) { sheet.actionError.clear(); sheet.ran = true; sheet.rejected = o.rejected; sheet.kept = o.kept; sheet.tried = o.tried; sheet.note = o.note; }
   Patch origin_{}; std::vector<Generation> history_; bool auditioning_ = false;
 };
 } // namespace xs::presets::mutatectl

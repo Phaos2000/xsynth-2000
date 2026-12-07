@@ -119,6 +119,7 @@ struct Candidate : Patch {
   uint64_t seed = 0; double distance = 0; Features features;
   std::array<float, 64> thumb{};    // level envelope 0..1 for the tile
   Reject reason = Accepted;
+  std::string morphBReason; // computed by the editor worker, not the audio guard
   const char *label() const { return distance < .15 ? "near" : distance < .4 ? "mid" : "far"; }
 };
 struct Result { std::vector<Candidate> kept; int tried = 0; std::array<int, RejectCount> rejected{}; bool cancelled = false, timedOut = false;

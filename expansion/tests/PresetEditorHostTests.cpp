@@ -192,6 +192,30 @@ int main() {
   check(!host.currentEntry() && host.browser.selected == -1 && sound == 92, "DSSI import detaches library association");
   host.cancel(); check(host.currentEntry() && host.currentEntry()->meta.id == ownId && sound == previousSound, "browser Cancel restores library sound and id after import");
 
+  // No save sheet may open from blocked B, including double-click; the
+  // engine can also reject a stale or failed apply even if the tile was enabled.
+  {
+    namespace ms = mutatesheet;
+    ms::State mutation; mutation.target = ms::Target::MorphB; mutation.tiles.resize(2);
+    mutation.tiles[0].morphBReason = "B NEEDS SAME USER TABLE - USE PATCH";
+    host.mutation = &mutation; host.openMutate();
+    int keepCalls = 0; bool permitKeep = false, permitCancel = false;
+    h.mutateEvent = [&](const ms::Outcome &o) {
+      if (o.kind == ms::Outcome::Keep) { ++keepCalls; return permitKeep; }
+      return o.kind != ms::Outcome::Cancel || permitCancel;
+    };
+    auto hit = [&](Rect q, bool dbl = false) { host.mouseDown(p, q.x + q.w / 2, q.y + q.h / 2, dbl); };
+    hit(mutButton(MutCancel));
+    check(host.mode == EditorHost<int>::Mode::Mutate, "failed restore keeps MUTATE sheet open");
+    permitCancel = true;
+    hit(mutTile(0), true); hit(mutButton(MutKeepButton));
+    check(host.mode == EditorHost<int>::Mode::Mutate && keepCalls == 0, "blocked B double-click and button never open Save");
+    hit(mutTarget(0)); hit(mutButton(MutKeepButton));
+    check(host.mode == EditorHost<int>::Mode::Mutate && keepCalls == 1, "failed final apply vetoes the Save sheet");
+    permitKeep = true; hit(mutButton(MutKeepButton));
+    check(host.mode == EditorHost<int>::Mode::Save && keepCalls == 2, "PATCH remains an explicit valid alternative");
+    host.closeSave(); host.mutation = nullptr; h.mutateEvent = {};
+  }
   // 10. File-name safety.
   check(safeFileStem("CON") == "CON_" && safeFileStem("lpt1.x") == "lpt1.x_" && safeFileStem("a<b>") == "a_b_" && safeFileStem(" . ") == "Untitled" && safeFileStem("Ok.") == "Ok", "safe file stems");
   check(safeRelativeFolder("") && safeRelativeFolder("Leads/Acid") && !safeRelativeFolder("../x") && !safeRelativeFolder("/abs") && !safeRelativeFolder("a/../../b"), "folders stay inside the library");

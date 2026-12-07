@@ -75,7 +75,7 @@ inline constexpr int CandidateCount = layout::MutTileCols * layout::MutTileRows;
 // Distance words: the same bands as xs::mutate::Candidate::label() (MutateGuard.h).
 inline const char *distanceWord(double d) { return d < .15 ? "NEAR" : d < .4 ? "MID" : "FAR"; }
 // What a tile shows; the controller keeps the candidate States.
-struct Tile { std::array<float, 64> thumb{}; double distance = 0; uint64_t seed = 0; };
+struct Tile { std::array<float, 64> thumb{}; double distance = 0; uint64_t seed = 0; std::string morphBReason; };
 
 struct State {
   std::string from;                 // preset the candidates come from (title bar)
@@ -90,14 +90,19 @@ struct State {
   std::array<int, GuardCount> rejected{}; bool ran = false; // per-guard rejections of the last run
   int kept = 0, tried = 0;          // RESULT readout
   std::string note;                 // RESULT readout override ("stopped", "time limit", errors)
+  std::string actionError;          // apply/restore failed; never silently close the sheet
   bool busy = false;                // generating (GENERATE shows STOP)
   std::vector<Tile> tiles; int selected = -1; int generations = 0;
+  std::string keepReason(int i) const {
+    return target == Target::MorphB && i >= 0 && i < int(tiles.size()) ? tiles[size_t(i)].morphBReason : std::string{};
+  }
+  bool canKeep(int i) const { return !busy && i >= 0 && i < int(tiles.size()) && keepReason(i).empty(); }
   void setSeed(uint64_t s) { seed = s; seedText = std::to_string(s); }
   bool optionRow() const { return mode == Mode::Breed || mode == Mode::Random; }
   bool keep(int i) const { return i < LockCount ? ((locks >> i) & 1u) != 0 : i == LockCount ? keepVoicing : keepControls; }
 };
 inline std::string keepName(int i) { return i < LockCount ? LockNames[i] : i == LockCount ? "VOICING" : "CONTROLS"; }
-struct Outcome { enum Kind { None, Redraw, Generate, Stop, Undo, Audition, Keep, Cancel, PartnerMenu, CategoryMenu } kind = None; int tile = -1; };
+struct Outcome { enum Kind { None, Redraw, Generate, Stop, Undo, Audition, Keep, Cancel, PartnerMenu, CategoryMenu, TargetChanged } kind = None; int tile = -1; };
 
 inline std::vector<Rect> stops(const State &s) {
   using namespace layout;
@@ -111,7 +116,7 @@ inline std::vector<Rect> stops(const State &s) {
   out.insert(out.end(), {MutStrict, MutNote, MutHold});
   for (int i = 0; i < int(s.tiles.size()) && i < CandidateCount; ++i) out.push_back(mutTile(i));
   if (s.generations > 1) out.push_back(mutButton(MutUndo));
-  out.push_back(mutButton(MutCancel)); if (s.selected >= 0) out.push_back(mutButton(MutKeepButton));
+  out.push_back(mutButton(MutCancel)); if (s.canKeep(s.selected)) out.push_back(mutButton(MutKeepButton));
   out.push_back(mutButton(MutGenerate)); return out;
 }
 inline void draw(Painter &p, const Palette &c, const State &s) {
@@ -149,7 +154,8 @@ inline void draw(Painter &p, const Palette &c, const State &s) {
   label(MutStrict, "TEST");
   char hold[24]; std::snprintf(hold, sizeof hold, "HOLD: %.1f S", HoldSeconds[s.hold]);
   dropdown(p, c, MutStrict, StrictNames[s.strict]); dropdown(p, c, MutNote, RenderNotes[s.render]); dropdown(p, c, MutHold, hold);
-  std::string result = s.busy ? "WORKING..." : !s.note.empty() ? s.note : s.ran ? std::to_string(s.kept) + " OF " + std::to_string(s.tried) + " KEPT" : "-";
+  const auto blocked = s.keepReason(s.selected);
+  std::string result = s.busy ? "WORKING..." : !s.actionError.empty() ? s.actionError : !blocked.empty() ? blocked : !s.note.empty() ? s.note : s.ran ? std::to_string(s.kept) + " OF " + std::to_string(s.tried) + " KEPT" : "-";
   label(MutResult, "RESULTS"); readout(p, c, MutResult, result, !s.ran && !s.busy && s.note.empty());
   for (int i = 0; i < CandidateCount; ++i) {
     auto r = mutTile(i); well(p, c, r);
@@ -173,7 +179,7 @@ inline void draw(Painter &p, const Palette &c, const State &s) {
   }
   if (s.generations > 1 && !s.busy) button(p, c, mutButton(MutUndo), "UNDO"); else disabledButton(p, c, mutButton(MutUndo), "UNDO");
   button(p, c, mutButton(MutCancel), "CANCEL");
-  if (s.selected >= 0 && !s.busy) button(p, c, mutButton(MutKeepButton), "KEEP..."); else disabledButton(p, c, mutButton(MutKeepButton), "KEEP...");
+  if (s.canKeep(s.selected)) button(p, c, mutButton(MutKeepButton), "KEEP..."); else disabledButton(p, c, mutButton(MutKeepButton), "KEEP...");
   primaryButton(p, c, mutButton(MutGenerate), s.busy ? "STOP" : "GENERATE " + std::to_string(CandidateCount));
   if (!s.seedFocused) { auto all = stops(s); if (std::any_of(all.begin(), all.end(), [&](Rect r) { return sameRect(r, s.keyboardFocus); })) focusOutline(p, c, s.keyboardFocus); }
 }
@@ -191,7 +197,7 @@ inline Outcome click(State &s, int x, int y, bool doubleClick = false) {
   s.seedFocused = MutSeed.contains(x, y);
   if (s.seedFocused) return redraw;
   for (int i = 0; i < 4; ++i) if (mutMode(i).contains(x, y)) { s.mode = Mode(i); return redraw; }
-  for (int i = 0; i < 2; ++i) if (mutTarget(i).contains(x, y)) { s.target = Target(i); return redraw; }
+  for (int i = 0; i < 2; ++i) if (mutTarget(i).contains(x, y)) { if (s.target == Target(i)) return redraw; s.target = Target(i); return {Outcome::TargetChanged, s.selected}; }
   if (s.optionRow() && MutOption.contains(x, y)) return {s.mode == Mode::Breed ? Outcome::PartnerMenu : Outcome::CategoryMenu};
   if (MutStrength.contains(x, y)) { // click position sets the amount, 5 % steps, 5..100
     int inner = MutStrength.w - 2 * Gap; double t = double(x - MutStrength.x - Gap) / inner;
@@ -207,11 +213,11 @@ inline Outcome click(State &s, int x, int y, bool doubleClick = false) {
   if (MutHold.contains(x, y)) { s.hold = (s.hold + 1) % 3; return redraw; }
   for (int i = 0; i < CandidateCount; ++i) if (mutTile(i).contains(x, y)) {
     if (i >= int(s.tiles.size())) return inactive;
-    s.selected = i; return {doubleClick ? Outcome::Keep : Outcome::Audition, i};
+    s.selected = i; return {doubleClick && s.canKeep(i) ? Outcome::Keep : Outcome::Audition, i};
   }
   if (mutButton(MutGenerate).contains(x, y)) return {Outcome::Generate};
   if (mutButton(MutUndo).contains(x, y)) return s.generations > 1 ? Outcome{Outcome::Undo} : inactive;
-  if (mutButton(MutKeepButton).contains(x, y)) return s.selected >= 0 ? Outcome{Outcome::Keep, s.selected} : inactive;
+  if (mutButton(MutKeepButton).contains(x, y)) return s.canKeep(s.selected) ? Outcome{Outcome::Keep, s.selected} : inactive;
   if (mutButton(MutCancel).contains(x, y)) return {Outcome::Cancel};
   return redraw;
 }

@@ -12,6 +12,7 @@
 #include "PresetBrowser.h"
 #include "MutateController.h"
 #include "MutateGuard.h"
+#include "MutateMorphTarget.h"
 #include "ModuleMenus.h"
 #include <atomic>
 #include <mutex>
@@ -66,7 +67,7 @@ public:
     h.moreLikeThis = [this](const presets::Entry &e) { int i = host.lib.find(e.meta.id); if (i >= 0) host.audition(i); beginMutate(presets::mutatesheet::Mode::Nearby); };
     h.breed = [this](const presets::Entry &e) { beginMutate(presets::mutatesheet::Mode::Breed); setPartner(e); };
     h.partner = [this](const presets::Entry &e) { setPartner(e); };
-    h.mutateEvent = [this](const presets::mutatesheet::Outcome &o) { mutateEvent(o); };
+    h.mutateEvent = [this](const presets::mutatesheet::Outcome &o) { return mutateEvent(o); };
   }
   bool active() const { return host.isOpen() || host.menu.isOpen() || module.isOpen(); }
 
@@ -175,24 +176,48 @@ private:
     if (decodeEntry(e, s, doc)) { partnerState = s; mutation.sheet.partner = e.meta.name; } else { partnerState.reset(); mutation.sheet.partner.clear(); mutation.failed("PARTNER UNREADABLE"); }
     changed();
   }
-  void mutateEvent(const presets::mutatesheet::Outcome &o) {
+  bool mutateEvent(const presets::mutatesheet::Outcome &o) {
     using K = presets::mutatesheet::Outcome;
+    bool ok = true;
     switch (o.kind) {
     case K::Generate: startGenerate(); break;
     case K::Stop: cancel = true; break;
-    case K::Undo: mutation.undo(); break;
-    case K::Audition: if (auto *c = mutation.audition(o.tile)) apply(c->state, c->doc); break;
-    case K::Keep: stopWorker(); keepCandidate(o.tile); break;
-    case K::Cancel: stopWorker(); if (mutation.auditioning()) apply(mutation.origin().state, mutation.origin().doc); break;
+    case K::Undo: if (mutation.undo() && mutation.sheet.target == presets::mutatesheet::Target::MorphB && mutation.auditioning()) restoreOrigin(); break;
+    case K::Audition: auditionCandidate(o.tile); break;
+    case K::TargetChanged: if (o.tile >= 0) auditionCandidate(o.tile); else if (mutation.auditioning()) restoreOrigin(); break;
+    case K::Keep: stopWorker(); ok = keepCandidate(o.tile); break;
+    case K::Cancel: stopWorker(); if (mutation.auditioning()) ok = restoreOrigin(); break;
     default: break;
     }
-    changed();
+    changed(); return ok;
+  }
+  bool restoreOrigin() {
+    mutation.sheet.actionError.clear();
+    if (apply(mutation.origin().state, mutation.origin().doc)) return true;
+    mutation.sheet.actionError = "COULD NOT RESTORE - RETRY CANCEL"; return false;
+  }
+  void auditionCandidate(int tile) {
+    const auto *c = mutation.audition(tile); if (!c) return;
+    mutation.sheet.actionError.clear();
+    if (mutation.sheet.target == presets::mutatesheet::Target::Patch) {
+      if (!apply(c->state, c->doc)) mutation.sheet.actionError = "COULD NOT AUDITION";
+      return;
+    }
+    auto b = mutate::morphBTransfer(mutation.origin(), *c);
+    if (b.conflict != mutate::BConflict::None) {
+      // The selected tile remains visible with the reason; do not audition
+      // an incompatible PATCH while the user has chosen MORPH B.
+      mutation.sheet.tiles[size_t(tile)].morphBReason = mutate::bConflictText(b.conflict);
+      restoreOrigin();
+      return;
+    }
+    if (!apply(b.audition.state, b.audition.doc)) mutation.sheet.actionError = "COULD NOT AUDITION";
   }
   void startGenerate() {
     stopWorker();
     auto &sheet = mutation.sheet;
     if (sheet.mode == presets::mutatesheet::Mode::Breed && !partnerState) { mutation.failed("PICK A PARTNER"); return; }
-    mutate::Patch base = mutation.origin();
+    mutate::Patch origin = mutation.origin(), base = origin;
     if (sheet.mode == presets::mutatesheet::Mode::Random) {
       if (auto *seed = presets::randomFactorySeed(bank, sheet.category, sheet.seed)) {
         mutate::Patch selected;
@@ -201,11 +226,15 @@ private:
     }
     auto request = mutation.start(); mutate::GenerateSpec spec; presets::mutatectl::toSpec(request, spec);
     cancel = false; std::optional<State> partner = partnerState; HWND window = editor.window;
-    worker = std::thread([this, base=std::move(base), spec, partner, window]() mutable {
+    worker = std::thread([this, origin=std::move(origin), base=std::move(base), spec, partner, window]() mutable {
       if (partner) spec.partner = &*partner;
       spec.cancel = &cancel;
       mutate::Result r;
-      try { r = mutate::generate(base.state, base.doc, spec); } catch (...) { r = {}; r.cancelled = true; }
+      try {
+        r = mutate::generate(base.state, base.doc, spec);
+        for (auto &c : r.kept)
+          c.morphBReason = mutate::bConflictText(mutate::morphBTransfer(origin, c).conflict);
+      } catch (...) { r = {}; r.cancelled = true; }
       { std::lock_guard<std::mutex> lock(done); result = std::move(r); }
       if (window) PostMessageW(window, MutateDone, 0, 0);
     });
@@ -213,7 +242,12 @@ private:
   void finishGenerate() {
     if (worker.joinable()) worker.join();
     std::optional<mutate::Result> r; { std::lock_guard<std::mutex> lock(done); r.swap(result); }
-    if (r) mutation.accept(*r, [](const mutate::Candidate &c) -> mutate::Patch { return c; }); else mutation.sheet.busy = false;
+    if (r) {
+      mutation.accept(*r, [](const mutate::Candidate &c) -> mutate::Patch { return c; },
+        [](const mutate::Candidate &c) { return c.morphBReason; });
+      if (mutation.sheet.target == presets::mutatesheet::Target::MorphB && mutation.sheet.selected < 0 && mutation.auditioning())
+        restoreOrigin();
+    } else mutation.sheet.busy = false;
     changed();
   }
   void stopWorker() {
@@ -223,16 +257,19 @@ private:
   // KEEP: INTO PATCH plays the candidate as the patch; INTO MORPH B keeps the source and writes
   // the candidate's differences into morph snapshot B, with the wheel driving A > B if MORPH
   // had no source yet. The save sheet opens next (EditorHost::saveMutation).
-  void keepCandidate(int tile) {
-    const auto *c = mutation.candidate(tile); if (!c) return;
-    if (mutation.sheet.target == presets::mutatesheet::Target::Patch) { apply(c->state, c->doc); return; }
-    State s = mutation.origin().state; table::Document doc = mutation.origin().doc;
-    morph::Set set = doc.morph ? *doc.morph : morph::Set{};
-    auto &b = set.overlays[0]; b = {};
-    for (int id = 0; id < Count; ++id) if (c->state[id] != s[id]) b.put(id, c->state[id]);
-    doc.morph = std::make_shared<const morph::Set>(set);
-    if (morph::sourceIndex(s[MorphSource]) == morph::Off) { s[MorphSource] = double(morph::Wheel) / (morph::SourceCount - 1); s[MorphDepth] = 1; }
-    apply(s, doc);
+  bool keepCandidate(int tile) {
+    const auto *c = mutation.candidate(tile); if (!c) return false;
+    mutation.sheet.actionError.clear();
+    if (mutation.sheet.target == presets::mutatesheet::Target::Patch) {
+      if (apply(c->state, c->doc)) return true;
+    } else {
+      auto b = mutate::morphBTransfer(mutation.origin(), *c);
+      if (b.conflict != mutate::BConflict::None) {
+        mutation.sheet.actionError = mutate::bConflictText(b.conflict); return false;
+      }
+      if (apply(b.kept.state, b.kept.doc)) return true;
+    }
+    mutation.sheet.actionError = "COULD NOT APPLY"; return false;
   }
   bool decodeEntry(const presets::Entry &e, State &s, table::Document &doc) {
     if (presets::isLegacy(e)) { if (e.factoryIndex < 0 || e.factoryIndex >= factory::Count) return false; s = factory::presetState(e.factoryIndex); return true; }

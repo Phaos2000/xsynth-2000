@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
   std::string out = argc > 1 ? argv[1] : ".";
   auto lib = sample(); auto pal = graphite();
   for (int scale : {1, 2}) {
-    for (int which = 0; which < 5; ++which) {
+    for (int which = 0; which < 6; ++which) {
       int w = 992 * scale, h = 568 * scale; BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
       HDC dc = CreateCompatibleDC(nullptr); void *bits = nullptr; HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); auto old = SelectObject(dc, bmp);
       {
@@ -50,14 +50,16 @@ int main(int argc, char **argv) {
           auto context = scale == 2 ? browserRightClick(s, r.x + 120, r.y + 10) : BrowserOutcome{};
           drawBrowser(p, pal, lib, s);
           if (context.kind == BrowserOutcome::RowMenu) { static xs::menu::MenuState rm; rm.open(p, menus::rowMenu(lib, context.entry), r.x + 120, r.y + 10); drawMenu(p, pal, rm); }
-        } else if (which >= 3) { // 3: MUTATE mode after a run; 4: BREED (partner row), before a run
+        } else if (which >= 3) { // 3: MUTATE after a run; 4: BREED before a run; 5: incompatible RANDOM into B
           for (int y = 48; y < 568; y += 40) p.gradient({0, y, 992, 40}, 0x2A2E32, 0x1F2226);   // stand-in face
           namespace ms = xs::presets::mutatesheet; ms::State s; s.from = "Dyson Swarm"; s.setSeed(41377);
           s.locks = (1u << 4) | (1u << 6) | (1u << 8);
-          if (which == 3) {
+          if (which == 3 || which == 5) {
             s.ran = true; s.kept = 8; s.tried = 17; s.rejected[0] = 2; s.rejected[4] = 3; s.rejected[5] = 4;
             for (int i = 0; i < 8; ++i) { ms::Tile t; t.distance = .05 + .07 * i; for (int k = 0; k < 64; ++k) { double x = k / 63.; double att = std::min(1., x * (3 + i)); t.thumb[size_t(k)] = float(att * std::exp(-x * (.5 + .4 * (i % 4))) * (.75 + .25 * std::sin(x * (6 + 2 * i)))); } s.tiles.push_back(t); }
             s.selected = 2; s.generations = 2;
+            if (which == 5) { s.mode = ms::Mode::Random; s.target = ms::Target::MorphB;
+              s.tiles[2].morphBReason = "B NEEDS SAME USER TABLE - USE PATCH"; }
           } else { s.mode = ms::Mode::Breed; s.partner = "Reese Cathedral"; s.target = ms::Target::MorphB; s.strength = 20; }
           ms::draw(p, pal, s);
         } else if (which == 2) {
@@ -89,7 +91,7 @@ int main(int argc, char **argv) {
         }
       }
       GdiFlush();
-      auto name = out + "/" + (which == 4 ? "mutate-sheet-breed" : which == 3 ? "mutate-sheet" : which == 2 ? "themed-menu" : which ? "preset-save" : "preset-browser") + (scale == 2 ? "@2x" : "") + ".bmp";
+      auto name = out + "/" + (which == 5 ? "mutate-sheet-b-blocked" : which == 4 ? "mutate-sheet-breed" : which == 3 ? "mutate-sheet" : which == 2 ? "themed-menu" : which ? "preset-save" : "preset-browser") + (scale == 2 ? "@2x" : "") + ".bmp";
       bool ok = save(name, w, h, static_cast<uint32_t *>(bits));
       SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc);
       if (!ok) { std::fprintf(stderr, "could not write %s\n", name.c_str()); return 1; }

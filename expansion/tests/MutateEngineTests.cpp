@@ -2,6 +2,7 @@
 // (toSpec), generate() on the offline render, the result into the controller's tiles.
 #include "MutateController.h"
 #include "MutateGuard.h"
+#include "MutateMorphTarget.h"
 #include "NewInstanceDefaults.h"
 #include "PresetDocument.h"
 #include "PresetFactory.h"
@@ -84,6 +85,89 @@ int main() {
     // old generation's map, not whatever seed was used most recently.
     auto second = mutate::generate(origin, a, assetSpec); session.accept(second, capture);
     check(session.undo() && session.candidate(0) && session.candidate(0)->doc.slots[4]->playback.pcm == pcmB, "UNDO restores previous generation's assets");
+    // MORPH B cannot substitute a different waveform in the same numeric
+    // slot, but can reuse identical audio under another slot/name.
+    using BC = mutate::BConflict;
+    mutate::Patch original{origin, a};
+    mutate::Patch different{origin, b};
+    check(mutate::morphBTransfer(original, different).conflict == BC::UserTable, "same USER slot, different PCM must not transfer into B");
+    mutate::Patch match{origin, b};
+    for (int osc = 0; osc < 2; ++osc) match.state[oscParam(osc, 2)] = 7. / 15;
+    match.doc.slots[7] = table::prepareUser(pcmA, 256, 1, "Same audio, other slot and name");
+    match.state[21] = .3;
+    auto compatible = mutate::morphBTransfer(original, match);
+    check(compatible.conflict == BC::None && compatible.kept.doc.slots[4] == a.slots[4] &&
+          compatible.kept.state[oscParam(0, 2)] == origin[oscParam(0, 2)] &&
+          compatible.kept.doc.morph && compatible.kept.doc.morph->overlays[0].find(21) >= 0 &&
+          !compatible.audition.doc.morph, "compatible B uses original source, no slot copy, new scalar overlay");
+    check(mutate::render(compatible.audition.state, compatible.audition.doc, assetSpec.render) ==
+          mutate::render(match.state, match.doc, assetSpec.render), "compatible flattened B preview renders exact desired audio");
+    // Independently exercise the real engine + runtime at saved B (not
+    // just the helper's flattened parameter receiver).
+    auto liveMorph = std::make_unique<morph::Runtime>(); bool installed = false;
+    auto endpointHook = [&](Engine &engine, double time) {
+      if (!installed) {
+        liveMorph->install(*compatible.kept.doc.morph, compatible.kept.state.data(), engine);
+        liveMorph->setAudition(1); installed = true;
+      }
+      liveMorph->tick(engine, morph::Inputs{}, true);
+      if (time >= assetSpec.render.hold && time < assetSpec.render.hold + 16 / assetSpec.render.rate)
+        engine.note(assetSpec.render.note, false);
+    };
+    auto endpointAudio = table::renderPatch(compatible.kept.state, compatible.kept.doc,
+      assetSpec.render.note, assetSpec.render.velocity, assetSpec.render.hold + assetSpec.render.tail,
+      assetSpec.render.rate, table::CapturePoint::Output, {}, nullptr, endpointHook);
+    auto previewAudio = mutate::render(compatible.audition.state, compatible.audition.doc, assetSpec.render);
+    check(endpointAudio == previewAudio, "saved B rendered by real runtime equals flattened audition audio");
+    auto adaptiveA = original, adaptiveB = original;
+    std::vector<float> adaptivePCM; for (int frame = 0; frame < 3; ++frame) adaptivePCM.insert(adaptivePCM.end(), pcmA.begin(), pcmA.end());
+    adaptiveA.doc.slots[4] = table::prepareUser(adaptivePCM, 256, 3, "Adaptive A", 0, 0, {0.f, .3f, 1.f});
+    adaptiveB.doc.slots[4] = table::prepareUser(adaptivePCM, 256, 3, "Adaptive B", 0, 0, {0.f, .7f, 1.f});
+    check(mutate::morphBTransfer(adaptiveA, adaptiveB).conflict == BC::UserTable, "same PCM but different adaptive positions not interchangeable");
+    auto wrongRoute = match; wrongRoute.doc.matrixTargets[0] = LfoModifierDestinationFirst;
+    check(mutate::morphBTransfer(original, wrongRoute).conflict == BC::None, "inactive LFMX does not prohibit compatible B");
+    auto routeA = original; routeA.state[matrixId(0)] = .1;
+    wrongRoute.state[matrixId(0)] = .1; wrongRoute.state[matrixId(0,2)] = .8;
+    check(mutate::morphBTransfer(routeA, wrongRoute).conflict == BC::Routing, "active LFMX routing at B cannot be transferred");
+    auto fixedVoice = match; fixedVoice.state[VoiceMode] = 1;
+    check(mutate::morphBTransfer(original, fixedVoice).conflict == BC::Structure, "voice structure not transferable");
+    auto wave = match; wave.state[oscParam(0,0)] = 0;
+    check(mutate::morphBTransfer(original, wave).conflict == BC::OscSource, "active source mismatch prohibited");
+    auto plainA = original; plainA.state[oscParam(0,0)] = plainA.state[oscParam(1,0)] = 0;
+    auto plainB = plainA; plainB.state[oscParam(0,1)] = 1; plainB.state[oscParam(1,2)] = 1;
+    check(mutate::morphBTransfer(plainA, plainB).conflict == BC::None, "dormant ROM and USER selectors do not prohibit B");
+    mutate::Patch legacyA{defaults(), {}}; auto legacyB = legacyA;
+    legacyB.state[21] = .3;
+    check(mutate::bEngine(legacyA)->usingLegacy() && mutate::morphBTransfer(legacyA, legacyB).conflict == BC::None,
+          "compatible scalar B uses the legacy engine");
+    legacyB.state[matrixId(0, 1)] = 1;
+    check(!mutate::bEngine(legacyB)->usingLegacy() && mutate::morphBTransfer(legacyA, legacyB).conflict == BC::EngineEffect,
+          "dormant route may still change the engine path and must not be accepted");
+    auto discreteB = match; discreteB.state[FilterType] = origin[FilterType] == 0 ? 1 : 0;
+    auto holdA = original; holdA.state[MorphSwitch] = 0;
+    check(mutate::morphBTransfer(holdA, discreteB).conflict == BC::DiscretePolicy, "HOLD A blocks incompatible discrete change");
+    holdA.state[MorphSwitch] = .5;
+    auto switched = mutate::morphBTransfer(holdA, discreteB);
+    check(switched.conflict == BC::None && switched.kept.state[MorphSwitch] == .5 &&
+          switched.audition.state[FilterType] == discreteB.state[FilterType], "AT 50% makes same discrete change representable without changing policy");
+    auto notePolicy = original; notePolicy.state[MorphSwitch] = 1; notePolicy.state[MorphSnapshots] = 2. / 3;
+    notePolicy.state[MorphCurve] = 1. / 3; // exponential at a three-segment B
+    check(mutate::morphBTransfer(notePolicy, discreteB).conflict == BC::DiscretePolicy, "AT NOTE-ON with nonlinear intermediate B must prove actual choice");
+    notePolicy.state[MorphCurve] = 0;
+    check(mutate::morphBTransfer(notePolicy, discreteB).conflict == BC::None, "AT NOTE-ON linear intermediate B is compatible");
+    auto runA = original; runA.state[lfoFeature(0, 4)] = .25; runA.state[MorphSwitch] = .5;
+    auto phaseB = runA; phaseB.state[lfoParam(0, 5)] = runA.state[lfoParam(0, 5)] == 0 ? .5 : 0;
+    check(mutate::morphBTransfer(runA, phaseB).conflict == BC::EngineEffect, "phase morph must not silently clear the run mode");
+    runA.state[lfoFeature(0, 4)] = phaseB.state[lfoFeature(0, 4)] = 0;
+    check(mutate::morphBTransfer(runA, phaseB).conflict == BC::None, "phase remains compatible with run off");
+    auto existingSet = std::make_shared<morph::Set>(); existingSet->overlays[1].put(21, .8);
+    auto withMorph = original; withMorph.doc.morph = existingSet; withMorph.state[MorphSnapshots] = 1. / 3;
+    auto sameSetCandidate = withMorph; sameSetCandidate.state[21] = .4;
+    auto bWithC = mutate::morphBTransfer(withMorph, sameSetCandidate);
+    check(bWithC.conflict == BC::None && bWithC.kept.doc.morph->overlays[1].find(21) >= 0 &&
+          bWithC.audition.state[21] == sameSetCandidate.state[21] && !bWithC.audition.doc.morph, "existing C retained while B audition is exact");
+    auto seedMorph = match; seedMorph.doc.morph = existingSet;
+    check(mutate::morphBTransfer(original, seedMorph).conflict == BC::SeedMorph, "independent dynamic MORPH seed fails closed");
     // BREED's scalar selection never takes source/table/slot from B, even when
     // partner references the same slot or an entirely different numeric slot.
     auto partner = selected.state; partner[oscParam(1, 2)] = 7. / 15; partner[oscParam(1, 0)] = .5;
