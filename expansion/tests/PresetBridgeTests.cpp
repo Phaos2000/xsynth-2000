@@ -4,6 +4,8 @@
 // and drawing with the GDI painter.
 #include "Core.h"
 #include "PresetEditorBridge.h"
+#include <atomic>
+#include <functional>
 #include <iostream>
 using namespace xs;
 static int failures = 0;
@@ -11,6 +13,7 @@ static void check(bool ok, const char *what) { if (!ok) { std::cerr << "FAIL: " 
 
 struct FakeOwner {
   std::function<State()> read;
+  std::function<double()> readTempo;
   std::function<table::Document()> readAssets;
   std::function<bool(const State &, const table::Document &)> restoreDocument;
 };
@@ -152,6 +155,52 @@ int main() {
     int diffs = 0; for (int id = 0; id < Count; ++id) diffs += cand[id] != origin[id] && morph::kind(id) != morph::Kind::Excluded;
     check(ui.doc.morph && ui.doc.morph->overlays[0].count == diffs && diffs > 0 && ui.state[21] == origin[21] && morph::sourceIndex(ui.state[MorphSource]) == morph::Wheel, "INTO MORPH B writes snapshot B and keeps the source");
     bridge.message(WM_KEYDOWN, VK_ESCAPE, 0, r); (void)ms::CandidateCount; }
+  // The editor samples host tempo before starting the MUTATE worker. A short
+  // alternating ARP pattern gives the worker thumbnail an audible tempo reference.
+  {
+    constexpr double hostTempo = 73.;
+    const DWORD editorThread = GetCurrentThreadId();
+    std::atomic<int> reads{0};
+    std::atomic<DWORD> readerThread{0};
+    owner.readTempo = [&] {
+      ++reads;
+      readerThread = GetCurrentThreadId();
+      return hostTempo;
+    };
+    ui.state = factory::initState();
+    ui.state[ArpState] = .5;
+    ui.state[ArpRate] = 7./11;
+    ui.state[ArpGate] = .1;
+    auto pattern = std::make_shared<arp::Patch>();
+    pattern->slots[0].length = 2;
+    pattern->slots[0].steps[1].on = false;
+    ui.doc = {};
+    ui.doc.arp = pattern;
+
+    bridge.host.hooks.mutate();
+    auto &sheet = bridge.mutation.sheet;
+    sheet.locks = (1u << mutate::SectionCount) - 1u;
+    sheet.guards = 0;
+    sheet.hold = 0;
+    const auto request = presets::mutatectl::request(sheet);
+    auto click = [&](presets::layout::Rect q) { bridge.message(WM_LBUTTONDOWN, 0, at(q.x + q.w / 2, q.y + q.h / 2), r); };
+    click(presets::layout::mutButton(presets::layout::MutGenerate));
+    waitMutation();
+    check(reads == 1 && readerThread == editorThread, "GENERATE captures host tempo once on the editor thread");
+    const auto *candidate = bridge.mutation.candidate(0);
+    check(candidate && !sheet.tiles.empty(), "tempo fixture produced a candidate");
+    if (candidate && !sheet.tiles.empty()) {
+      mutate::RenderSpec spec;
+      spec.note = request.note;
+      spec.hold = request.hold;
+      const auto fallback = mutate::thumbnail(mutate::render(candidate->state, candidate->doc, spec));
+      spec.bpm = hostTempo;
+      const auto expected = mutate::thumbnail(mutate::render(candidate->state, candidate->doc, spec));
+      check(expected != fallback && sheet.tiles.front().thumb == expected, "worker thumbnail follows the captured BPM");
+    }
+    click(presets::layout::mutButton(presets::layout::MutCancel));
+    owner.readTempo = {};
+  }
   // RANDOM must select the embedded factory bank during WIP and must not play
   // a chosen seed against whatever USER slot happened to be in the origin.
   { namespace L = presets::layout; namespace ms = presets::mutatesheet;

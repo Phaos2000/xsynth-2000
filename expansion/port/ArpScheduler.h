@@ -3,7 +3,35 @@
 #include "ExpansionParameters.h"
 #include "Arp.h"
 #include <algorithm>
+#include <cmath>
 namespace xs::arp {
+// The host may leave an optional ProcessContext field uninitialized when its flag is clear.
+template<class ProcessContext> inline Clock processClock(const ProcessContext* context,double sampleRate) {
+  Clock clock;
+  clock.valid=context!=nullptr;
+  clock.sigValid=false;
+  clock.sampleRate=sampleRate>0?sampleRate:44100.;
+  if(!context)return clock;
+  const auto flags=context->state;
+  clock.playing=(flags&ProcessContext::kPlaying)!=0;
+  if(flags&ProcessContext::kTempoValid){
+    const double bpm=context->tempo;
+    if(std::isfinite(bpm)&&bpm>0)clock.bpm=bpm;
+  }
+  if(flags&ProcessContext::kProjectTimeMusicValid){
+    const double ppq=context->projectTimeMusic;
+    if(std::isfinite(ppq)){clock.ppq=ppq;clock.ppqValid=true;}
+  }
+  if(flags&ProcessContext::kBarPositionValid){
+    const double bar=context->barPositionMusic;
+    if(std::isfinite(bar)){clock.barPpq=bar;clock.barValid=true;}
+  }
+  if(flags&ProcessContext::kTimeSigValid){
+    const int numerator=context->timeSigNumerator,denominator=context->timeSigDenominator;
+    if(numerator>0&&denominator>0){clock.sigNum=numerator;clock.sigDen=denominator;clock.sigValid=true;}
+  }
+  return clock;
+}
 inline constexpr bool chunkRelevant(int id) {
   return arpParameter(id)||id==Sustain||id==AllNotesOff||id==AllSoundsOff||id==MorphSnapshots; // may activate a MORPH plan targeting ARP settings
 }

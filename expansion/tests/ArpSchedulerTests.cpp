@@ -12,6 +12,44 @@ struct Lane {int id,offset;bool available,continuous;};
 struct Event {int position,pitch;ar::Out::Kind kind; bool operator==(const Event&b)const{return position==b.position&&pitch==b.pitch&&kind==b.kind;}};
 int checks=0;
 static void check(bool c,const char*m){++checks;if(!c)throw std::runtime_error(m);}
+template<class T> struct OptionalClockField {
+  T value;
+  bool readable=false;
+  operator T() const {
+    if(!readable)throw std::runtime_error("read of an unavailable process-context field");
+    return value;
+  }
+};
+struct TestProcessContext {
+  enum {kPlaying=1,kTempoValid=2,kProjectTimeMusicValid=4,kBarPositionValid=8,kTimeSigValid=16};
+  unsigned state=0;
+  OptionalClockField<double> tempo{137.},projectTimeMusic{-1.25},barPositionMusic{-3.};
+  OptionalClockField<int> timeSigNumerator{7},timeSigDenominator{8};
+};
+static void optionalProcessClock(){
+  TestProcessContext c;
+  for(unsigned flags=0;flags<32;++flags){
+    c.state=flags;
+    c.tempo.readable=(flags&c.kTempoValid)!=0;
+    c.projectTimeMusic.readable=(flags&c.kProjectTimeMusicValid)!=0;
+    c.barPositionMusic.readable=(flags&c.kBarPositionValid)!=0;
+    c.timeSigNumerator.readable=c.timeSigDenominator.readable=(flags&c.kTimeSigValid)!=0;
+    const auto clock=ar::processClock(&c,96000.);
+    check(clock.valid&&clock.sampleRate==96000.&&clock.playing==bool(flags&c.kPlaying),"transport flags");
+    check(clock.bpm==(c.tempo.readable?137.:0.),"optional BPM");
+    check(clock.ppqValid==c.projectTimeMusic.readable&&clock.ppq==(clock.ppqValid?-1.25:0.),"optional PPQ");
+    check(clock.barValid==c.barPositionMusic.readable&&clock.barPpq==(clock.barValid?-3.:0.),"optional bar");
+    check(clock.sigValid==c.timeSigNumerator.readable&&clock.sigNum==(clock.sigValid?7:4)&&clock.sigDen==(clock.sigValid?8:4),"optional meter");
+  }
+  c.tempo.value=std::numeric_limits<double>::quiet_NaN();
+  c.projectTimeMusic.value=std::numeric_limits<double>::infinity();
+  c.barPositionMusic.value=-c.projectTimeMusic.value;
+  c.timeSigDenominator.value=0;
+  const auto malformed=ar::processClock(&c,48000.);
+  check(malformed.bpm==0&&!malformed.ppqValid&&!malformed.barValid&&!malformed.sigValid,"malformed timing fallback");
+  const auto absent=ar::processClock<TestProcessContext>(nullptr,0.);
+  check(!absent.valid&&!absent.playing&&!absent.sigValid&&absent.sampleRate==44100.,"missing process context");
+}
 static std::vector<Event> replay(int hostBlock,int enableAt){
   ar::Engine arp;
   for(auto &step:arp.pattern.steps)step.on=false; // An enabled ARP should never leak a direct note.
@@ -296,6 +334,7 @@ static void renderSpanBoundaries(){
               }
 }
 int main(){try{
+  optionalProcessClock();
   check(ar::chunkSamples<Lane>(nullptr,0,0,512)==64,"normal chunk changed");
   check(ar::chunkSamples<Lane>(nullptr,0,0,17)==17,"short block changed");
   Lane lanes[]={{31,7,true,true},{ArpState,17,true,false},{Sustain,63,true,false}};

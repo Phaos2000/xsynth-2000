@@ -229,20 +229,13 @@ public:
       }
       stateGeneration=restored.generation;numericChanged=true;
     }
-    xs::arp::Clock arpClock;arpClock.sigValid=false;arpClock.sampleRate=processSetup.sampleRate>0?processSetup.sampleRate:44100;
-    if(data.processContext) {
-      const auto &c=*data.processContext;
-      arpClock.bpm=(c.state&ProcessContext::kTempoValid)?c.tempo:0;arpClock.playing=(c.state&ProcessContext::kPlaying)!=0;
-      arpClock.ppq=c.projectTimeMusic;arpClock.ppqValid=(c.state&ProcessContext::kProjectTimeMusicValid)!=0;
-      arpClock.barPpq=c.barPositionMusic;arpClock.barValid=(c.state&ProcessContext::kBarPositionValid)!=0;
-      if(c.state&ProcessContext::kTimeSigValid){arpClock.sigNum=c.timeSigNumerator;arpClock.sigDen=c.timeSigDenominator;arpClock.sigValid=true;}
-      bool playing=(c.state&ProcessContext::kPlaying)!=0;
-      if(wasPlaying && !playing){engine.allOff();if(xs::discrete(xs::ArpState,engine.state[xs::ArpState])==0)sustainRouter.reset();numericChanged=true;}
-      wasPlaying=playing;
-      if((c.state&ProcessContext::kTempoValid)&&std::isfinite(c.tempo)&&c.tempo>0)editorTempo.store(c.tempo,std::memory_order_relaxed);
-      engine.transport(c.tempo,(c.state&ProcessContext::kTempoValid)!=0,
-        c.projectTimeMusic,(c.state&ProcessContext::kProjectTimeMusicValid)!=0,playing);
-    } else {engine.transport(0,false,0,false,false);arpClock.valid=false;}
+    const auto arpClock=xs::arp::processClock(data.processContext,processSetup.sampleRate);
+    if(arpClock.valid) {
+      if(wasPlaying && !arpClock.playing){engine.allOff();if(xs::discrete(xs::ArpState,engine.state[xs::ArpState])==0)sustainRouter.reset();numericChanged=true;}
+      wasPlaying=arpClock.playing;
+      if(arpClock.bpm>0)editorTempo.store(arpClock.bpm,std::memory_order_relaxed);
+    }
+    engine.transport(arpClock.bpm,arpClock.bpm>0,arpClock.ppq,arpClock.ppqValid,arpClock.playing);
     struct Lane : xs::PerformanceLane {
       IParamValueQueue *queue;
       int index,count,priority;

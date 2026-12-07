@@ -55,6 +55,23 @@ int main(int argc,char**argv){try{require(argc==4,"current DLL,accepted DLL,outp
    if(block==1)reference=audio;else if(reference.size()!=audio.size()||std::memcmp(reference.data(),audio.data(),audio.size()*sizeof(float))){for(size_t i=0;i<std::min(reference.size(),audio.size());++i)if(reference[i]!=audio[i]){std::cerr<<"partition sr="<<sr<<" route="<<route<<" policy="<<policy<<" block="<<block<<" frame="<<i/2<<" channel="<<i%2<<" expected="<<reference[i]<<" actual="<<audio[i]<<"\n";break;}throw std::runtime_error("new feature block partition audio changed");}++partitions;
   }
  }
- {IConnectionPoint*connection=nullptr;require(a.component->queryInterface(IConnectionPoint::iid.toTUID(),reinterpret_cast<void**>(&connection))==kResultOk,"clock connection");ClockReply reply;require(connection->connect(&reply)==kResultOk,"clock receiver connect");HostMessage request;request.setMessageID("XsynthClockRequest");require(connection->notify(&request)==kResultOk&&reply.replies==1&&reply.tempo==125&&reply.rate==96000,"processor clock telemetry");context.tempo=std::numeric_limits<double>::quiet_NaN();render(a);require(connection->notify(&request)==kResultOk&&reply.replies==2&&reply.tempo==125,"clock fallback lost last valid BPM");connection->disconnect(&reply);connection->release();}
+ {
+  IConnectionPoint*connection=nullptr;
+  require(a.component->queryInterface(IConnectionPoint::iid.toTUID(),reinterpret_cast<void**>(&connection))==kResultOk,"clock connection");
+  ClockReply reply;require(connection->connect(&reply)==kResultOk,"clock receiver connect");
+  HostMessage request;request.setMessageID("XsynthClockRequest");
+  require(connection->notify(&request)==kResultOk&&reply.replies==1&&reply.tempo==125&&reply.rate==96000,"processor clock telemetry");
+  context.tempo=std::numeric_limits<double>::quiet_NaN();render(a);
+  require(connection->notify(&request)==kResultOk&&reply.replies==2&&reply.tempo==125,"clock fallback lost last valid BPM");
+  context.state=ProcessContext::kPlaying;context.tempo=943;
+  context.projectTimeMusic=std::numeric_limits<double>::quiet_NaN();
+  context.barPositionMusic=std::numeric_limits<double>::infinity();render(a);
+  require(connection->notify(&request)==kResultOk&&reply.replies==3&&reply.tempo==125,"unavailable tempo reached clock telemetry");
+  a.data.processContext=nullptr;render(a);
+  require(connection->notify(&request)==kResultOk&&reply.replies==4&&reply.tempo==125,"missing context reset clock telemetry");
+  context.state=ProcessContext::kTempoValid;context.tempo=137;a.data.processContext=&context;render(a);
+  require(connection->notify(&request)==kResultOk&&reply.replies==5&&reply.tempo==137,"valid tempo after missing context");
+  connection->disconnect(&reply);connection->release();
+ }
  std::ofstream summary(out/"actual-dll-equivalence.txt");summary<<"PASS legacy cases="<<exact<<" stereo sample frames="<<stereoSamples<<" new feature cases="<<featureCases<<" partitions="<<partitions<<"; actual clock reply and last-valid-BPM fallback\n";require(bool(summary),"summary write");std::cout<<"PASS actual DLL legacy cases="<<exact<<" exact stereo frames="<<stereoSamples<<" feature automation/state cases="<<featureCases<<" partitions="<<partitions<<" clock telemetry/fallback\n";return 0;
  }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}
