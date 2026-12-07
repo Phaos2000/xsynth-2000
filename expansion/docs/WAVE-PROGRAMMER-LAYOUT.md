@@ -28,11 +28,11 @@ An undeclared break is a defect.
 | Inset | 12 | canvas content inset: readout labels, plot |
 | ValueX | 130 | readout value column: margin + 2 x (column + gutter) + TextPad = 12 + 112 + 6, so readout values line up with the text in column-2 controls below (TIME on BAKE, PITCH on IMPORT) |
 | LineH | 16 | readout line pitch, COMPARE chart scale is 1.5 lines per 3 dB (24 px) |
-| ControlType, CanvasType | 10, 12 px Tahoma | controls, title and status use 10; canvas text (readouts, hints, chart labels, region readout) uses 12 so the panes read at a glance and fill the canvas |
+| ControlType, CanvasType, TitleType | 10, 12, 16 px Tahoma | controls and status use 10; canvas text uses 12; only the title uses 16 = Row - Unit = 4 Units. Its four-column, 20-px-high cell and the adjacent tab gutter are unchanged. |
 | OverviewH | 32 | IMPORT recording overview (2 lines) |
 | StackAmplitude, StackLean | 6, 4 | frame stack: trace height = area / 6, lean = plot width / 4 |
 | CellW x CellH, MarkerH | 20 x 16, 4 | strip thumbnails and their marker band; thumbnail traces inset 2 on every side |
-| Type | Tahoma, two sizes: 10 px for controls, title and status (cap 7, 11 at 150 %); 12 px for canvas text (cap 9, 13-14 at 150 %) | see ControlType, CanvasType |
+| Type | Tahoma, regular weight, three sizes: 10 px for controls/status, 12 px for canvas text, 16 px for the title alone | see ControlType, CanvasType, TitleType; sizes are nominal character heights, not ink measurements |
 | Chart | 6 lines, 3 dB = 24 = 6 units, 0 dB tick one Unit above the plot bottom so its label stays inside the plot | COMPARE scale, labels centred on their ticks, 0 to 12 DB; the chart starts at ValueX and its labels end one Gutter before it. Its 24 px tick pitch is its own scale, not the 16 px readout rhythm |
 
 ## Rows: the same job in the same place on every tab
@@ -122,7 +122,7 @@ per trace; readouts show at most 8 lines, the keyframe list 7.
 4. **Mode-dependent labels**: in BAKE KEYFRAMES mode, TAKE A / TAKE B read
    `ADD PANEL` / `ADD FILE...`, because the same cells do the corresponding job
    for a keyframe list.
-5. **Title** text starts at the margin (x 12) with no pad: it is not inside a well.
+5. **Title** text starts at the margin (x 12) with no pad: it is not inside a well. Its own 16 px type is centred vertically in the unchanged 20 px row; the other text sizes and controls are unchanged.
 6. **IMPORT recording row**: with a recording loaded, command 1 holds the
    recording's own controls: the layout (latched), AVERAGE (a 4-column value,
    the row's cell size) and USE VOICED PART. The tools row is full with the
