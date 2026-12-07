@@ -232,7 +232,19 @@ public:
     host[id] = stepped(id, v);
     if(id >= MorphFirst && id < MorphEnd) {
       engine.set(id, v); // stored like any parameter; nothing in the engine reads it
-      if(id == MorphSnapshots) rebuild();
+      if(id == MorphSnapshots) {
+        // Rebuilding for fewer points may remove a row. Restore its host
+        // value immediately; otherwise the engine and publish/save would
+        // retain the last morphed value as if it were the new base. Keep
+        // surviving rows where they are until the ordinary next tick.
+        const int previousRows = plan.rows;
+        const auto previousIds = plan.id;
+        rebuild();
+        for(int r = 0; r < previousRows; ++r) {
+          int pid = previousIds[r];
+          if(!plan.morphed(pid)) engine.set(pid, host[pid]);
+        }
+      }
       dirty = true; return true;
     }
     if(!active || !plan.morphed(id)) return false;

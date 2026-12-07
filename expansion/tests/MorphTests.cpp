@@ -134,6 +134,43 @@ int main() {
       check(std::abs(rt.position() - 1) < 1e-6 && std::abs(rt.positionY() - 1) < 1e-6, "HOLD D glides to the far corner");
     }
 
+    // ---- Reducing the point count immediately restores removed rows to A.
+    // Surviving rows retain the old applied position until the next tick.
+    {
+      struct Fake {
+        State state{};
+        std::array<int,Count> writes{};
+        void set(int id,double v){ state[id] = v; ++writes[id]; }
+      } f;
+      auto h = base;
+      h[MorphSnapshots] = 2. / 3; h[MorphSource] = 0; h[MorphDepth] = 1;
+      h[MorphGlide] = 0; h[MorphCurve] = 0; h[MorphPosition] = 1; h[MorphSwitch] = .5;
+      morph::Set m; m.overlays[0].put(21, .8);
+      m.overlays[1].put(21, .25); m.overlays[1].put(22, .7);
+      m.overlays[2].put(FilterType, 1);
+      f.state = h; morph::Runtime rt; morph::Inputs in;
+      rt.install(m, h.data(), f);
+      check(f.state[21] == .25 && f.state[22] == .7 && f.state[FilterType] == 1, "four-point D fixture");
+      check(rt.write(22, .17, f) && f.state[22] == .7, "host A edit is remembered while at D");
+      const int writes21 = f.writes[21];
+      check(rt.write(MorphSnapshots, 0, f), "switch to two points");
+      check(f.state[22] == .17 && f.state[FilterType] == h[FilterType], "removed continuous/discrete rows restored A immediately");
+      check(f.writes[21] == writes21 && f.state[21] == .25, "surviving row not rewritten until next tick");
+      auto pub = f.state; rt.publish(pub);
+      check(pub[21] == h[21] && pub[22] == .17 && pub[FilterType] == h[FilterType], "save after reduction retains all host bases");
+      rt.tick(f, in); check(f.state[21] == .8, "B now reached on ordinary tick");
+      rt.write(MorphSnapshots, 2. / 3, f); rt.tick(f, in);
+      check(f.state[21] == .25 && f.state[22] == .7 && f.state[FilterType] == 1, "re-expansion retains dormant overlays");
+      morph::Set dOnly; dOnly.overlays[2].put(21, .99);
+      rt.install(dOnly, pub.data(), f);
+      // The prior published state was in two-point mode; activate D again.
+      rt.write(MorphSnapshots, 2. / 3, f); rt.tick(f, in);
+      check(rt.isActive() && f.state[21] == .99, "D-only row activation");
+      rt.write(MorphSnapshots, 0, f);
+      check(!rt.isActive() && f.state[21] == h[21], "removing last row restores A without an active tick");
+      pub = f.state; rt.publish(pub); check(pub[21] == h[21], "inactive save is A");
+    }
+
     // ---- engine: inert morph is bit-exact (no set, and a set at position 0)
     for(int fresh = 0; fresh < 2; ++fresh) for(int rate : {48000, 96000}) {
       // fresh = 1: the audit's new-instance laws (HZ cutoff, new drive, shapes, ranges) switched on.
