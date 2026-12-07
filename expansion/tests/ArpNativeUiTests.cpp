@@ -63,7 +63,10 @@ int main(){try{
     auto large=*doc.arp;large.slots[0].laneLen[arp::Note]=32;doc.arp=std::make_shared<arp::Patch>(large);++revision;
     click(arpUi::editStep(1));drag(arpUi::editCell(0,0),-10);click(arpUi::laneLength(0));check(requests==2&&doc.arp->slots[0].len(arp::Note)==32,"extended slot stays unchanged");
     // No click-through to the underlying LFO/EG/Voice panel while expanded.
-    int before=host;click({30,240,16,16});check(host==before,"overlay consumes underlying hits");
+    const auto polarity=fieldBounds(lfoLayout::modeField(1,LfoPolarity,"POLARITY",48));
+    const arpUi::PanelView expanded(state,doc,monitor,true,0);
+    check(arpUi::hit(expanded,polarity.x+polarity.w/2,polarity.y+polarity.h/2).kind==arpUi::TargetKind::Blocked,"LFO polarity probe reaches the blocked ARP overlay");
+    int before=host;click(polarity);check(host==before,"overlay consumes underlying hits");
     click(arpUi::keep());check(doc.arp->keepSettings&&requests==3,"keep settings remains a separate editable field");
     click(arpUi::keep());check(!doc.arp->keepSettings&&requests==4,"keep off");
     click(arpUi::slot(1,true));check(host==before+1&&monitor.slot.active==0&&monitor.slot.reason==arp::SlotReason::UnsupportedRate,"slot request is not active");

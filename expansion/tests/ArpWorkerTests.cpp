@@ -109,6 +109,7 @@ struct Fixture {
 #endif
     constexpr int total=16384;
     size_t nextPoint=0,nextNote=0;
+    morph::TickClock morphTick;
     for(int base=0;base<total;base+=hostBlock){
       const int blockEnd=std::min(total,base+hostBlock);
       synth->transport(120,true,base/24000.,true,true);
@@ -122,7 +123,7 @@ struct Fixture {
           lanes[count++]={points[p].id,points[p].sample,t-1,true,false};
         if(t==chunkEnd){
           int n=ar::chunkSamples(lanes.data(),count,t,blockEnd-t);
-          if(morphing.isActive())n=std::min(n,(t-base)%morph::TickSamples==0?1:morph::TickSamples-(t-base)%morph::TickSamples+1);
+          if(morphing.isActive())n=std::min(n,morphTick.arpSpan());
           transition.reset();settings();
           ar::HostInputs in{};int inCount=0;
           auto route=router.prepare(arp.settings.state!=ar::State::Off,arp.enteringDirect());
@@ -150,7 +151,7 @@ struct Fixture {
             case ar::Out::Panic:synth->allOff();router.reset();break;
           }
         }
-        if(morphing.isActive()&&(t-base)%morph::TickSamples==0){
+        if(morphing.isActive()&&morphTick.due()){
           morph::Inputs in;in.wheel=synth->state[31];in.pressure=synth->state[Pressure];in.bend=synth->state[30];
           for(int l=0;l<4;++l)in.lfo[l]=synth->morphLfo(l);
           in.arp[0]=synth->arpMod(0);in.arp[1]=synth->arpMod(1);morphing.tick(*synth,in);
@@ -160,7 +161,7 @@ struct Fixture {
         if(spans){
           const int nextOut=outNext<outCount?chunkStart+out[outNext].offset:-1;
           const int nextSlot=transition.offset>=0?chunkStart+transition.offset:-1;
-          const int untilTick=morphing.isActive()?morph::TickSamples-(t-base)%morph::TickSamples:64;
+          const int untilTick=morphing.isActive()?morphTick.untilTick():64;
           int span=ar::renderSpan(lanes.data(),count,t,blockEnd-t,chunkEnd,nextOut,nextSlot,untilTick);
           rendered=synth->nextBlock(l,r,span);
           require(rendered>=1&&rendered<=span,"engine rendered past scheduler boundary");
@@ -168,6 +169,7 @@ struct Fixture {
 #endif
         {synth->next();l[0]=synth->outputLeft();r[0]=synth->outputRight();rendered=1;}
         for(int k=0;k<rendered;++k){require(std::isfinite(l[k])&&std::isfinite(r[k]),"nonfinite output");audio.add(l[k]);audio.add(r[k]);}
+        if(morphing.isActive())morphTick.advance(rendered);else morphTick.reset();
         t+=rendered;
       }
       auto published=synth->state;morphing.publish(published);published[Sustain]=router.physical?1.:0.;
