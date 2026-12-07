@@ -47,6 +47,7 @@ static void tailHostDiagnostic(IComponent* component, IAudioProcessor* processor
   for(int mode:{0,1,2}) {
     auto state=xs::defaults();
     state[xs::ArpState]=mode==2?1.:0.;
+    state[xs::VoiceMode]=mode==1?1.:0.; // pedal semantics are polyphonic
     state[xs::ArpRate]=1.;
     state[12]=.65; state[23]=.25; state[27]=1.;
     auto bytes=xs::protect::encodeHost(state,{},false);
