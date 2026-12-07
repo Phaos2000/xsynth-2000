@@ -2,12 +2,15 @@
 #include "Editor.h"
 #include "Layout.h"
 #include "ProgrammerGrid.h"
+#include "MorphBake.h"
+#include "NewInstanceDefaults.h"
 #include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <filesystem>
 #include <fstream>
 #include <thread>
+#include <xmmintrin.h>
 #include <commdlg.h>
 void check(bool b,const char*t){if(!b)throw std::runtime_error(t);}
 std::wstring fixturePath;
@@ -103,7 +106,7 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
   SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=beforeAB;}),"A to B not stored");
   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"A to B became 16 x 2048");
   SendMessageW(mode,CB_SETCURSEL,0,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
-  // FREEZE (timeline only): modulation held per frame, still 16 x 2048.
+  // FREEZE on TIMELINE: modulation held per frame, still 16 x 2048.
   check(IsWindowEnabled(GetDlgItem(programmer,84))!=FALSE,"FREEZE not offered in TIMELINE");SendMessageW(programmer,WM_COMMAND,84,0);
   {auto prior=assets.slots[0];SendMessageW(programmer,WM_COMMAND,79,0);check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"frozen bake not ready");
    SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"frozen bake not stored");
@@ -113,7 +116,28 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
    check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"adaptive bake not ready");SendMessageW(programmer,WM_COMMAND,81,0);
    check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"adaptive bake not stored");const auto&t=assets.slots[0]->playback;
    check(t.frames>=2&&t.frames<=256&&(t.positions.empty()||table::validPositions(t.positions,t.frames)),"adaptive bake map");SendMessageW(bakeFrames,CB_SETCURSEL,1,0);}
-  SendMessageW(mode,CB_SETCURSEL,1,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));check(!IsWindowEnabled(GetDlgItem(programmer,84)),"FREEZE stays off outside TIMELINE");
+  for(int k=1;k<=3;++k){SendMessageW(mode,CB_SETCURSEL,k,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
+    check(!IsWindowEnabled(GetDlgItem(programmer,84)),"FREEZE disabled for A/B and keyframes");}
+  // Existing FREEZE control also drives MORPH SWEEP, which uses the same
+  // private engine replay. Compare the stored table with the direct frozen
+  // bake, not just its dimensions (a continuous sweep has the same shape).
+  {auto savedState=state;auto savedMorph=assets.morph;auto prior=assets.slots[0];
+   state=newInstanceState();state[24]=1;state[oscParam(0,2)]=0;
+   auto m=std::make_shared<morph::Set>();check(m->overlays[0].put(21,.3),"morph fixture");assets.morph=m;
+   auto patch=state;table::BakeOptions o;o.frames=8;o.seconds=1;o.freeze=true;
+   auto previousMxcsr=_mm_getcsr();_mm_setcsr(previousMxcsr|0x8040); // match ProgrammerWorker FTZ/DAZ
+   auto expected=morph::bakeMorph(patch,assets,*m,o);_mm_setcsr(previousMxcsr);
+   for(auto setting:{std::pair<int,int>{70,2},{71,2},{72,0},{73,0},{74,0},{76,0}})
+     SendMessageW(GetDlgItem(programmer,setting.first),CB_SETCURSEL,setting.second,0);
+   SendMessageW(mode,CB_SETCURSEL,4,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
+   check(IsWindowEnabled(GetDlgItem(programmer,84))!=FALSE,"FREEZE not offered in MORPH SWEEP");
+   SendMessageW(programmer,WM_COMMAND,84,0);SendMessageW(programmer,WM_COMMAND,79,0);
+   check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"frozen morph bake not ready");
+   check(state==patch&&assets.slots[0]==prior&&assets.morph==m,"frozen morph bake changed live patch/assets before STORE");
+   SendMessageW(programmer,WM_COMMAND,81,0);
+   check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"frozen morph bake not stored");
+   check(assets.slots[0]->playback.pcm==expected.samples,"MORPH SWEEP did not store the exact frozen bake");
+   SendMessageW(programmer,WM_COMMAND,84,0);state=savedState;assets.morph=savedMorph;}
   SendMessageW(mode,CB_SETCURSEL,0,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
   SendMessageW(programmer,WM_COMMAND,20,0);}
  // An already-open programmer edits latent table choices without activating
