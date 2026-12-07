@@ -327,6 +327,39 @@ int main(){try{
     click(arpUi::tab(0));check(editor.morphPage==0,"DONE then MATRIX");
     click(arpUi::tab(1));check(editor.morphPage==1,"MORPH still accessible");
     click(arpUi::tab(2));click(arpUi::settings(5,false));key(VK_ESCAPE);click(arpUi::tab(0));check(editor.morphPage==0,"Escape exits expanded edit");
+    // The native lane menu targets confirmed audible slot C even while B is requested.
+    {
+      auto lanes=*doc.arp;auto& p=lanes.slots[2];p.length=6;p.laneLen[arp::Vel]=4;
+      p.laneDir[arp::Vel]=arp::Dir::Rev;p.steps[0].note=-12;p.steps[4].vel=14;
+      const std::array<int,4> initial={35,60,85,110};
+      for(int i=0;i<4;++i)p.steps[i].vel=uint8_t(initial[i]);
+      doc.arp=std::make_shared<arp::Patch>(lanes);++revision;
+      monitor.available=true;monitor.slot={};monitor.slot.active=2;monitor.slot.requested=1;
+      click(arpUi::tab(2));click(arpUi::settings(5,false));paint();
+      const auto startEdits=requests;const auto startHost=host;const auto stored=state;
+      const auto original=arp::state::encode(*doc.arp);
+      auto menuRow=[&](int row){
+        click(arpUi::laneLength(1));
+        for(int i=0;i<=row;++i)key(VK_DOWN);
+      };
+      auto action=[&](int row){menuRow(row);key(VK_RETURN);};
+      auto expect=[&](std::array<int,4> values){
+        const auto& edited=doc.arp->slots[2];
+        for(int i=0;i<4;++i)check(edited.steps[i].vel==values[i],"wrong native lane transform");
+        check(edited.steps[4].vel==14&&edited.steps[0].note==-12&&edited.laneDir[arp::Vel]==arp::Dir::Rev&&
+              edited.length==6&&edited.len(arp::Vel)==4,"native transform changed other fields");
+      };
+      action(5);check(requests==startEdits&&arp::state::encode(*doc.arp)==original,"copy must not dirty a patch");
+      action(2);expect({60,85,110,35});action(3);expect(initial);action(4);expect({110,85,60,35});
+      action(7);expect({100,100,100,100});action(7);expect({100,100,100,100});
+      action(6);expect(initial);action(6);
+      check(requests==startEdits+5&&arp::state::encode(*doc.arp)==original,"native edits/unchanged paste or clear");
+      menuRow(7);++revision;key(VK_RETURN);expect(initial);
+      menuRow(7);monitor.slot.active=0;key(VK_RETURN);monitor.slot.active=2;
+      check(requests==startEdits+5&&arp::state::encode(*doc.arp)==original&&state==stored&&host==startHost,
+            "stale native lane menu or transform changed slot/host");
+      click(arpUi::done());click(arpUi::tab(0));
+    }
     {
       const auto priorState=state;const auto priorTargets=doc.matrixTargets;
       const std::array<int,4> priorCalls={host,requests,begins,ends};

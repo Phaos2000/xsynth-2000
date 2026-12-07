@@ -21,6 +21,7 @@
 #include "PresetEditorBridge.h"
 #include "MorphUi.h"
 #include "ArpPanel.h"
+#include "ArpLaneEdit.h"
 #include "ArpBrowserWin.h"
 #include "PresetGdiPainter.h"
 #include <commdlg.h>
@@ -1172,6 +1173,7 @@ struct Editor::Impl {
   double arpAmountStart=0;
   arpUi::Target arpTarget{};
   arp::Pattern arpDragBase{},arpDragPreview{};
+  arp::laneEdit::Clipboard arpLaneClipboard;
   bool arpDragChanged=false;
   menu::MenuState arpMenu;
   arpUi::Target arpMenuTarget{};
@@ -1240,7 +1242,7 @@ struct Editor::Impl {
   }
   static constexpr int ArpHostCommand=10000,ArpDetailCommand=20000,ArpLenCommand=20100,ArpDirCommand=20200,
     ArpConvertCommand=20300,ArpKeepCommand=20400,ArpResetCommand=20401,ArpTieCommand=20402,
-    ArpAccentCommand=20403,ArpSlideCommand=20404,ArpBrowseCommand=20405,ArpCondCommand=20500,ArpRatioCommand=20600;
+    ArpAccentCommand=20403,ArpSlideCommand=20404,ArpBrowseCommand=20405,ArpLaneActionCommand=20410,ArpCondCommand=20500,ArpRatioCommand=20600;
   menu::Menu arpParameterMenu(int id,const State&s){
     menu::Menu rows;
     for(int k=0;k<=stepsFor(id);++k)rows.push_back(menu::MenuItem::radio(arpUi::paramText(id,double(k)/stepsFor(id)),ArpHostCommand+(id-ArpState)*128+k,k==discrete(id,s[id])));
@@ -1252,7 +1254,15 @@ struct Editor::Impl {
     for(int i=1;i<=arpUi::Steps;++i)lengths.push_back(menu::MenuItem::radio(std::to_string(i),ArpLenCommand+i,(lane==arp::Trig?v.authored.len(lane):v.authored.laneLen[lane])==i));
     const char*names[]={"FORWARD","REVERSE","PENDULUM","RANDOM"};
     for(int i=0;i<4;++i)dirs.push_back(menu::MenuItem::radio(names[i],ArpDirCommand+i,int(v.authored.laneDir[lane])==i));
-    return {menu::MenuItem::submenu("LENGTH",std::move(lengths)),menu::MenuItem::submenu("DIRECTION",std::move(dirs))};
+    menu::Menu rows={menu::MenuItem::submenu("LENGTH",std::move(lengths)),menu::MenuItem::submenu("DIRECTION",std::move(dirs))};
+    using Op=arp::laneEdit::Action;
+    auto action=[](const char* name,Op op){return menu::MenuItem::action(name,ArpLaneActionCommand+int(op));};
+    rows.push_back(action("SHIFT LEFT",Op::Left));rows.push_back(action("SHIFT RIGHT",Op::Right));
+    rows.push_back(action("REVERSE VALUES",Op::Reverse));rows.push_back(action("COPY LANE",Op::Copy));
+    auto paste=action("PASTE LANE",Op::Paste);
+    if(!arpLaneClipboard.accepts(arp::Lane(lane),v.authored.len(lane)))paste.disabled();
+    rows.push_back(std::move(paste));rows.push_back(action("CLEAR LANE",Op::Clear));
+    return rows;
   }
   menu::Menu arpCellMenu(const arpUi::PanelView&v,const arpUi::Target&t){
     menu::Menu rows;
@@ -1331,6 +1341,11 @@ struct Editor::Impl {
     }else if(v.canEdit&&v.slot==arpMenuSlot&&arpRevision()==arpMenuRevision){
       auto p=v.authored;int lane=arpMenuTarget.id,step=arpMenuTarget.step;
       if(lane<0||lane>=arp::LaneCount)return;
+      if(cmd>=ArpLaneActionCommand&&cmd<=ArpLaneActionCommand+int(arp::laneEdit::Action::Clear)){
+        auto op=arp::laneEdit::Action(cmd-ArpLaneActionCommand);
+        if(arp::laneEdit::apply(p,arp::Lane(lane),op,arpLaneClipboard))arpPattern(v,p);
+        return;
+      }
       if(cmd>=ArpLenCommand&&cmd<=ArpLenCommand+arpUi::Steps){int n=cmd-ArpLenCommand;if(lane==arp::Trig){if(!n)return;p.length=uint8_t(n);p.laneLen[lane]=0;}else p.laneLen[lane]=uint8_t(n);}
       else if(cmd>=ArpDirCommand&&cmd<ArpDirCommand+4)p.laneDir[lane]=arp::Dir(cmd-ArpDirCommand);
       else if(step>=0&&step<p.len(lane)){

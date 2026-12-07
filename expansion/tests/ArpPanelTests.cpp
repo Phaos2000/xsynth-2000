@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Test the same logical paint/hit model as the native window.
 #include "ArpPanel.h"
+#include "ArpLaneEdit.h"
 #include <iostream>
 #include <stdexcept>
 using namespace xs;
@@ -26,7 +27,70 @@ struct Record:Painter {
   void dim(Rect r,double)override{rect(r);}
   bool saw(std::string s)const{return std::find(textSeen.begin(),textSeen.end(),s)!=textSeen.end();}
 };
+static std::array<int,5> laneValues(const arp::Step& s,arp::Lane lane){
+  switch(lane){
+    case arp::Trig:return {s.on,s.tie,s.accent,s.slide,s.nudge};
+    case arp::Note:return {s.note};
+    case arp::Vel:return {s.vel};
+    case arp::Gate:return {s.gate};
+    case arp::Prob:return {s.prob};
+    case arp::CondLane:return {int(s.cond),s.a,s.b};
+    case arp::Ratch:return {s.ratch,s.ratchVel,s.ratchPitch,s.ratchProb};
+    case arp::ModA:return {s.modA};
+    case arp::ModB:return {s.modB};
+    default:throw std::runtime_error("unknown lane");
+  }
+}
+
+static void laneTransforms(){
+  using namespace arp::laneEdit;
+  arp::Pattern original;original.length=7;
+  for(int i=0;i<arp::MaxSteps;++i){
+    auto& s=original.steps[i];
+    s.on=i%2==0;s.tie=i%3==0;s.accent=i%4==0;s.slide=i%5==0;s.nudge=int8_t((i%24)-8);
+    s.note=int8_t(i-9);s.vel=uint8_t(30+i);s.gate=uint8_t(60+i);s.prob=uint8_t(90-i);
+    s.cond=i%2?arp::Cond::Ratio:arp::Cond::Held;s.a=uint8_t(1+i%3);s.b=uint8_t(4+i%4);
+    s.ratch=uint8_t(1+i%7);s.ratchVel=int8_t(i);s.ratchPitch=int8_t(i%9);s.ratchProb=uint8_t(80-i);
+    s.modA=int8_t(40+i);s.modB=int8_t(-20-i);
+  }
+  for(int l=0;l<arp::LaneCount;++l){
+    const auto lane=arp::Lane(l);
+    auto start=original;start.laneLen[l]=5;start.laneDir[l]=arp::Dir::Pendulum;
+    auto p=start;Clipboard clip;
+    check(!apply(p,lane,Action::Paste,clip),"empty lane clipboard");
+    check(!apply(p,lane,Action::Copy,clip)&&clip.accepts(lane,5),"copy is local, compatible lane");
+    auto verify=[&](std::array<int,5> expected,bool cleared=false){
+      arp::Step neutral;neutral.on=false;
+      check(p.length==start.length&&p.laneLen==start.laneLen&&p.laneDir==start.laneDir,"transform changed lane structure");
+      for(int i=0;i<arp::MaxSteps;++i){
+        for(int k=0;k<arp::LaneCount;++k){
+          const bool moved=k==l&&i<5;
+          const auto& from=moved?(cleared?neutral:start.steps[expected[i]]):start.steps[i];
+          check(laneValues(p.steps[i],arp::Lane(k))==laneValues(from,arp::Lane(k)),"incorrect step, adjacent lane or hidden cell changed");
+        }
+      }
+    };
+    check(apply(p,lane,Action::Left,clip),"shift left");verify({1,2,3,4,0});
+    check(apply(p,lane,Action::Right,clip),"shift right");verify({0,1,2,3,4});
+    check(apply(p,lane,Action::Reverse,clip),"reverse lane");verify({4,3,2,1,0});
+    check(apply(p,lane,Action::Clear,clip),"clear lane");verify({},true);
+    check(!apply(p,lane,Action::Clear,clip),"repeated clear is a no-op");
+    check(apply(p,lane,Action::Paste,clip),"paste lane");verify({0,1,2,3,4});
+    check(!apply(p,lane,Action::Paste,clip),"identical paste is a no-op");
+    check(!clip.accepts(lane,4)&&!clip.accepts(lane==arp::Gate?arp::Vel:arp::Gate,5),"incompatible length or lane");
+    p.laneLen[l]=4;check(!apply(p,lane,Action::Paste,clip),"different lengths cannot paste");
+    p.laneLen[l]=32;check(!apply(p,lane,Action::Left,clip)&&!apply(p,lane,Action::Copy,clip)&&clip.length==5,"long pattern stays read-only");
+  }
+  Clipboard clip;auto p=original;
+  apply(p,arp::ModA,Action::Copy,clip);
+  check(apply(p,arp::ModB,Action::Paste,clip),"compatible modulation lanes");
+  for(int i=0;i<arp::MaxSteps;++i){
+    const auto b=i<p.length?original.steps[i].modA:original.steps[i].modB;
+    check(p.steps[i].modA==original.steps[i].modA&&p.steps[i].modB==b,"modulation paste misrouted");
+  }
+}
 int main(){try{
+  laneTransforms();
   State values{};table::Document doc;arp::Patch p;
   p.slots[0].length=12;p.slots[0].laneLen[arp::Gate]=8;p.slots[0].laneLen[arp::Note]=16;
   p.slots[0].steps[0].tie=true;p.slots[0].steps[1].gate=150;p.slots[0].steps[1].note=-12;
