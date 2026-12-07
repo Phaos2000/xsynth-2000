@@ -494,6 +494,27 @@ static void checks(IPluginFactory& factory,FUnknown& host){
   const std::vector<Point> writeback={{1504,x::ArpGate,recalledGate},{1504,x::ArpSlot,1./3.}};
   check(modulated.outputs==writeback&&modulated.saved[23]==.25&&modulated.saved[x::ArpGate]==recalledGate,
         "MORPH/ARP slot writeback offset or host base");
+
+  // The slot lands between MORPH ticks. Its base-write preview reads the
+  // current curve before the ordinary next tick would update the effective gate.
+  Fixture curvedSlot=arp;curvedSlot.frames=2240;curvedSlot.notes={{7,60,.75f},{2210,60,0}};
+  curvedSlot.parameters[x::ArpGate]=.25;curvedSlot.parameters[x::MorphPosition]=.5;
+  curvedSlot.parameters[x::MorphSource]=0.;curvedSlot.parameters[x::MorphSourceExtension]=0.;
+  auto gateOnly=std::make_shared<x::morph::Set>();gateOnly->overlays[0].put(x::ArpGate,1.);
+  curvedSlot.document.morph=gateOnly;
+  curvedSlot.document.matrixTargets[8]=x::ArpAccentDestination;
+  curvedSlot.parameters[x::matrixId(8,2)]=.5; // dormant matrix route
+  curvedSlot.points={{31,x::ArpSlot,1./3.},{1506,x::MorphCurve,double(x::morph::Exp)/3.}};
+  const auto curved=compareBlocks(curvedSlot);
+
+  // At 1507 the slot recalls a 1x physical gate. B is 2x. At position .5 the
+  // EXP weight is .2, so the 50% gate on a 750-sample step lasts exactly 450.
+  Fixture gateReference=curvedSlot;gateReference.document.morph.reset();
+  gateReference.parameters[x::ArpGate]=.625; // initial linear blend of A=.25, B=1
+  gateReference.points.push_back({1507,x::ArpGate,(1.2-.01)/1.99});
+  sameAudio(curved,render(factory,host,gateReference,{1}),"slot gate uses the new MORPH curve before its next tick");
+  Fixture oldCurve=curvedSlot;oldCurve.points.pop_back();
+  check(render(factory,host,oldCurve,{1}).audio!=curved.audio,"stale LINEAR slot gate did not distinguish the reference");
 }
 } // namespace morph_timing_host
 

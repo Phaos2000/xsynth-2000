@@ -30,6 +30,14 @@ namespace xs {struct DspValidationProbe {
    }
    return true;
  }
+ static bool denseChoiceTick(const Engine&e,uint64_t mask){
+   const auto&v=e.pool[0];
+   return !e.changed&&e.routeCount==12&&e.routeDestinations==mask&&e.sampleControl&&!e.controlRateMatrix&&
+     !e.sparseRenderControl&&v.active&&!v.firstSample&&v.control==0&&
+     v.controlDestinations==mask&&v.choicesGeneration==e.choicesGeneration;
+ }
+ static int firstWave(const Engine&e){return e.pool[0].selection[0];}
+ static int firstWaveTail(const Engine&e){return e.pool[0].stepRemaining[18];}
  static bool staticChoiceTick(const Engine&e){
    if(e.changed||e.routeDestinations!=0)return false;
    for(const auto&v:e.pool)if(v.active&&!v.retiring&&v.control==0&&!v.controlDestinations&&
@@ -169,6 +177,56 @@ static void staticChoiceExact(){
  std::cout<<"PASS 12288 exact stereo frames and stored selectors; eligible frames "<<eligible<<'\n';
 }
 
+static void denseChoiceExact(){
+ using namespace xs;
+ constexpr int sources[]={1,2,4,5,6,8,9,10,1,2,4,5};
+ constexpr int destinations[]={0,1,3,4,6,7,8,9,11,12,13,14};
+ uint64_t mask=0;for(int destination:destinations)mask|=uint64_t(1)<<destination;
+ auto fixture=[&](bool eager){
+   auto e=std::make_unique<Engine>();
+   if(eager)DspValidationProbe::referenceStaticChoices(*e);
+   e->reset(48000);
+   e->set(23,.25);e->set(24,.4);e->set(25,.6);e->set(7,.4);e->set(21,.34);e->set(22,.18);
+   e->set(VoiceMode,1);e->set(Voices,1);e->set(Unison,0);
+   e->set(31,.4);e->set(30,.56);e->set(Pressure,.3);
+   for(int slot=0;slot<12;++slot){
+     e->set(matrixId(slot),sources[slot]/10.);
+     if(slot<6)e->set(ExpandedDestinationFirst+slot,(1+destinations[slot])/41.);
+     else e->set(matrixId(slot,1),destinations[slot]/41.);
+     e->set(matrixId(slot,2),.5+.5*(slot&1?-.22:.31));
+   }
+   e->transport(123.,true,0.,true,true);
+   for(int n=0;n<16;++n)e->note(48+n,true,float(.55+.04*(n%8)),n);
+   return e;
+ };
+ auto cached=fixture(false),eager=fixture(true);
+ unsigned matrixTicks=0,directTicks=0;
+ int baseWave=-1;bool changedWave=false,removedTail=false,restoredWave=false,sounding=false;
+ for(int frame=0;frame<1024;++frame){
+   for(auto*e:{cached.get(),eager.get()}){
+     if(frame==257){e->set(5,.07);e->set(lfoParam(1,2),.1);}
+     if(frame==509){e->set(matrixId(11),1);e->set(matrixId(11,1),18/41.);e->set(matrixId(11,2),1);}
+     if(frame==651){e->set(matrixId(11),sources[11]/10.);e->set(matrixId(11,1),14/41.);e->set(matrixId(11,2),.5-.5*.22);}
+   }
+   if(frame<509&&DspValidationProbe::denseChoiceTick(*cached,mask)){
+     if(frame<257)++matrixTicks;else ++directTicks;
+   }
+   const float x[]={cached->next(),cached->outputLeft(),cached->outputRight()};
+   const float y[]={eager->next(),eager->outputLeft(),eager->outputRight()};
+   check(std::isfinite(x[1])&&std::isfinite(x[2])&&!std::memcmp(x,y,sizeof x),"Dense choice tick changed audio bits");
+   check(DspValidationProbe::sameChoices(*cached,*eager),"Dense choice tick changed stored selectors");
+   sounding|=std::abs(x[1])>1e-6f;
+   const int wave=DspValidationProbe::firstWave(*cached);
+   if(frame==508)baseWave=wave;
+   if(frame>=517&&frame<651)changedWave|=wave!=baseWave;
+   if(frame>=651&&frame<659)removedTail|=DspValidationProbe::firstWaveTail(*cached)>0;
+   if(frame==659)restoredWave=wave==baseWave;
+ }
+ check(matrixTicks>16&&directTicks>16,"Dense test missed eight-sample ticks with 12 continuous destinations");
+ check(sounding&&baseWave>=0&&changedWave&&removedTail&&restoredWave,"Dense test missed waveform modulation or its removal tail");
+ std::cout<<"PASS 1024 dense matrix frames match eager selector evaluation, direct LFO and removed waveform route\n";
+}
+
 static double choiceProcessSeconds(){
 #ifdef _WIN32
  FILETIME created,exited,kernel,user;
@@ -214,6 +272,7 @@ int main(int argc,char**argv) {
  try {
   if(argc>1&&std::strcmp(argv[1],"--classify-bench")==0){classificationBenchmark();return 0;}
   staticChoiceExact();
+  denseChoiceExact();
   if(argc>1&&std::strcmp(argv[1],"--static-choice-check")==0)return 0;
   if(argc>1&&std::strcmp(argv[1],"--static-choice-bench")==0){staticChoiceBenchmark();return 0;}
   classificationExact();

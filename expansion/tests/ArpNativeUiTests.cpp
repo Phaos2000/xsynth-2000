@@ -50,6 +50,29 @@ int main(){try{
     shot(L"compact");
     click(arpUi::compactCell(1,0));check(requests==0&&host==0,"compact is read-only");
     click(arpUi::settings(5,false));paint();shot(L"expanded");
+    {
+      const State savedState=state;
+      const auto savedTargets=doc.matrixTargets;
+      const std::array<int,4> savedCalls={host,requests,begins,ends};
+      auto route=[&](int slot,int target,int source) {
+        writeSource([&](int id,double value){state[id]=value;},slot,source);
+        state[matrixId(slot,2)]=.75;doc.matrixTargets[slot]=uint8_t(target);
+      };
+      state[ArpState]=.5;state[Unison]=2./3.;state[Width]=.375;
+      doc.matrixTargets.fill(0);
+      route(0,ArpRateDestination,1);route(1,ArpSwingDestination,6);route(2,UnisonWidthDestination,10);
+      ++revision;
+      check(modulationRoutes(state,ArpRate,doc.matrixTargets)==1u&&modulationRoutes(state,ArpSwing,doc.matrixTargets)==2u&&
+            modulationRoutes(state,Width,doc.matrixTargets)==4u,"marker snapshot route identities");
+      const auto markedState=state;const auto markedTargets=doc.matrixTargets;const auto markedRevision=revision;
+      paint();shot(L"arp-timing-markers");
+      click(arpUi::done());click(arpUi::tab(0));check(editor.morphPage==0,"matrix page for Width marker");
+      paint();shot(L"unison-width-marker");
+      click(arpUi::tab(2));click(arpUi::settings(5,false));
+      check(editor.morphPage==2&&state==markedState&&doc.matrixTargets==markedTargets&&revision==markedRevision&&
+            savedCalls==std::array<int,4>{host,requests,begins,ends},"marker screenshots changed host state or sent edits");
+      state=savedState;doc.matrixTargets=savedTargets;++revision;paint();
+    }
     click(arpUi::editStep(0));check(!doc.arp->slots[0].steps[0].on&&requests==1,"expanded trigger click writes one slot edit");
     drag(arpUi::editCell(0,0),-12);check(doc.arp->slots[0].steps[0].note==6&&requests==2,"note drag commits once");
     click(arpUi::editStep(13));check(requests==2,"ghost step blocked");

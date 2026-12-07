@@ -893,9 +893,10 @@ class Engine : public LegacyEngine {
       return result;
     }();
     static constexpr uint64_t choiceMask=[] {uint64_t result=0;for(const auto&choice:choices)result|=uint64_t(1)<<(18+choice[0]);return result;}();
-    // With no active or pending matrix destination, each previously evaluated
-    // selector sees the same input. Its hysteresis returns the same choice.
-    bool routedTick=v.control==0&&choiceInputs!=0;
+    // Only routed selectors can change within a prepare generation. Include
+    // the prior mask so a removed selector still receives its final step.
+    const uint64_t changingChoices=choiceInputs&choiceMask;
+    bool routedTick=v.control==0&&changingChoices!=0;
 #ifdef XSYNTH_TEST_EAGER_STATIC_CHOICES
     routedTick|=v.control==0&&eagerStaticChoices;
 #endif
@@ -905,7 +906,7 @@ class Engine : public LegacyEngine {
     }else{
       // Only constant, already-evaluated inputs are omitted. Active routes and
       // their final removed-route tail sample retain the original cadence.
-      uint64_t changing=choiceInputs&choiceMask;
+      uint64_t changing=changingChoices;
       while(changing){int destination=0;
 #if defined(_MSC_VER)
         unsigned long bitIndex;_BitScanForward64(&bitIndex,changing);destination=int(bitIndex);

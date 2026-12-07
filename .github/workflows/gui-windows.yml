@@ -43,4 +43,8 @@ jobs:
             build-gui/arp-native-ui-review/expanded-200.png
             build-gui/arp-native-ui-review/refused-rate-100.png
             build-gui/arp-native-ui-review/refused-rate-200.png
+            build-gui/arp-native-ui-review/arp-timing-markers-100.png
+            build-gui/arp-native-ui-review/arp-timing-markers-200.png
+            build-gui/arp-native-ui-review/unison-width-marker-100.png
+            build-gui/arp-native-ui-review/unison-width-marker-200.png
           if-no-files-found: error

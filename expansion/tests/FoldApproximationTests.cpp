@@ -116,8 +116,26 @@ void checkFoldNormalization(){
   }
  }
 }
+void checkLegalOversampledTail(){
+ candidate::Configuration p;p.prepare(candidate::FeedbackFold,2.,48000,candidate::NewLaw,candidate::AdaaOversampled,false);
+ candidate::History h;
+ const auto& taps=candidate::halfband().interp;
+ double between=0;
+ for(size_t i=0;i<taps.size();++i){
+  const double input=std::copysign(32.,taps[i]);
+  between+=taps[i]*input;
+  if(i+1<taps.size())candidate::oversampled(input,p,h);
+ }
+ // The final sign-aligned history is a legal clamped signal. The first
+ // oversampling substep becomes previous2 after both substeps finish.
+ const double angle=p.fold*between+.5*p.drive*h.previous2;
+ check(angle>2200.,"legal oversampled fixture did not reach the libm tail");
+ const double expected=candidate::zap(std::sin(angle)/p.foldNorm);
+ candidate::oversampled(std::copysign(32.,taps.back()),p,h);
+ check(exact(h.previous2,expected),"legal oversampled peak differs from the libm fallback");
+}
 void checkRound(const Round&r){
- setRound(r);checkFoldNormalization();
+ setRound(r);checkFoldNormalization();checkLegalOversampledTail();
  Stats stats;
  checkAngles(stats.anglePeak);
  // Delay interpolation keeps exact arithmetic and wrap semantics independently

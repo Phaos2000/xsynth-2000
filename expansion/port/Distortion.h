@@ -19,7 +19,8 @@ inline double foldSin(double x){
  // For |x|<=1.5, |x/pi| + .5 < 1 in every MXCSR rounding mode.
  // Small ADAA differences and unamplified inputs need no integer conversion.
  if(!(magnitude<=1.5)){
-  // Bounded raw/oversampled inputs stay below 2164 radians.
+  // A 200% NEW-law Feedback Fold can exceed 2200 after 2x interpolation
+  // even with clamped input. Preserve the libm tail for those legal peaks.
   if(!(magnitude<=2200.))return std::sin(x);
   const double q=x*0.31830988618379067154;
   n=_mm_cvttsd_si32(_mm_set_sd(q+std::copysign(.5,q)));
