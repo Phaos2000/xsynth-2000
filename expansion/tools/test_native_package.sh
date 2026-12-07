@@ -112,6 +112,24 @@ if [[ "$os" == Darwin ]]; then
     if grep -E 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/au-components.txt"; then break; fi
     sleep 5
   done
+  if ! grep -Eq 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/au-components.txt"; then
+    system="/Library/Audio/Plug-Ins/Components/Xsynth 2000.component"
+    [[ "$GITHUB_ACTIONS" == true && ! -e "$system" && ! -L "$system" ]]
+    sudo mkdir -p "$(dirname "$system")"
+    sudo mv "$dest" "$system"
+    dest="$system"
+    sudo chown -R root:wheel "$dest"
+    diff -qr "$unpacked/Xsynth 2000.component" "$dest"
+    codesign --verify --deep --strict "$dest"
+    sudo touch "$(dirname "$dest")"
+    killall -9 AudioComponentRegistrar || true
+    for retry in {1..12}; do
+      auval -a > "$logs/au-system-components.txt" || true
+      if grep -Eq 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/au-system-components.txt"; then break; fi
+      sleep 4
+    done
+  fi
+  printf '%s\n' "$dest" > "$logs/registration-path.txt"
   auval -v aumu Xs2k Phos 2>&1 | tee "$logs/auval.log"
   auval -a > "$logs/au-components.txt"
   grep -E 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/au-components.txt"

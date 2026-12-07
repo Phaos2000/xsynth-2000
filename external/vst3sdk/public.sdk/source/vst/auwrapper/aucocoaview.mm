@@ -27,6 +27,7 @@
 //------------------------------------------------------------------------
 @interface NSObject (SMTG_AUView)
 - (id)initWithEditController:(Steinberg::Vst::IEditController*)editController
+                    plugView:(Steinberg::IPlugView*)plugView
                    audioUnit:(AudioUnit)au
                preferredSize:(NSSize)size;
 @end
@@ -108,7 +109,7 @@ private:
 			         .addIvar<FObject*> (VarNameDynlib)
 			         .addIvar<AUPlugFrame*> (VarNamePlugFrame)
 			         .addIvar<BOOL> (VarNameIsAttached)
-			         .addMethod (@selector (initWithEditController:audioUnit:preferredSize:),
+			         .addMethod (@selector (initWithEditController:plugView:audioUnit:preferredSize:),
 			                     initWithEditController)
 			         .addMethod (@selector (setFrame:), setFrame)
 			         .addMethod (@selector (isFlipped), isFlipped)
@@ -118,7 +119,7 @@ private:
 		}
 
 		static id initWithEditController (id self, SEL cmd, Vst::IEditController* editController,
-		                                  AudioUnit au, NSSize size)
+		                                  IPlugView* plugView, AudioUnit au, NSSize size)
 		{
 			ObjCInstance obj (self);
 			self = obj.callSuper<id (NSRect), id> (@selector (initWithFrame:),
@@ -129,21 +130,15 @@ private:
 				inst.editController->set (editController);
 				editController->addRef ();
 				inst.audioUnit->set (au);
-				auto plugView = editController->createView (Vst::ViewType::kEditor);
+				plugView->addRef ();
 				inst.plugView->set (plugView);
-				if (!plugView ||
-				    plugView->isPlatformTypeSupported (kPlatformTypeNSView) != kResultTrue)
-				{
-					[self dealloc];
-					return nil;
-				}
 				auto plugFrame = NEW AUPlugFrame (self);
 				inst.plugFrame->set (plugFrame);
 				plugView->setFrame (plugFrame);
 
 				if (plugView->attached (self, kPlatformTypeNSView) != kResultTrue)
 				{
-					[self dealloc];
+					[self release];
 					return nil;
 				}
 				ViewRect vr;
@@ -263,9 +258,19 @@ private:
 	if (AudioUnitGetProperty (inAU, 64000, kAudioUnitScope_Global, 0, &editController, &size) !=
 	    noErr)
 		return nil;
-	return [[AUView::alloc () initWithEditController:editController
-	                                       audioUnit:inAU
-	                                   preferredSize:inPreferredSize] autorelease];
+	// Ask the controller before allocating an AppKit view. A parameter-only
+	// instrument legitimately has no custom editor to initialize.
+	auto plugView = editController->createView (Vst::ViewType::kEditor);
+	if (!plugView)
+		return nil;
+	NSView* result = nil;
+	if (plugView->isPlatformTypeSupported (kPlatformTypeNSView) == kResultTrue)
+		result = [AUView::alloc () initWithEditController:editController
+		                                         plugView:plugView
+		                                        audioUnit:inAU
+		                                    preferredSize:inPreferredSize];
+	plugView->release ();
+	return [result autorelease];
 }
 
 @end
