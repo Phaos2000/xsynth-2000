@@ -22,20 +22,20 @@ int main() {
   // Grid: the shared sheet grid; every control spans whole columns 1..8, labels in column 0.
   auto onColumns = [](Rect r) { int c = (r.x - sheetCol(0)) / ChipPitchX, n = (r.w + Gap) / ChipPitchX; return c >= 1 && r.x == sheetCol(c) && r.w == sheetSpan(n) && n >= 1 && c + n <= SheetCols; };
   check(MutSheet.x == Sheet.x && MutSheet.w == Sheet.w && MutSheet.y >= 48 && MutSheet.b() <= 568 && on4(MutSheet), "same frame as the save sheet, inside the face");
-  check(std::abs((MutSheet.y - 48) - (568 - MutSheet.b())) <= Module, "centred in the face (to the 4 px module)");
+  check(MutSheet.y - 48 == 568 - MutSheet.b() && MutH % 8 == 0, "exactly centred in the face on grid");
   for (int i = 0; i < 4; ++i) check(onColumns(mutMode(i)) && onColumns(mutButton(i)) && mutButton(i).x == mutMode(i).x && mutButton(i).w == mutMode(i).w, "MODE buttons and the footer buttons share the 2-column grid");
   for (int i = 0; i < 2; ++i) check(mutTarget(i).x == mutMode(i).x && mutTarget(i).w == mutMode(i).w, "INTO buttons under the first two MODE buttons");
   check(MutOption.x == mutMode(2).x && MutOption.r() == mutMode(3).r() && MutOption.y == mutTarget(0).y, "PARTNER/CATEGORY fills the INTO row's right half");
   for (int i = 0; i < ms::CandidateCount; ++i) check(onColumns(mutTile(i)) && mutTile(i).x == mutButton(i % 4).x && mutTile(i).w == mutButton(i % 4).w && on4(mutTile(i)), "tiles on the button columns");
   for (Rect r : {MutStrength, MutSeed, MutOption, MutStrict, MutNote, MutHold, MutResult, mutKeep(0), mutKeep(15), mutGuard(0), mutGuard(6), mutRejected(0)}) check(onColumns(r) && on4(r), "control spans whole columns, on the 4 px module");
   for (Rect r : {mutButton(3), MutSeed, MutResult, MutOption, mutKeep(14), mutKeep(15), mutTile(3), mutTile(7)}) check(r.r() == MutSheet.r() - Pad, "full rows end at the sheet's inner edge");
-  check(MutStrict.x == mutMode(0).x && MutNote.x == mutMode(1).x && MutHold.x == mutMode(2).x && MutResult.x == mutMode(3).x, "TEST row on the 2-column grid");
+  check(MutStrict.x == mutMode(0).x && MutNote.x == mutMode(1).x && MutHold.x == mutMode(2).x && MutResult.x == MutStrict.x && MutResult.w == SheetFieldW, "TEST row on the 2-column grid");
   check(MutStrength.r() + Gap == MutSeed.x && MutStrength.w == sheetSpan(6) && MutSeed.w == sheetSpan(2), "STRENGTH 6 + SEED 2");
   // Rhythm: 24 px rows on a 32 pitch, chip rows on the 20 pitch, 8 inside a group, GroupGap (12) between groups.
   check(mutTarget(0).y - mutMode(0).y == SheetRowPitch && MutStrength.y - mutTarget(0).y == SheetRowPitch, "24 px rows on the 32 pitch");
   check(mutKeep(0).y - MutStrength.b() == GroupGap && mutKeep(7).y - mutKeep(0).y == ChipPitchY && mutKeep(7).x == mutKeep(0).x && mutGuard(0).y - mutKeep(7).b() == Pad && mutRejected(0).y - mutGuard(0).y == ChipPitchY && mutRejected(3).x == mutGuard(3).x && MutStrict.y - mutRejected(0).b() == GroupGap, "LOCK 7 x 2 on the 20 pitch; REJECTED under GUARD; groups GroupGap apart");
   check(mutKeep(14).x == sheetCol(8) && mutKeep(15).y == mutKeep(7).y && mutKeep(14).y == mutKeep(0).y && mutGuard(6).x == mutKeep(6).x, "VOICING/CONTROLS stacked in column 8; GUARD under the sections");
-  check(mutTile(0).y - MutStrict.b() == GroupGap && mutTile(4).y - mutTile(0).b() == Gap && mutButton(0).y - mutTile(4).b() == GroupGap && MutSheet.b() - mutButton(0).b() == Pad, "tiles and buttons");
+  check(MutResult.y - MutStrict.b() == GroupGap && mutTile(0).y - MutResult.b() == Pad && mutTile(4).y - mutTile(0).b() == Gap && mutButton(0).y - mutTile(4).b() == GroupGap && MutSheet.b() - mutButton(0).b() == Pad, "tiles and buttons");
   check(MutThumbPoints * 2 == mutTile(0).w - 2 * Pad && MutTileH == Pad + MutThumbH + Gap + Pad + Pad, "thumbnail: whole pixels per point, equal insets");
   check(SheetLabelX + SheetLabelW + Gap == SheetFieldX && sheetTitle(MutSheet.y).y == MutSheet.y + Pad, "label column = column 0; title one pad in");
   // Behaviour
@@ -71,6 +71,17 @@ int main() {
   check(ms::key(s, Key::Escape).kind == ms::Outcome::Cancel, "Escape cancels");
   check(std::string(ms::distanceWord(.1)) == "NEAR" && std::string(ms::distanceWord(.3)) == "MID" && std::string(ms::distanceWord(.5)) == "FAR", "distance words = Candidate::label bands");
   s.busy = true; check(at(mutButton(MutGenerate)).kind == ms::Outcome::Stop && at(mutTile(1)).kind == ms::Outcome::None && ms::key(s, Key::Escape).kind == ms::Outcome::Stop, "while generating only STOP/CANCEL work");
+  { ms::State kb; ms::key(kb, Key::Tab); check(sameRect(kb.keyboardFocus, mutMode(0)), "Tab focuses first MODE");
+    ms::key(kb, Key::Tab); ms::key(kb, Key::Char, U' '); check(kb.mode == ms::Mode::Nearby, "Space selects focused mode");
+    kb.keyboardFocus = MutStrength; ms::key(kb, Key::Right); check(kb.strength == 40, "focused strength takes arrow steps");
+    ms::key(kb, Key::Tab); check(kb.seedFocused, "Tab goes to seed");
+    ms::key(kb, Key::BackTab); check(sameRect(kb.keyboardFocus, MutStrength) && !kb.seedFocused, "Shift+Tab back to strength");
+    kb.keyboardFocus = mutButton(MutGenerate); ms::key(kb, Key::BackTab);
+    check(sameRect(kb.keyboardFocus, mutButton(MutCancel)), "Tab skips unavailable Keep and Undo");
+    check(ms::key(kb, Key::Char, U' ').kind == ms::Outcome::Cancel, "Space cancels");
+    kb.busy = true; ms::key(kb, Key::Tab);
+    check(ms::key(kb, Key::Char, U' ').kind == ms::Outcome::Stop, "Space can stop the busy operation");
+  }
   if (failures) { std::cerr << failures << " mutate sheet check(s) failed\n"; return 1; }
   std::cout << "mutate sheet tests passed\n"; return 0;
 }

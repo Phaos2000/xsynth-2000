@@ -40,7 +40,7 @@ int main() {
   check(Folder.x == ColumnSave && Keep.x == ColumnSave && Keep.r() == ContentRight && InfoCol.r() == ContentRight, "FOLDER/KEEP under SAVE, right edges at 982");
   check(Search.x == facetBar(CategoryBarY).x && Search.r() == facetBar(CategoryBarY).r() && scope(0).x == stripChip(0).x, "search = the facet bars' edges; scope starts on the first chip column");
   check(scope(1).x == stripChip(1).x && FavouritesOnly.x == stripChip(3).x && SortButton.x == stripChip(4).x && SortButton.r() == stripChip(5).r() && CountX == stripChip(6).x, "top bar on the chip columns");
-  check(ColCategory == stripChip(3).x && ColAuthor == stripChip(5).x && ColTags == stripChip(6).x && ColStar == starHit(0).x + starHit(0).w / 2, "list columns on the chip columns; star centred on its hit area");
+  check(ColCategory == stripChip(3).x - ChipW / 4 && ColAuthor == stripChip(4).x + ChipW / 4 && ColTags == stripChip(5).x + 3 * ChipW / 4 && ColStar == starHit(0).x + starHit(0).w / 2, "list columns on the declared quarter-chip sub-grid; star centred on its hit area");
   check(List.y == TagStrip.b() + Gap && listRow(ListRows - 1).b() == List.b() - Gap && Scrollbar.b() == List.b() - Gap && listRow(0).r() + Gap == Scrollbar.x, "list: 4 px inset, rows stop before the scrollbar");
   check(AuthorBarY - (CategoryRowY + CategoryRows * Row) == GroupGap && InfoTagsBarY + Bar + Gap == InfoTagChipsY && InfoDetailsBarY + Bar + Gap + 2 * Row <= RegionBottom - Pad, "one GroupGap; info pane fits");
   check(facetRow(CategoryRowY, 0).x == facetBar(CategoryBarY).x && facetRow(CategoryRowY, 0).w == facetBar(CategoryBarY).w && infoChip(0).x == InfoX, "facet rows = bar edges; info chips on the info column");
@@ -54,12 +54,12 @@ int main() {
     check(onColumns(r), "save sheet control spans whole columns");
   check(sheetChip(SheetChips - 1).r() == Sheet.r() - Pad && SheetNotes.r() == Sheet.r() - Pad && SheetSave.r() == Sheet.r() - Pad, "save sheet right edges align");
   check(SheetAuthor.r() == SheetNewFolder.r() && SheetCategory.r() == SheetModWheel.r() && SheetAuthor.r() == SheetCategory.r() && SheetAuthor.r() == Sheet.r() - Pad && SheetBased.r() == SheetNotes.r() && SheetFolder.r() + Gap == SheetNewFolder.x && SheetCounterX == sheetCol(4) && SheetName.r() <= SheetCounterX - Gap, "fields span the 8 control columns; the name counter starts column 4");
-  check(SheetBasedY - (SheetNotesY + SheetNotesH) == GroupGap && SheetCategoryY - SheetAuthor.b() == GroupGap && SheetModWheelY - SheetFolder.b() == GroupGap && SheetButtonsY - SheetBasedY == SheetRowPitch && SheetNotesY - (SheetTagsY + SheetChipRows * Row - Gap) == Pad, "8 px inside a group, GroupGap between groups");
+  check(SheetBasedY - (SheetNotesY + SheetNotesH) == GroupGap && SheetCategoryY - SheetAuthor.b() == GroupGap && SheetModWheelY - SheetFolder.b() == GroupGap && SheetButtonsY - SheetBasedY == SheetGroupPitch && SheetNotesY - (SheetTagsY + SheetChipRows * Row - Gap) == GroupGap, "8 px inside a group, GroupGap between groups");
   check(SheetNewFolder.x == sheetCol(7) && SheetNewFolder.w == sheetSpan(2) && SheetNewFolder.x == SheetSave.x, "NEW... is a 2-column sheet button under SAVE");
   check(SheetCancel.x == sheetChip(2).x && SheetExport.x == sheetChip(4).x && SheetSave.x == sheetChip(6).x, "sheet buttons sit on the tag chip columns");
   check(SheetAuthorY - SheetNameY == SheetRowPitch && SheetFolderY - SheetCategoryY == SheetRowPitch && sheetTitle(Sheet.y).y - Sheet.y == Pad, "row rhythm 32, title bar one pad in");
   check(listRow(ListRows - 1).b() <= List.b() && PackRowY + PackRows * Row <= RegionBottom - Gap, "rows fit their regions");
-  check(Sheet.b() <= 568 && Sheet.y >= 48 && Sheet.x * 2 + Sheet.w == 992, "save sheet centred inside the face");
+  check(Sheet.b() <= 568 && Sheet.y >= 48 && Sheet.x * 2 + Sheet.w == 992 && Sheet.y - 48 == 568 - Sheet.b() && SheetH % 8 == 0, "save sheet centred inside the face");
   check(Cancel.w == HeaderButtonW && Import.w == HeaderButtonW && SheetCancel.w == sheetSpan(2), "browser buttons mirror the header (104); sheet buttons are 2 columns (declared)");
 
   // ---- Behaviour
@@ -99,6 +99,18 @@ int main() {
     auto n = menus::nameMenu(false, false, true); auto u = menus::nameMenu(false, true, true);
     check(n[3].command == menus::SaveAsNew && u[3].command == menus::Save && u.size() == n.size() + 4, "header menu: Save/Rename/Delete/Show only for user presets, Save as new always"); }
   check(click(Cancel).kind == BrowserOutcome::Cancel && click(Keep).kind == BrowserOutcome::Keep && click(Import).kind == BrowserOutcome::Import, "footer and import buttons");
+
+  { BrowserState kb; kb.refresh(lib); browserKey(kb, lib, Key::Tab);
+    check(kb.searchFocused && sameRect(kb.keyboardFocus, Search), "Tab focuses search");
+    browserKey(kb, lib, Key::Tab); check(!kb.searchFocused && sameRect(kb.keyboardFocus, scope(0)), "Tab advances to scope");
+    browserKey(kb, lib, Key::Tab); browserKey(kb, lib, Key::Char, U' ');
+    check(kb.query.scope == Scope::Factory, "Space activates focused scope rather than searching");
+    browserKey(kb, lib, Key::BackTab); check(sameRect(kb.keyboardFocus, scope(0)), "Shift+Tab reverses");
+    browserKey(kb, lib, Key::BackTab); browserKey(kb, lib, Key::Char, U' ');
+    check(kb.query.text == " ", "Space remains text in the search field");
+    kb.keyboardFocus = Keep; kb.searchFocused = false;
+    check(browserKey(kb, lib, Key::Char, U' ').kind == BrowserOutcome::Keep, "Space activates KEEP");
+  }
 
   // ---- Save sheet
   SaveSheetState sheet; sheet.meta = derive(lib.entries[0].meta, lib.entries[1].meta.id, "someone", "2026-12-21", false); sheet.meta.name.clear();
@@ -146,6 +158,14 @@ int main() {
   sc(SheetAuthor); check(sheetKey(sheet, r2, Key::Enter).kind == SheetOutcome::Save, "Enter saves from a one-line field");
   check(sheet.meta.basedOn.name == "Dyson Swarm" && sheetReady(sheet), "based-on kept; ready to save");
   check(sc(SheetSave).kind == SheetOutcome::Save && sc(SheetCancel).kind == SheetOutcome::Cancel && sc(SheetExport).kind == SheetOutcome::Export, "sheet buttons");
+  { SaveSheetState kb; sheetKey(kb, r2, Key::Tab); check(kb.focus == SheetField::Author, "Save Tab from name to author");
+    sheetKey(kb, r2, Key::Char, U' '); check(kb.meta.author == " ", "Space remains text in a field");
+    sheetKey(kb, r2, Key::Tab); check(kb.focus == SheetField::None && sameRect(kb.keyboardFocus, SheetCategory), "Tab advances to dropdown");
+    check(sheetKey(kb, r2, Key::Char, U' ').kind == SheetOutcome::CategoryMenu, "Space opens category menu");
+    sheetKey(kb, r2, Key::BackTab); check(kb.focus == SheetField::Author, "Shift+Tab reverses");
+    kb.focus = SheetField::None; kb.keyboardFocus = SheetCancel;
+    check(sheetKey(kb, r2, Key::Char, U' ').kind == SheetOutcome::Cancel, "Space cancels save sheet");
+  }
   if (failures) { std::cerr << failures << " failure(s)\n"; return 1; }
   std::cout << "preset browser tests passed\n"; return 0;
 }

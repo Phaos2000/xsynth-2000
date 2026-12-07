@@ -49,16 +49,16 @@ inline bool nameFits(Painter &measure, const std::string &name, size_t maxChars,
 }
 
 // ---- Facet row: "label ........ count", selected rows highlighted ----
-// Selected rows (facet and list alike): selected fill with 1 px accent lines top and bottom.
+// List selection: full outline; active facet: solid fill (different roles).
 inline void listRowBackground(Painter &p, const Palette &c, Rect r, bool selected, int index) {
-  if (selected) { p.fill(r, c.selectedRow); p.fill({r.x, r.y, r.w, 1}, c.accent); p.fill({r.x, r.b() - 1, r.w, 1}, c.accent); }
-  else if (index % 2) p.fill(r, c.altRow);
+  if (index % 2) p.fill(r, c.altRow);
+  if (selected) presets::outline(p, r, c.accent);
 }
 inline void facetRow(Painter &p, const Palette &c, Rect r, const std::string &label, int count, bool on) {
   using namespace presets::layout;
-  listRowBackground(p, c, r, on, 0);
-  p.text(r.x + Pad, r.y + r.h / 2, label, Text11, false, on ? c.readout : c.text, Align::Left, r.w - 40);
-  p.text(r.r() - Pad, r.y + r.h / 2 + 1, std::to_string(count), Text9, false, c.dim, Align::Right); // 9 px on the 11 px baseline
+  if (on) p.fill(r, c.accentFill);
+  p.textOnBaseline(r.x + Pad, r.y + r.h / 2, label, Text11, false, on ? 0xFFFFFF : c.text, Align::Left, r.w - 40);
+  p.textOnBaseline(r.r() - Pad, r.y + r.h / 2, std::to_string(count), Text9, false, on ? 0xFFFFFF : c.dim, Align::Right);
 }
 struct Column { int x; const char *title; };
 inline void listHeader(Painter &p, const Palette &c, Rect header, const std::vector<Column> &columns, int starX = -1) {

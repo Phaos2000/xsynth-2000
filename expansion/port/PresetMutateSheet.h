@@ -7,14 +7,14 @@
 //   rules:   LOCK (14 sections on columns 1..7 in 2 rows; VOICING and CONTROLS stacked in
 //            column 8) | GUARD (7 chips, fixed labels) + REJECTED (flat 9 px count centred under
 //            each guard after a run, "-" before)
-//   test:    STRICT, NOTE, HOLD (setting dropdowns, 2 each) + kept count (readout, 2)
-//   results: 2 x 4 tiles of 2 columns (48 px level envelopes, 2 px per point)
+//   test:    STRICT, NOTE, HOLD (setting dropdowns, 2 each)
+//   results: kept count on its own row, then 2 x 4 tiles of 2 columns (48 px level envelopes, 2 px per point)
 //   actions: UNDO, CANCEL, KEEP..., GENERATE (primary on the right, as on the save sheet and in
 //            the browser). UNDO and KEEP... are drawn disabled until they can act.
 // Declared exceptions: SEED, PARTNER/CATEGORY, STRICT, NOTE and HOLD carry their caption
 // inside the control (setting dropdowns); GUARD leaves column 8 free (7 guards); outside
 // BREED/RANDOM the INTO row's right half is empty (the coordinator's "only the controls the mode
-// uses" rule); chip-row labels sit 1 px higher so their baseline meets the 9 px chip text.
+// uses" rule); chip-row labels use the 9 px reference baseline.
 // Windows-free view + input; MutateController.h connects it to MutateGuard.h.
 #pragma once
 #include "PresetBrowserView.h" // Painter, widgets, Key, sheet grid
@@ -32,10 +32,12 @@ inline constexpr int MutThumbPoints = 58, MutThumbH = 44; // 58 points x 2 px = 
 inline constexpr int MutModeOff = SheetTopY, MutTargetOff = MutModeOff + SheetRowPitch, MutStrengthOff = MutTargetOff + SheetRowPitch;
 inline constexpr int MutLockOff = MutStrengthOff + Button + GroupGap, MutGuardOff = MutLockOff + MutLockRows * Row - Gap + Pad;
 inline constexpr int MutRejectedOff = MutGuardOff + ChipPitchY; // flat counts under the guard chips
-inline constexpr int MutTestOff = MutRejectedOff + ChipH + GroupGap, MutTilesOff = MutTestOff + Button + GroupGap;
+inline constexpr int MutRejectedH = 12; // read-only 9 px count, one module shorter than a chip
+inline constexpr int MutTestOff = MutRejectedOff + MutRejectedH + GroupGap, MutResultsOff = MutTestOff + Button + GroupGap, MutTilesOff = MutResultsOff + Button + Pad;
 inline constexpr int MutFooterOff = MutTilesOff + MutTileRows * MutTileH + (MutTileRows - 1) * Gap + GroupGap, MutH = MutFooterOff + Button + Pad;
 inline constexpr int MutY = sheetTopFor(MutH);
 inline constexpr Rect MutSheet{SheetX, MutY, SheetW, MutH};
+static_assert(MutH % (2 * Module) == 0 && MutSheet.y - 48 == 568 - MutSheet.b(), "MUTATE centred exactly on grid");
 inline constexpr Rect mutMode(int i) { return {sheetCol(1 + 2 * i), MutY + MutModeOff, sheetSpan(2), Button}; }   // MUTATE NEARBY BREED RANDOM
 inline constexpr Rect mutTarget(int i) { return {sheetCol(1 + 2 * i), MutY + MutTargetOff, sheetSpan(2), Button}; } // PATCH, MORPH B
 inline constexpr Rect MutOption{sheetCol(5), MutY + MutTargetOff, sheetSpan(4), Button};  // PARTNER (BREED) / CATEGORY (RANDOM)
@@ -47,11 +49,11 @@ inline constexpr Rect mutKeep(int i) {
                 : Rect{sheetCol(8), MutY + MutLockOff + (i - 14) * Row, ChipW, ChipH};
 }
 inline constexpr Rect mutGuard(int i) { return {sheetCol(1 + i), MutY + MutGuardOff, ChipW, ChipH}; }
-inline constexpr Rect mutRejected(int i) { return {sheetCol(1 + i), MutY + MutRejectedOff, ChipW, ChipH}; }
+inline constexpr Rect mutRejected(int i) { return {sheetCol(1 + i), MutY + MutRejectedOff, ChipW, MutRejectedH}; }
 inline constexpr Rect MutStrict{SheetFieldX, MutY + MutTestOff, sheetSpan(2), Button};
 inline constexpr Rect MutNote{sheetCol(3), MutY + MutTestOff, sheetSpan(2), Button};
 inline constexpr Rect MutHold{sheetCol(5), MutY + MutTestOff, sheetSpan(2), Button};
-inline constexpr Rect MutResult{sheetCol(7), MutY + MutTestOff, sheetSpan(2), Button};
+inline constexpr Rect MutResult{SheetFieldX, MutY + MutResultsOff, SheetFieldW, Button};
 inline constexpr Rect mutTile(int i) { return {sheetCol(1 + (i % MutTileCols) * MutTileSpan), MutY + MutTilesOff + (i / MutTileCols) * (MutTileH + Gap), sheetSpan(MutTileSpan), MutTileH}; }
 inline constexpr Rect mutButton(int i) { return {sheetCol(1 + 2 * i), MutY + MutFooterOff, sheetSpan(2), Button}; } // UNDO CANCEL KEEP... GENERATE
 inline constexpr int MutUndo = 0, MutCancel = 1, MutKeepButton = 2, MutGenerate = 3;
@@ -79,7 +81,7 @@ struct State {
   std::string from;                 // preset the candidates come from (title bar)
   Mode mode = Mode::Mutate; Target target = Target::Patch;
   int strength = 35;                // percent, 5 % steps
-  uint64_t seed = 1; std::string seedText = "1"; bool seedFocused = false;
+  uint64_t seed = 1; std::string seedText = "1"; bool seedFocused = false; Rect keyboardFocus{};
   bool keepVoicing = true, keepControls = true;
   uint32_t locks = 0;               // bit per Section (LockNames order)
   uint32_t guards = 0x3F;           // bit per GuardNames; TOO FAR off by default
@@ -97,13 +99,28 @@ struct State {
 inline std::string keepName(int i) { return i < LockCount ? LockNames[i] : i == LockCount ? "VOICING" : "CONTROLS"; }
 struct Outcome { enum Kind { None, Redraw, Generate, Stop, Undo, Audition, Keep, Cancel, PartnerMenu, CategoryMenu } kind = None; int tile = -1; };
 
+inline std::vector<Rect> stops(const State &s) {
+  using namespace layout;
+  if (s.busy) return {mutButton(MutCancel), mutButton(MutGenerate)};
+  std::vector<Rect> out;
+  for (int i = 0; i < 4; ++i) out.push_back(mutMode(i));
+  out.push_back(mutTarget(0)); out.push_back(mutTarget(1)); if (s.optionRow()) out.push_back(MutOption);
+  out.push_back(MutStrength); out.push_back(MutSeed);
+  for (int i = 0; i < MutKeepCount; ++i) out.push_back(mutKeep(i));
+  for (int i = 0; i < GuardCount; ++i) out.push_back(mutGuard(i));
+  out.insert(out.end(), {MutStrict, MutNote, MutHold});
+  for (int i = 0; i < int(s.tiles.size()) && i < CandidateCount; ++i) out.push_back(mutTile(i));
+  if (s.generations > 1) out.push_back(mutButton(MutUndo));
+  out.push_back(mutButton(MutCancel)); if (s.selected >= 0) out.push_back(mutButton(MutKeepButton));
+  out.push_back(mutButton(MutGenerate)); return out;
+}
 inline void draw(Painter &p, const Palette &c, const State &s) {
   using namespace layout;
   p.dim({0, 0, 992, 568}, .55);
   region(p, c, MutSheet);
   std::string title = std::string(ModeNames[int(s.mode)]) + (s.from.empty() ? std::string() : "  -  FROM: " + s.from);
   sectionBar(p, c, sheetTitle(MutSheet.y), title.c_str());
-  auto label = [&](Rect r, const char *t) { p.text(SheetLabelX, r.y + r.h / 2 - (r.h < Button ? 1 : 0), t, Text11, false, c.dim, Align::Left, SheetLabelW); };
+  auto label = [&](Rect r, const char *t) { p.textOnBaseline(SheetLabelX, r.y + r.h / 2, t, Text11, false, c.dim, Align::Left, SheetLabelW, r.h < Button ? Text9 : Text11); };
   label(mutMode(0), "MODE");
   for (int i = 0; i < 4; ++i) button(p, c, mutMode(i), ModeNames[i], int(s.mode) == i);
   label(mutTarget(0), "INTO");
@@ -115,6 +132,8 @@ inline void draw(Painter &p, const Palette &c, const State &s) {
   { // amount bar: fill grows from the left inside the well, value centred
     Rect in{MutStrength.x + Gap, MutStrength.y + Gap, MutStrength.w - 2 * Gap, MutStrength.h - 2 * Gap};
     p.fill({in.x, in.y, in.w * s.strength / 100, in.h}, c.accentFill);
+    int handle = std::clamp(in.x + in.w * s.strength / 100 - 2, in.x, in.r() - 4);
+    p.fill({handle, in.y, 4, in.h}, c.readout);
     p.text(MutStrength.x + MutStrength.w / 2, MutStrength.y + Button / 2, std::to_string(s.strength) + " %", Text11, false, c.text, Align::Center);
   }
   textField(p, c, MutSeed, (s.seedFocused ? "" : "SEED: ") + s.seedText, "SEED", s.seedFocused);
@@ -131,8 +150,7 @@ inline void draw(Painter &p, const Palette &c, const State &s) {
   char hold[24]; std::snprintf(hold, sizeof hold, "HOLD: %.1f S", HoldSeconds[s.hold]);
   dropdown(p, c, MutStrict, StrictNames[s.strict]); dropdown(p, c, MutNote, RenderNotes[s.render]); dropdown(p, c, MutHold, hold);
   std::string result = s.busy ? "WORKING..." : !s.note.empty() ? s.note : s.ran ? std::to_string(s.kept) + " OF " + std::to_string(s.tried) + " KEPT" : "-";
-  readout(p, c, MutResult, result, !s.ran && !s.busy && s.note.empty());
-  label({mutTile(0).x, mutTile(0).y, mutTile(0).w, Button}, "RESULTS"); // on the first row line, like every other label
+  label(MutResult, "RESULTS"); readout(p, c, MutResult, result, !s.ran && !s.busy && s.note.empty());
   for (int i = 0; i < CandidateCount; ++i) {
     auto r = mutTile(i); well(p, c, r);
     if (i >= int(s.tiles.size())) {
@@ -157,11 +175,13 @@ inline void draw(Painter &p, const Palette &c, const State &s) {
   button(p, c, mutButton(MutCancel), "CANCEL");
   if (s.selected >= 0 && !s.busy) button(p, c, mutButton(MutKeepButton), "KEEP..."); else disabledButton(p, c, mutButton(MutKeepButton), "KEEP...");
   primaryButton(p, c, mutButton(MutGenerate), s.busy ? "STOP" : "GENERATE " + std::to_string(CandidateCount));
+  if (!s.seedFocused) { auto all = stops(s); if (std::any_of(all.begin(), all.end(), [&](Rect r) { return sameRect(r, s.keyboardFocus); })) focusOutline(p, c, s.keyboardFocus); }
 }
 
 inline Outcome click(State &s, int x, int y, bool doubleClick = false) {
   using namespace layout; Outcome redraw{Outcome::Redraw};
   if (!MutSheet.contains(x, y)) return {};
+  s.keyboardFocus = {};
   if (s.busy) return mutButton(MutGenerate).contains(x, y) ? Outcome{Outcome::Stop} : mutButton(MutCancel).contains(x, y) ? Outcome{Outcome::Cancel} : Outcome{};
   s.seedFocused = MutSeed.contains(x, y);
   if (s.seedFocused) return redraw;
@@ -194,7 +214,21 @@ inline Outcome click(State &s, int x, int y, bool doubleClick = false) {
 // Up/Down walk the tiles and audition.
 inline Outcome key(State &s, Key k, char32_t ch = 0) {
   Outcome redraw{Outcome::Redraw};
+  using namespace layout;
+  if (k == Key::Tab || k == Key::BackTab) {
+    Rect prior = s.keyboardFocus.w ? s.keyboardFocus : s.seedFocused ? MutSeed : Rect{};
+    s.keyboardFocus = nextFocus(stops(s), prior, k == Key::BackTab); s.seedFocused = sameRect(s.keyboardFocus, MutSeed); return redraw;
+  }
+  if (k == Key::Char && ch == U' ' && s.keyboardFocus.w && !s.seedFocused) {
+    Rect r = s.keyboardFocus; auto all = stops(s);
+    if (std::none_of(all.begin(), all.end(), [&](Rect x) { return sameRect(x, r); })) { s.keyboardFocus = {}; return redraw; }
+    if (sameRect(r, MutStrength)) return redraw;
+    auto action = click(s, r.x + r.w / 2, r.y + r.h / 2); s.keyboardFocus = r; return action;
+  }
   if (s.busy) return k == Key::Escape ? Outcome{Outcome::Stop} : Outcome{};
+  if (sameRect(s.keyboardFocus, MutStrength) && (k == Key::Left || k == Key::Right || k == Key::Up || k == Key::Down)) {
+    s.strength = std::clamp(s.strength + ((k == Key::Right || k == Key::Up) ? 5 : -5), 5, 100); return redraw;
+  }
   if (k == Key::Escape) { if (s.seedFocused) { s.seedFocused = false; s.seedText = std::to_string(s.seed); return redraw; } return {Outcome::Cancel}; }
   if (k == Key::Enter) { if (s.seedFocused) { s.seedFocused = false; if (s.seedText.empty()) s.setSeed(s.seed); } return {Outcome::Generate}; }
   if (s.seedFocused) {

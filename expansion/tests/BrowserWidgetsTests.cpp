@@ -32,7 +32,10 @@ int main() {
   check(scrollThumb({0, 0, 8, 100}, 0, 10, 5, 20).h == 0, "no thumb when everything fits");
   auto t = scrollThumb({0, 0, 8, 100}, 90, 10, 100, 20); check(t.h == 20 && t.b() == 100, "thumb at the end");
   check(wheelScroll(0, -1, 10, 100) == 3 && wheelScroll(2, 1, 10, 100) == 0 && wheelScroll(89, -1, 10, 100) == 90, "wheel scroll clamps");
-  Recorder q; listRowBackground(q, c, {0, 0, 100, 20}, true, 0); check(q.fills.size() == 3, "selected row: fill + accent lines");
+  Recorder q; listRowBackground(q, c, {0, 0, 100, 20}, true, 0); check(q.fills.size() == 4, "selected row: full outline (not a fill)");
+  Recorder f; facetRow(f, c, {0, 0, 100, 20}, "Pad", 3, true); check(f.fills.size() == 1 && f.fills[0].w == 100 && f.fills[0].h == 20, "facet active uses full fill, not selected outline");
+  Recorder d; xs::presets::disabledButton(d, c, {0, 0, 100, 24}, "UNDO"); check(d.fills.size() == 1, "disabled action is flat without off-chip border");
+  Recorder off; xs::presets::chip(off, c, {0, 0, 64, 16}, "PAD", false); check(off.fills.size() == 5, "off chip retains a distinct border");
   Recorder r2; listRowBackground(r2, c, {0, 0, 100, 20}, false, 1); check(r2.fills.size() == 1, "odd row tinted");
   // Tag paging
   std::vector<std::string> tags; for (int i = 0; i < 20; ++i) tags.push_back("t" + std::to_string(i));

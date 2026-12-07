@@ -98,7 +98,7 @@ public:
     menu.close(); reload();
     before = hooks.capture ? std::optional<Snapshot>(hooks.capture()) : std::nullopt;
     beforeId = currentEntry() ? currentEntry()->meta.id : std::string();
-    browser.selected = current; browser.refresh(lib); browser.reveal();
+    browser.selected = current; browser.keyboardFocus = {}; browser.refresh(lib); browser.reveal();
     mode = Mode::Browser;
   }
   // KEEP: the auditioned sound stays.
@@ -180,7 +180,8 @@ public:
     if (menu.isOpen()) {
       menu::MenuKey mk;
       switch (k) { case Key::Up: mk = menu::MenuKey::Up; break; case Key::Down: mk = menu::MenuKey::Down; break; case Key::Enter: mk = menu::MenuKey::Enter; break;
-                   case Key::Escape: mk = menu::MenuKey::Escape; break; default: return false; }
+                   case Key::Escape: mk = menu::MenuKey::Escape; break; case Key::Left: mk = menu::MenuKey::Left; break; case Key::Right: mk = menu::MenuKey::Right; break;
+                   case Key::Char: if (ch != U' ') return false; mk = menu::MenuKey::Enter; break; default: return false; }
       return menuResult(p, menu.key(p, mk));
     }
     if (mode == Mode::Browser) return browserOutcome(p, browserKey(browser, lib, k, ch), 0, 0);

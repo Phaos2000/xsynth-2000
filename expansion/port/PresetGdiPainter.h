@@ -62,6 +62,29 @@ public:
     DrawTextW(dc, w.c_str(), int(w.size()), &q, h | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | (maxWidth > 0 ? DT_END_ELLIPSIS : 0));
     SelectObject(dc, old);
   }
+  void textOnBaseline(int x, int y, const std::string &utf8, int px, bool bold, uint32_t rgb, Align a, int maxWidth = 0, int referencePx = layout::Text11) override {
+    auto w = wide(utf8); auto old = SelectObject(dc, font(referencePx, false));
+    TEXTMETRICW metrics{}; GetTextMetricsW(dc, &metrics);
+    // Match DrawText's vertically centred reference font at this device scale.
+    const int baseline = z(y) - z(referencePx) +
+      (2 * z(referencePx) - metrics.tmHeight) / 2 + metrics.tmAscent;
+    SelectObject(dc, font(px, bold));
+    if (maxWidth > 0) {
+      SIZE size{}; auto fits = [&](const std::wstring &str) { GetTextExtentPoint32W(dc, str.c_str(), int(str.size()), &size); return size.cx <= z(maxWidth); };
+      if (!fits(w)) {
+        const std::wstring dots = L"...";
+        while (!w.empty() && !fits(w + dots)) {
+          wchar_t last = w.back(); w.pop_back();
+          if (last >= 0xDC00 && last <= 0xDFFF && !w.empty() && w.back() >= 0xD800 && w.back() <= 0xDBFF) w.pop_back();
+        }
+        w += dots; if (!fits(w)) w.clear();
+      }
+    }
+    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, ref(rgb));
+    UINT previous = SetTextAlign(dc, TA_BASELINE | (a == Align::Left ? TA_LEFT : a == Align::Center ? TA_CENTER : TA_RIGHT));
+    TextOutW(dc, z(x), baseline, w.c_str(), int(w.size()));
+    SetTextAlign(dc, previous); SelectObject(dc, old);
+  }
   int textWidth(const std::string &utf8, int px, bool bold) override {
     auto w = wide(utf8); auto old = SelectObject(measureDc, measureFont(px, bold)); SIZE s{};
     GetTextExtentPoint32W(measureDc, w.c_str(), int(w.size()), &s); SelectObject(measureDc, old); return s.cx;

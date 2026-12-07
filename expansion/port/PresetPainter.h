@@ -19,6 +19,9 @@ struct Painter {
   virtual void bevel(Rect r, bool raised) = 0;   // raised: light top-left; sunken: dark top-left
   // y is the text's vertical centre; text is clipped with an ellipsis to maxWidth when > 0.
   virtual void text(int x, int y, const std::string &utf8, int px, bool bold, uint32_t rgb, Align a, int maxWidth = 0) = 0;
+  // Mixed font sizes on a row: match the measured 11 px baseline. Portable recorders
+  // can use the normal text primitive; the native painter overrides placement.
+  virtual void textOnBaseline(int x, int y, const std::string &utf8, int px, bool bold, uint32_t rgb, Align a, int maxWidth = 0, int referencePx = layout::Text11) { (void)referencePx; text(x, y, utf8, px, bold, rgb, a, maxWidth); }
   virtual int textWidth(const std::string &utf8, int px, bool bold) = 0;
   virtual void star(int cx, int cy, int radius, bool filled, uint32_t rgb) = 0;
   virtual void dim(Rect r, double amount) = 0;   // darken what is already drawn (modal backdrop)
@@ -39,8 +42,12 @@ inline void button(Painter &p, const Palette &c, Rect r, const std::string &labe
   p.text(r.x + r.w / 2, r.y + r.h / 2, label, layout::Text11, false, on ? c.readout : c.text, Align::Center, r.w - 8);
 }
 // Unavailable action: flat, no bevel, dim text (and it ignores clicks).
+inline bool sameRect(Rect a, Rect b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
+inline void focusOutline(Painter &p, const Palette &c, Rect r) {
+  if (r.w > 4 && r.h > 4) { outline(p, {r.x + 2, r.y + 2, r.w - 4, r.h - 4}, c.readout); }
+}
 inline void disabledButton(Painter &p, const Palette &c, Rect r, const std::string &label) {
-  p.fill(r, c.buttonBottom); outline(p, r, c.bevelDark);
+  p.fill(r, c.field); // flat, no outline or bevel: not an off chip
   p.text(r.x + r.w / 2, r.y + r.h / 2, label, layout::Text11, false, c.dim, Align::Center, r.w - 8);
 }
 inline void primaryButton(Painter &p, const Palette &c, Rect r, const std::string &label) {
@@ -64,7 +71,7 @@ inline void textField(Painter &p, const Palette &c, Rect r, const std::string &v
   well(p, c, r);
   bool empty = value.empty();
   std::string shown = empty ? placeholder : value;
-  p.text(r.x + layout::Pad, r.y + r.h / 2, shown, layout::Text11, false, empty ? c.dim : c.text, Align::Left, r.w - 2 * layout::Pad);
+  p.textOnBaseline(r.x + layout::Pad, r.y + r.h / 2, shown, layout::Text11, false, empty ? c.dim : c.text, Align::Left, r.w - 2 * layout::Pad);
   if (focused) {
     int w = empty ? 0 : p.textWidth(value, layout::Text11, false);
     int x = std::min(r.x + layout::Pad + w + 1, r.r() - layout::Pad);

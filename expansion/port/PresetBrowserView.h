@@ -16,6 +16,7 @@ using layout::Rect;
 struct BrowserState {
   Query query;
   bool searchFocused = false;
+  Rect keyboardFocus{};
   int scroll = 0;          // first visible row
   int selected = -1;       // entry index (the preset currently heard)
   int tagPage = 0;         // which page of curated tags the strip shows
@@ -50,6 +51,33 @@ inline std::vector<std::string> stripTags(int page, int &pages) {
   return out;
 }
 
+// Rect-based traversal uses the exact hit regions already shared by paint and pointer input.
+inline Rect nextFocus(const std::vector<Rect> &stops, Rect prior, bool reverse) {
+  if (stops.empty()) return {};
+  auto at = std::find_if(stops.begin(), stops.end(), [&](Rect r) { return sameRect(r, prior); });
+  int n = int(stops.size());
+  return stops[size_t(at == stops.end() ? (reverse ? n - 1 : 0) : (int(at - stops.begin()) + n + (reverse ? -1 : 1)) % n)];
+}
+inline std::vector<Rect> browserStops(const Library &lib, const BrowserState &s) {
+  using namespace layout;
+  std::vector<Rect> out{Search, scope(0), scope(1), scope(2), FavouritesOnly, SortButton, Import, Folder};
+  for (int i = 0; i < CategoryRows; ++i) out.push_back(facetRow(CategoryRowY, i));
+  int authors = int(facetRows(lib.authorCounts(s.query), s.query.authors, AuthorRows).size());
+  int packs = int(facetRows(lib.packCounts(s.query), s.query.packs, PackRows).size());
+  for (int i = 0; i < authors; ++i) out.push_back(facetRow(AuthorRowY, i));
+  for (int i = 0; i < packs; ++i) out.push_back(facetRow(PackRowY, i));
+  int pages = 1; auto tags = stripTags(s.tagPage, pages);
+  for (int i = 0; i < int(tags.size()); ++i) out.push_back(stripChip(i));
+  if (pages > 1) out.push_back(stripChip(StripSlots - 1));
+  for (int i = 0; i < ListRows && s.scroll + i < int(s.list.size()); ++i) { out.push_back(starHit(i)); auto r = listRow(i); r.x += 20; r.w -= 20; out.push_back(r); }
+  if (s.selected >= 0 && s.selected < int(lib.entries.size())) {
+    out.push_back(InfoStar);
+    int n = std::min<int>(int(lib.entries[size_t(s.selected)].meta.tags.size()), 2 * InfoChips);
+    for (int i = 0; i < n; ++i) out.push_back(infoChip(i));
+  }
+  out.insert(out.end(), {Mutate, Cancel, Keep}); return out;
+}
+
 inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const BrowserState &s) {
   using namespace layout;
   region(p, c, Overlay);
@@ -59,7 +87,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
   for (int i = 0; i < 3; ++i) button(p, c, scope(i), scopes[i], int(s.query.scope) == i);
   button(p, c, FavouritesOnly, "", s.query.favouritesOnly); p.star(FavouritesOnly.x + FavouritesOnly.w / 2, FavouritesOnly.y + Button / 2, 6, s.query.favouritesOnly, c.star);
   dropdown(p, c, SortButton, SortNames[int(s.query.sort)]);
-  p.text(CountX, TopY + Button / 2, std::to_string(s.list.size()) + " of " + std::to_string(lib.entries.size()) + " presets", Text11, false, c.dim, Align::Left);
+  readout(p, c, {CountX, TopY, 2 * ChipPitchX - Gap, Button}, std::to_string(s.list.size()) + " / " + std::to_string(lib.entries.size()) + " presets");
   button(p, c, Import, "IMPORT..."); button(p, c, Folder, "FOLDER...");
   // Left column facets
   region(p, c, LeftCol);
@@ -89,11 +117,11 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
     bool sel = index == s.selected;
     widgets::listRowBackground(p, c, r, sel, s.scroll + i);
     p.star(ColStar, cy, 4, lib.isFavourite(e), lib.isFavourite(e) ? c.star : c.dim);
-    p.text(ColName, cy, e.meta.name, Text11, false, sel ? 0xFFFFFF : c.text, Align::Left, ColCategory - ColName - Pad);
-    p.text(ColCategory, cy, CategoryNames[int(e.meta.category)], Text11, false, c.dim, Align::Left, ColAuthor - ColCategory - Pad);
-    p.text(ColAuthor, cy, e.meta.author, Text11, false, c.dim, Align::Left, ColTags - ColAuthor - Pad);
+    p.textOnBaseline(ColName, cy, e.meta.name, Text11, false, sel ? c.readout : c.text, Align::Left, ColCategory - ColName - Pad);
+    p.textOnBaseline(ColCategory, cy, CategoryNames[int(e.meta.category)], Text11, false, c.dim, Align::Left, ColAuthor - ColCategory - Pad);
+    p.textOnBaseline(ColAuthor, cy, e.meta.author, Text11, false, c.dim, Align::Left, ColTags - ColAuthor - Pad);
     std::string t; for (auto &x : e.meta.tags) t += (t.empty() ? "" : ", ") + x;
-    p.text(ColTags, cy + 1, t, Text9, false, c.dim, Align::Left, r.r() - Pad - ColTags); // 9 px on the 11 px baseline
+    p.textOnBaseline(ColTags, cy, t, Text9, false, c.dim, Align::Left, r.r() - Pad - ColTags);
   }
   widgets::drawScroll(p, c, Scrollbar, s.scroll, ListRows, int(s.list.size()), Row);
   // Info pane
@@ -116,6 +144,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
     };
     for (char ch : m.notes) { if (ch == ' ' || ch == '\n') { flushWord(); if (ch == '\n' && !cur.empty()) { lines.push_back(cur); cur.clear(); } } else word += ch; }
     flushWord(); if (!cur.empty()) lines.push_back(cur);
+    if (lines.empty()) p.text(InfoX, y + Line / 2, "No notes", Text11, false, c.dim, Align::Left, InfoW);
     for (int i = 0; i < InfoNoteLines && i < int(lines.size()); ++i) p.text(InfoX, y + i * Line + Line / 2, lines[size_t(i)], Text11, false, c.text, Align::Left, InfoW);
     sectionBar(p, c, {InfoX, InfoTagsBarY, InfoW, Bar}, "TAGS");
     for (int i = 0; i < std::min<int>(int(m.tags.size()), 2 * InfoChips); ++i)
@@ -131,6 +160,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
   button(p, c, Mutate, "MUTATE...");
   p.text(FooterHintX, FooterY + Button / 2, "Click a preset to hear it. CANCEL restores the sound you had before opening the browser.", Text11, false, c.dim, Align::Left, ColumnBrowse - Pad - FooterHintX);
   button(p, c, Cancel, "CANCEL"); primaryButton(p, c, Keep, "KEEP");
+  if (s.keyboardFocus.w && !s.searchFocused) { auto stops = browserStops(lib, s); if (std::any_of(stops.begin(), stops.end(), [&](Rect r) { return sameRect(r, s.keyboardFocus); })) focusOutline(p, c, s.keyboardFocus); }
 }
 
 // What a click or key in the browser asks the editor to do.
@@ -138,7 +168,7 @@ struct BrowserOutcome { enum Kind { None, Redraw, Load, Cancel, Keep, Import, Fo
 
 inline BrowserOutcome browserClick(BrowserState &s, Library &lib, int x, int y, bool doubleClick = false) {
   using namespace layout; BrowserOutcome redraw{BrowserOutcome::Redraw};
-  s.searchFocused = Search.contains(x, y);
+  s.keyboardFocus = {}; s.searchFocused = Search.contains(x, y);
   if (s.searchFocused) return redraw;
   for (int i = 0; i < 3; ++i) if (scope(i).contains(x, y)) { s.query.scope = Scope(i); s.refresh(lib); return redraw; }
   if (FavouritesOnly.contains(x, y)) { s.query.favouritesOnly = !s.query.favouritesOnly; s.refresh(lib); return redraw; }
@@ -190,15 +220,26 @@ inline bool browserWheel(BrowserState &s, int notches) {
 }
 // Keys: printable characters type into the search box (focused or not); Backspace edits;
 // Up/Down move the selection and load it; Enter keeps; Escape cancels.
-enum class Key { Char, Backspace, Up, Down, Enter, Escape };
+enum class Key { Char, Backspace, Up, Down, Enter, Escape, Tab, BackTab, Left, Right };
 inline BrowserOutcome browserKey(BrowserState &s, Library &lib, Key k, char32_t ch = 0) {
   BrowserOutcome redraw{BrowserOutcome::Redraw};
+  if (k == Key::Tab || k == Key::BackTab) {
+    Rect prior = s.keyboardFocus.w ? s.keyboardFocus : s.searchFocused ? layout::Search : Rect{};
+    s.keyboardFocus = nextFocus(browserStops(lib, s), prior, k == Key::BackTab);
+    s.searchFocused = sameRect(s.keyboardFocus, layout::Search); return redraw;
+  }
+  if (k == Key::Char && ch == U' ' && s.keyboardFocus.w && !s.searchFocused) {
+    Rect r = s.keyboardFocus; auto stops = browserStops(lib, s);
+    if (std::none_of(stops.begin(), stops.end(), [&](Rect x) { return sameRect(x, r); })) { s.keyboardFocus = {}; return redraw; }
+    auto action = browserClick(s, lib, r.x + r.w / 2, r.y + r.h / 2); s.keyboardFocus = r; return action;
+  }
   switch (k) {
-  case Key::Char: if (ch < 0x20) return {}; if (utf8Length(s.query.text) >= 64) return {}; appendCodePoint(s.query.text, ch); s.searchFocused = true; s.scroll = 0; s.refresh(lib); return redraw;
+  case Key::Char: if (ch < 0x20) return {}; if (utf8Length(s.query.text) >= 64) return {}; appendCodePoint(s.query.text, ch); s.searchFocused = true; s.keyboardFocus = layout::Search; s.scroll = 0; s.refresh(lib); return redraw;
   case Key::Backspace: if (s.query.text.empty()) return {}; popCodePoint(s.query.text); s.refresh(lib); return redraw;
   case Key::Up: case Key::Down: { int next = step(s.list, s.selected, k == Key::Down ? 1 : -1); if (next < 0) return {}; s.selected = next; s.reveal(); return {BrowserOutcome::Load, next}; }
   case Key::Enter: return {BrowserOutcome::Keep};
   case Key::Escape: if (s.searchFocused && !s.query.text.empty()) { s.query.text.clear(); s.refresh(lib); return redraw; } return {BrowserOutcome::Cancel};
+  default: return {};
   }
   return {};
 }
@@ -210,6 +251,7 @@ struct SaveSheetState {
   std::vector<std::string> folders; // "" = library root, else relative subfolder
   int folder = 0;
   SheetField focus = SheetField::Name;
+  Rect keyboardFocus{};
   bool canOverwrite = false;        // the loaded preset is the user's own file
   std::string error;                // shown above the buttons, e.g. "Name is required"
   std::string tagDraft;             // custom tag being typed (focus == Tag)
@@ -228,20 +270,37 @@ inline std::vector<std::string> sheetTags(const Meta &m, bool editingTag = false
   for (auto &t : m.tags) if (int(out.size()) < curatedSlots && std::none_of(out.begin(), out.end(), [&](const std::string &x) { return lower(x) == lower(t); })) out.push_back(t);
   return out;
 }
+inline std::vector<Rect> sheetStops(const SaveSheetState &s) {
+  using namespace layout;
+  std::vector<Rect> out{SheetName, SheetAuthor, SheetCategory, SheetFolder, SheetNewFolder, SheetModWheel};
+  auto tags = sheetTags(s.meta, s.focus == SheetField::Tag);
+  for (int i = 0; i < int(tags.size()); ++i) out.push_back(sheetChip(i));
+  if (s.focus == SheetField::Tag) out.push_back(sheetTagField(int(tags.size())));
+  else if (customTags(s.meta) < MaxCustomTags) out.push_back(sheetChip(int(tags.size())));
+  out.insert(out.end(), {SheetNotes, SheetCancel, SheetExport, SheetSave}); return out;
+}
+inline Rect sheetTextRect(const SaveSheetState &s) {
+  using namespace layout;
+  switch (s.focus) {
+  case SheetField::Name: return SheetName; case SheetField::Author: return SheetAuthor;
+  case SheetField::ModWheel: return SheetModWheel; case SheetField::Notes: return SheetNotes;
+  case SheetField::Tag: return sheetTagField(int(sheetTags(s.meta, true).size())); default: return {};
+  }
+}
 inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s) {
   using namespace layout;
   p.dim({0, 0, 992, 568}, 0.55);
   region(p, c, Sheet); sectionBar(p, c, sheetTitle(Sheet.y), "SAVE PRESET");
   auto label = [&](int x, Rect f, const char *t) { p.text(x, f.y + f.h / 2, t, Text11, false, c.dim, Align::Left); };
   label(SheetLabelX, SheetName, "NAME"); textField(p, c, SheetName, s.meta.name, "", s.focus == SheetField::Name);
-  p.text(SheetCounterX, SheetName.y + Button / 2 + 1, std::to_string(utf8Length(s.meta.name)) + " / " + std::to_string(MaxNameChars), Text9, false, c.dim, Align::Left);
+  p.textOnBaseline(SheetCounterX, SheetName.y + Button / 2, std::to_string(utf8Length(s.meta.name)) + " / " + std::to_string(MaxNameChars), Text9, false, c.dim, Align::Left);
   label(SheetLabelX, SheetAuthor, "AUTHOR"); textField(p, c, SheetAuthor, s.meta.author, "", s.focus == SheetField::Author);
   label(SheetLabelX, SheetCategory, "CATEGORY"); dropdown(p, c, SheetCategory, CategoryNames[int(s.meta.category)]);
   label(SheetLabelX, SheetFolder, "FOLDER");
   dropdown(p, c, SheetFolder, s.folder > 0 && s.folder < int(s.folders.size()) ? s.folders[size_t(s.folder)] : std::string(UserPack));
   button(p, c, SheetNewFolder, "NEW...");
   label(SheetLabelX, SheetModWheel, "MOD WHEEL"); textField(p, c, SheetModWheel, s.meta.hints.modWheel, "", s.focus == SheetField::ModWheel);
-  p.text(SheetLabelX, SheetTagsY + ChipH / 2 - 1, "TAGS", Text11, false, c.dim, Align::Left);
+  p.textOnBaseline(SheetLabelX, SheetTagsY + ChipH / 2, "TAGS", Text11, false, c.dim, Align::Left, SheetLabelW, Text9);
   bool editing = s.focus == SheetField::Tag;
   auto tags = sheetTags(s.meta, editing);
   for (int i = 0; i < int(tags.size()); ++i)
@@ -274,12 +333,14 @@ inline void drawSaveSheet(Painter &p, const Palette &c, const SaveSheetState &s)
   readout(p, c, SheetBased, s.meta.basedOn.empty() ? std::string("-") : s.meta.basedOn.name + " by " + s.meta.basedOn.author + " (kept automatically)", s.meta.basedOn.empty());
   if (!s.error.empty()) p.text(SheetError.x, SheetError.y + Button / 2, s.error, Text11, false, c.star, Align::Left, SheetError.w);
   button(p, c, SheetCancel, "CANCEL"); button(p, c, SheetExport, "EXPORT FILE..."); primaryButton(p, c, SheetSave, s.canOverwrite ? "SAVE" : "SAVE NEW");
+  if (s.focus == SheetField::None) { auto stops = sheetStops(s); if (std::any_of(stops.begin(), stops.end(), [&](Rect r) { return sameRect(r, s.keyboardFocus); })) focusOutline(p, c, s.keyboardFocus); }
 }
 
 struct SheetOutcome { enum Kind { None, Redraw, Cancel, Save, Export, CategoryMenu, FolderMenu, NewFolder, CustomTag } kind = None; };
 inline SheetOutcome sheetClick(SaveSheetState &s, int x, int y) {
   using namespace layout; SheetOutcome redraw{SheetOutcome::Redraw};
   if (!Sheet.contains(x, y)) return {};
+  s.keyboardFocus = {};
   if (SheetName.contains(x, y)) { s.focus = SheetField::Name; return redraw; }
   if (SheetAuthor.contains(x, y)) { s.focus = SheetField::Author; return redraw; }
   if (SheetModWheel.contains(x, y)) { s.focus = SheetField::ModWheel; return redraw; }
@@ -315,6 +376,23 @@ inline bool commitTag(SaveSheetState &s) {
 }
 inline SheetOutcome sheetKey(SaveSheetState &s, Painter &measure, Key k, char32_t ch = 0) {
   SheetOutcome redraw{SheetOutcome::Redraw};
+  if (k == Key::Tab || k == Key::BackTab) {
+    Rect prior = s.focus == SheetField::Tag ? layout::sheetChip(int(sheetTags(s.meta).size())) : s.keyboardFocus.w ? s.keyboardFocus : sheetTextRect(s);
+    // Leaving an unfinished custom tag is reversible; Enter is the explicit commit.
+    s.focus = SheetField::None; s.tagDraft.clear();
+    s.keyboardFocus = nextFocus(sheetStops(s), prior, k == Key::BackTab);
+    using namespace layout;
+    if (sameRect(s.keyboardFocus, SheetName)) s.focus = SheetField::Name;
+    else if (sameRect(s.keyboardFocus, SheetAuthor)) s.focus = SheetField::Author;
+    else if (sameRect(s.keyboardFocus, SheetModWheel)) s.focus = SheetField::ModWheel;
+    else if (sameRect(s.keyboardFocus, SheetNotes)) s.focus = SheetField::Notes;
+    return redraw;
+  }
+  if ((k == Key::Char && ch == U' ') && s.focus == SheetField::None && s.keyboardFocus.w) {
+    Rect r = s.keyboardFocus; auto stops = sheetStops(s);
+    if (std::none_of(stops.begin(), stops.end(), [&](Rect x) { return sameRect(x, r); })) { s.keyboardFocus = {}; return redraw; }
+    auto action = sheetClick(s, r.x + r.w / 2, r.y + r.h / 2); s.keyboardFocus = r; return action;
+  }
   if (s.focus == SheetField::Tag) { // Enter adds the tag, Escape leaves tag entry (not the sheet)
     if (k == Key::Escape) { s.focus = SheetField::None; s.tagDraft.clear(); s.error.clear(); return redraw; }
     if (k == Key::Enter) { if (commitTag(s)) s.focus = SheetField::None; return redraw; }

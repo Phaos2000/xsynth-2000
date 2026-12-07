@@ -6,8 +6,8 @@
 // rows 20; chips 64x16 on a 68x20 pitch; section bars 16; paragraph lines 16; 12 between groups.
 // Type: 11 px content (= header preset font) and 9 px meta/chips/bars.
 // Roles: an outlined button = the selected choice of a set (scope, mode); a filled chip or
-// row = an active toggle/filter; a 2 px accent bottom edge = the primary action.
-// 9 px text beside 11 px text in one row sits 1 px lower so the baselines meet.
+// facet = an active toggle/filter; a list selection is an outline; a 2 px accent bottom edge = the primary action.
+// Mixed-size text uses a common measured baseline for the row's reference font.
 // Declared exceptions: (0) the list's NAME column starts after a 24 px star gutter (x 226),
 // not on a chip column; (1) outer margin 10 px (the browser's 4 px module is measured from x 10), from the frozen header's right edge
 // (982) mirrored on the left; (2) save-sheet NAME field 195 px = header name field;
@@ -33,7 +33,7 @@ inline constexpr Rect LeftCol{ContentLeft, RegionTop, 184, RegionBottom - Region
 inline constexpr Rect MidCol{LeftCol.r() + Pad, RegionTop, 556, RegionBottom - RegionTop};
 inline constexpr Rect InfoCol{ColumnBrowse, RegionTop, ContentRight - ColumnBrowse, RegionBottom - RegionTop};
 // Tag strip chip columns (8 x 64 on the 68 pitch from MidCol.x + Pad); the top bar, the
-// strip and the list columns all start on these edges.
+// strip and list column subdivisions derive from these edges.
 inline constexpr int StripChips = 8, StripRows = 6; // the whole tag vocabulary, no paging
 inline constexpr int midCol(int i) { return MidCol.x + Pad + i * ChipPitchX; }
 // Top bar: ALL FACTORY USER and the favourites star one column each, SORT two, then the count.
@@ -55,14 +55,16 @@ inline constexpr Rect facetRow(int firstY, int i) { return {LeftCol.x + Pad, fir
 inline constexpr Rect TagStrip{MidCol.x, RegionTop, MidCol.w, Pad + StripRows * ChipH + (StripRows - 1) * Gap + Pad};
 inline constexpr Rect stripChip(int i) { return {midCol(i % StripChips), TagStrip.y + Pad + (i / StripChips) * ChipPitchY, ChipW, ChipH}; }
 // List: one filter-to-results group with the strip (4 px apart); 4 px inset on all sides;
-// rows stop one gap short of the scrollbar; text columns start on the strip's chip columns.
+// rows stop one gap short of the scrollbar; text columns subdivide the strip's chip grid.
 inline constexpr Rect List{MidCol.x, TagStrip.b() + Gap, MidCol.w, RegionBottom - (TagStrip.b() + Gap)};
 inline constexpr Rect Scrollbar{List.r() - Pad, List.y + Row, Gap, List.h - Row - Gap};
 inline constexpr Rect ListHeader{List.x + Gap, List.y + Gap, Scrollbar.x - Gap - (List.x + Gap), Row - Gap};
 inline constexpr int ListRows = (List.h - Row - Gap) / Row;
 inline constexpr Rect listRow(int i) { return {List.x + Gap, List.y + Row + i * Row, ListHeader.w, Row}; }
 inline constexpr Rect starHit(int i) { return {List.x + Gap, listRow(i).y, 20, Row}; }
-inline constexpr int ColStar = starHit(0).x + starHit(0).w / 2, ColName = List.x + 24, ColCategory = midCol(3), ColAuthor = midCol(5), ColTags = midCol(6);
+inline constexpr int ColStar = starHit(0).x + starHit(0).w / 2, ColName = List.x + 24, ColCategory = midCol(3) - ChipW / 4, ColAuthor = midCol(4) + ChipW / 4, ColTags = midCol(5) + 3 * ChipW / 4;
+// List column widths use the quarter-chip (16 px) sub-grid, declared to balance
+// NAME, CATEGORY, AUTHOR and TAGS rather than force a 60 px author column.
 // Info pane
 inline constexpr int InfoX = InfoCol.x + Pad, InfoValueX = InfoX + ChipPitchX, InfoW = InfoCol.w - 2 * Pad;
 inline constexpr int InfoChips = 3; // 3 x 64 + 2 x 4 = 200 = InfoW
@@ -101,16 +103,17 @@ inline constexpr int SheetChips = SheetCols - 1, SheetChipRows = 6, SheetNotesH 
 inline constexpr Rect sheetTitle(int y) { return {sheetCol(0), y + Pad, sheetSpan(SheetCols), Bar}; } // title bar, full inner width
 inline constexpr int sheetTopFor(int h) { return (48 + 568 - h) / 2 / Module * Module; } // centred in the face
 // Save sheet groups (GroupGap apart): identity (NAME, AUTHOR) | filing (CATEGORY, FOLDER) |
-// description (MOD WHEEL, TAGS 6 chip rows, NOTES) | provenance and actions (BASED ON, buttons).
+// description (MOD WHEEL, TAGS 6 chip rows) | NOTES | provenance (BASED ON) | actions.
 inline constexpr int SheetGroupPitch = Button + GroupGap;
-inline constexpr int SheetBodyH = SheetTopY + 2 * SheetRowPitch + 3 * SheetGroupPitch + (SheetChipRows * Row - Gap + Pad) + (SheetNotesH + GroupGap) + SheetRowPitch + Button + Pad;
+inline constexpr int SheetBodyH = SheetTopY + 3 * SheetRowPitch + 2 * SheetGroupPitch + (SheetChipRows * Row - Gap + GroupGap) + (SheetNotesH + GroupGap) + SheetGroupPitch + Button + Pad;
 inline constexpr int SheetY = sheetTopFor(SheetBodyH);
 inline constexpr int SheetNameY = SheetY + SheetTopY, SheetAuthorY = SheetNameY + SheetRowPitch, SheetCategoryY = SheetAuthorY + SheetGroupPitch;
 inline constexpr int SheetFolderY = SheetCategoryY + SheetRowPitch, SheetModWheelY = SheetFolderY + SheetGroupPitch, SheetTagsY = SheetModWheelY + SheetRowPitch;
-inline constexpr int SheetNotesY = SheetTagsY + SheetChipRows * Row - Gap + Pad;
-inline constexpr int SheetBasedY = SheetNotesY + SheetNotesH + GroupGap, SheetButtonsY = SheetBasedY + SheetRowPitch;
+inline constexpr int SheetNotesY = SheetTagsY + SheetChipRows * Row - Gap + GroupGap;
+inline constexpr int SheetBasedY = SheetNotesY + SheetNotesH + GroupGap, SheetButtonsY = SheetBasedY + SheetGroupPitch;
 inline constexpr int SheetH = SheetButtonsY + Button + Pad - SheetY;
 inline constexpr Rect Sheet{SheetX, SheetY, SheetW, SheetH};
+static_assert(SheetH == SheetBodyH && SheetH % (2 * Module) == 0 && Sheet.y - 48 == 568 - Sheet.b(), "save sheet centred exactly on grid");
 inline constexpr Rect SheetName{SheetFieldX, SheetNameY, HeaderField, Button};
 inline constexpr int SheetCounterX = sheetCol(4); // "n / 24" after the NAME field, on the next column
 inline constexpr Rect SheetAuthor{SheetFieldX, SheetAuthorY, SheetFieldW, Button};
