@@ -2,12 +2,15 @@
 #include "Editor.h"
 #include "Layout.h"
 #include "ProgrammerGrid.h"
+#include "MorphBake.h"
+#include "NewInstanceDefaults.h"
 #include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <filesystem>
 #include <fstream>
 #include <thread>
+#include <xmmintrin.h>
 #include <commdlg.h>
 void check(bool b,const char*t){if(!b)throw std::runtime_error(t);}
 std::wstring fixturePath;
@@ -18,6 +21,32 @@ struct FileHook{ULONG_PTR*slot=nullptr;ULONG_PTR previous=0;
  }
  ~FileHook(){DWORD old,ignored;VirtualProtect(slot,sizeof(*slot),PAGE_READWRITE,&old);*slot=previous;VirtualProtect(slot,sizeof(*slot),old,&ignored);}
 };
+// Verify the actual painted title against the untruncated native Tahoma glyphs.
+// No screenshot is emitted: only the ink extents and their grid placement are tested.
+static void checkProgrammerTitle(HWND window,int dpi,uint32_t colour){
+ using namespace xs::programmerGrid;
+ RECT client{};GetClientRect(window,&client);const int w=client.right,h=client.bottom;
+ auto titleBox=scaled(title(),dpi);const int right=scaled(tab(0),dpi).x,bottom=scaled(TargetY,dpi);
+ check(w>=right&&h>=bottom,"title capture size");
+ BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof bi.bmiHeader;bi.bmiHeader.biWidth=w;bi.bmiHeader.biHeight=-h;
+ bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+ HDC dc=CreateCompatibleDC(nullptr);void*data=nullptr;HBITMAP bmp=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&data,nullptr,0);
+ check(dc&&bmp&&data,"title capture allocation");HGDIOBJ old=SelectObject(dc,bmp);auto pixels=static_cast<uint32_t*>(data);
+ auto bounds=[&](uint32_t c){int x0=right,y0=bottom,x1=-1,y1=-1;for(int y=0;y<bottom;++y)for(int x=0;x<right;++x)
+   if((pixels[size_t(y)*w+x]&0xffffffu)==c){x0=std::min(x0,x);y0=std::min(y0,y);x1=std::max(x1,x);y1=std::max(y1,y);}
+   return Rect{x0,y0,x1-x0+1,y1-y0+1};};
+ SendMessageW(window,WM_PRINTCLIENT,WPARAM(dc),PRF_CLIENT);GdiFlush();
+ const auto actual=bounds(colour&0xffffffu);
+ std::fill(pixels,pixels+size_t(w)*h,0u);
+ HFONT face=CreateFontW(-scaled(TitleType,dpi),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");
+ check(face,"title reference font");HGDIOBJ oldFont=SelectObject(dc,face);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(255,255,255));
+ RECT box{titleBox.x,titleBox.y,titleBox.right(),titleBox.bottom()};
+ DrawTextW(dc,L"WAVE PROGRAMMER",-1,&box,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_NOCLIP);GdiFlush();
+ const auto expected=bounds(0xffffffu);
+ SelectObject(dc,oldFont);DeleteObject(face);SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);
+ check(actual.w>0&&actual.h>0&&actual.x==titleBox.x&&actual.right()<=titleBox.right()&&actual.y>=titleBox.y&&actual.bottom()<=titleBox.bottom(),"title ink inside its four-column row");
+ check(actual.w==expected.w&&actual.h==expected.h&&actual.y==expected.y,"title-only 16 px native font, full untruncated ink");
+}
 int main(){try{using namespace xs;State state=defaults();table::Document assets;Editor editor(nullptr);int gestures=0;
  editor.read=[&]{return state;};editor.readAssets=[&]{return assets;};editor.begin=[&](int){++gestures;};editor.end=[&](int){--gestures;};editor.change=[&](int id,double n){state[id]=n;};editor.restoreDocument=[&](const State&s,const table::Document&d){state=s;assets=d;return true;};
  HWND parent=CreateWindowW(L"STATIC",L"Wavetable UI test",WS_POPUP,0,0,1920,1136,nullptr,nullptr,nullptr,nullptr);check(parent,"parent");HWND window=editor.open(parent);
@@ -39,7 +68,7 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
   for(int role=0;role<3;++role){auto a=vcoGrid::renderer(0,role),b=vcoGrid::renderer(1,role);check(b.x-a.x==288&&a.y==b.y&&a.w==b.w&&a.h==b.h,"VCO translation");}
  }
  // The programmer uses its common logical ruler at representative monitor DPI.
- {HWND pgm=FindWindowW(L"Xsynth2000WaveProgrammer",L"WAVE PROGRAMMER");check(pgm,"programmer DPI HWND");for(int dpi:{96,120,144,192,96}){RECT outer{100,100,100+MulDiv(704,dpi,96),100+MulDiv(531,dpi,96)};SendMessageW(pgm,WM_DPICHANGED,MAKEWPARAM(dpi,dpi),LPARAM(&outer));const std::pair<int,programmerGrid::Rect> expected[]={{1,programmerGrid::vco(0)},{13,programmerGrid::vco(1)},{2,programmerGrid::bank()},{20,programmerGrid::tab(0)},{26,programmerGrid::tab(3)},{10,programmerGrid::cell(0,4,programmerGrid::Command2Y)}};for(auto[id,cell]:expected){RECT bounds;HWND child=GetDlgItem(pgm,id);GetWindowRect(child,&bounds);MapWindowPoints(nullptr,pgm,reinterpret_cast<POINT*>(&bounds),2);auto g=programmerGrid::scaled(cell,dpi);check(bounds.left==g.x&&bounds.top==g.y&&bounds.right-bounds.left==g.w&&(id==2||bounds.bottom-bounds.top==g.h),"programmer scaled shared grid");}}}
+ {HWND pgm=FindWindowW(L"Xsynth2000WaveProgrammer",L"WAVE PROGRAMMER");check(pgm,"programmer DPI HWND");for(int dpi:{96,120,144,192,96}){RECT outer{100,100,100+MulDiv(704,dpi,96),100+MulDiv(531,dpi,96)};SendMessageW(pgm,WM_DPICHANGED,MAKEWPARAM(dpi,dpi),LPARAM(&outer));const std::pair<int,programmerGrid::Rect> expected[]={{1,programmerGrid::vco(0)},{13,programmerGrid::vco(1)},{2,programmerGrid::bank()},{20,programmerGrid::tab(0)},{26,programmerGrid::tab(3)},{10,programmerGrid::cell(0,4,programmerGrid::Command2Y)}};for(auto[id,cell]:expected){RECT bounds;HWND child=GetDlgItem(pgm,id);GetWindowRect(child,&bounds);MapWindowPoints(nullptr,pgm,reinterpret_cast<POINT*>(&bounds),2);auto g=programmerGrid::scaled(cell,dpi);check(bounds.left==g.x&&bounds.top==g.y&&bounds.right-bounds.left==g.w&&(id==2||bounds.bottom-bounds.top==g.h),"programmer scaled shared grid");}checkProgrammerTitle(pgm,dpi,theme::style(editor.currentTheme()).headerText);}}
  // Complete real SINGLE CYCLE and WAVETABLE imports through the production UI.
  // Complete real SINGLE CYCLE and WAVETABLE imports through the production UI:
  // CHOOSE FILE, automatic detection on the worker, IMPORT. No dialogs.
@@ -103,7 +132,7 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
   SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=beforeAB;}),"A to B not stored");
   check(assets.slots[0]->playback.frames==16&&assets.slots[0]->playback.length==2048,"A to B became 16 x 2048");
   SendMessageW(mode,CB_SETCURSEL,0,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
-  // FREEZE (timeline only): modulation held per frame, still 16 x 2048.
+  // FREEZE on TIMELINE: modulation held per frame, still 16 x 2048.
   check(IsWindowEnabled(GetDlgItem(programmer,84))!=FALSE,"FREEZE not offered in TIMELINE");SendMessageW(programmer,WM_COMMAND,84,0);
   {auto prior=assets.slots[0];SendMessageW(programmer,WM_COMMAND,79,0);check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"frozen bake not ready");
    SendMessageW(programmer,WM_COMMAND,81,0);check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"frozen bake not stored");
@@ -113,7 +142,28 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
    check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"adaptive bake not ready");SendMessageW(programmer,WM_COMMAND,81,0);
    check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"adaptive bake not stored");const auto&t=assets.slots[0]->playback;
    check(t.frames>=2&&t.frames<=256&&(t.positions.empty()||table::validPositions(t.positions,t.frames)),"adaptive bake map");SendMessageW(bakeFrames,CB_SETCURSEL,1,0);}
-  SendMessageW(mode,CB_SETCURSEL,1,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));check(!IsWindowEnabled(GetDlgItem(programmer,84)),"FREEZE stays off outside TIMELINE");
+  for(int k=1;k<=3;++k){SendMessageW(mode,CB_SETCURSEL,k,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
+    check(!IsWindowEnabled(GetDlgItem(programmer,84)),"FREEZE disabled for A/B and keyframes");}
+  // Existing FREEZE control also drives MORPH SWEEP, which uses the same
+  // private engine replay. Compare the stored table with the direct frozen
+  // bake, not just its dimensions (a continuous sweep has the same shape).
+  {auto savedState=state;auto savedMorph=assets.morph;auto prior=assets.slots[0];
+   state=newInstanceState();state[24]=1;state[oscParam(0,2)]=0;
+   auto m=std::make_shared<morph::Set>();check(m->overlays[0].put(21,.3),"morph fixture");assets.morph=m;
+   auto patch=state;table::BakeOptions o;o.frames=8;o.seconds=1;o.freeze=true;
+   auto previousMxcsr=_mm_getcsr();_mm_setcsr(previousMxcsr|0x8040); // match ProgrammerWorker FTZ/DAZ
+   auto expected=morph::bakeMorph(patch,assets,*m,o);_mm_setcsr(previousMxcsr);
+   for(auto setting:{std::pair<int,int>{70,2},{71,2},{72,0},{73,0},{74,0},{76,0}})
+     SendMessageW(GetDlgItem(programmer,setting.first),CB_SETCURSEL,setting.second,0);
+   SendMessageW(mode,CB_SETCURSEL,4,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
+   check(IsWindowEnabled(GetDlgItem(programmer,84))!=FALSE,"FREEZE not offered in MORPH SWEEP");
+   SendMessageW(programmer,WM_COMMAND,84,0);SendMessageW(programmer,WM_COMMAND,79,0);
+   check(pump([&]{return IsWindowEnabled(GetDlgItem(programmer,81))!=FALSE;}),"frozen morph bake not ready");
+   check(state==patch&&assets.slots[0]==prior&&assets.morph==m,"frozen morph bake changed live patch/assets before STORE");
+   SendMessageW(programmer,WM_COMMAND,81,0);
+   check(pump([&]{return assets.slots[0]&&assets.slots[0]!=prior;}),"frozen morph bake not stored");
+   check(assets.slots[0]->playback.pcm==expected.samples,"MORPH SWEEP did not store the exact frozen bake");
+   SendMessageW(programmer,WM_COMMAND,84,0);state=savedState;assets.morph=savedMorph;}
   SendMessageW(mode,CB_SETCURSEL,0,0);SendMessageW(programmer,WM_COMMAND,MAKEWPARAM(82,CBN_SELCHANGE),LPARAM(mode));
   SendMessageW(programmer,WM_COMMAND,20,0);}
  // An already-open programmer edits latent table choices without activating

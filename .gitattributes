@@ -13,3 +13,4 @@ expansion/tests/perf-*/** -text -whitespace
 expansion/assets/PreparedFactory.inc linguist-generated=true
 expansion/factory/rom/*.bin binary
 expansion/factory/rom/*.xrom binary
+expansion/assets/*.xsfb binary

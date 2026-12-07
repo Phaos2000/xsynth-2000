@@ -46,7 +46,7 @@ inline void verifyDestinationMenu(HMENU menu,int current){
 }
 inline std::vector<std::string> expectedVcoLabels;
 inline bool expectFileError=false;
-inline int fileErrors=0;
+inline int fileErrors=0, fileDialogCalls=0;
 inline bool injectPointer=false;
 inline double pointerScale=1;
 inline int factorySelection = -1;
@@ -68,6 +68,7 @@ inline bool contextProbeActive=false;
 inline void contextProbe(HWND owner){if(!owner||contextProbeActive)return;contextProbeActive=true;for(auto p:{POINT{50,90},POINT{350,90},POINT{280,245},POINT{540,245}})SendMessageW(owner,WM_RBUTTONUP,0,MAKELPARAM(p.x,p.y));contextProbeActive=false;}
 inline int WINAPI fixtureMessage(HWND,LPCWSTR text,LPCWSTR title,UINT){std::string detail;for(const wchar_t*part:{title,L": ",text})for(;part&&*part;++part)detail.push_back(*part<128?char(*part):'?');std::string message="Unexpected product error dialog: "+detail;check(expectFileError,message.c_str());++fileErrors;return IDOK;}
 inline BOOL WINAPI fixtureFile(LPOPENFILENAMEW file) {
+  ++fileDialogCalls;
   contextProbe(file->hwndOwner);
   if(dialogRun&&dialogRun->operation==2&&dialogRun->cancel)return FALSE;
   check(dialogRun != nullptr, "Unexpected file dialog");
@@ -235,6 +236,14 @@ public:
 };
 inline void fileAction(Instance &i, DialogRun &run) {
   dialogRun = &run;
-  click(i.child, run.operation == 2 ? 880 : 770, 28);
+  const int calls = fileDialogCalls;
+  // BROWSE/SAVE now open the preset manager, not the native file dialogs.
+  // Right-click the name field and navigate upwards from the final three
+  // always-present menu actions: Import file, Import DSSI bank, Export file.
+  const auto b = xs::ui::PresetField;
+  SendMessageW(i.child, WM_RBUTTONUP, 0, MAKELPARAM(b.x + b.w / 2, b.y + b.h / 2));
+  for (int n = 0; n < 3 - run.operation; ++n) SendMessageW(i.child, WM_KEYDOWN, VK_UP, 0);
+  SendMessageW(i.child, WM_KEYDOWN, VK_RETURN, 0);
   dialogRun = nullptr;
+  check(fileDialogCalls == calls + 1, "Themed name menu did not invoke the requested file dialog");
 }

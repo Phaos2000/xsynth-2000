@@ -58,6 +58,19 @@ inline std::vector<Term> parseSearch(const std::string &text) {
   for (char c : text) { if (c == ' ' || c == '\t') flush(); else w += c; }
   flush(); return terms;
 }
+// Every term must hit: plain words search name, author, tags, category and `rest` (notes,
+// pack); a:author, #tag and c:category search one field. Shared with the arp browser.
+inline bool matchTerms(const std::vector<Term> &terms, const std::string &name, const std::string &author, const std::string &category,
+                       const std::vector<std::string> &tags, const std::string &rest) {
+  auto has = [](const std::string &hay, const std::string &w) { return lower(hay).find(w) != std::string::npos; };
+  for (auto &t : terms) {
+    bool tagHit = std::any_of(tags.begin(), tags.end(), [&](const std::string &x) { return has(x, t.word); });
+    bool ok = t.field == 'a' ? has(author, t.word) : t.field == 'c' ? has(category, t.word) : t.field == '#' ? tagHit
+            : has(name, t.word) || has(author, t.word) || tagHit || has(category, t.word) || has(rest, t.word);
+    if (!ok) return false;
+  }
+  return true;
+}
 
 class Library {
 public:
@@ -86,18 +99,7 @@ public:
     if (skip != PackFacet && e.source == Source::Factory && e.meta.pack == LegacyPack && !q.packs.count(LegacyPack)) return false;
     for (auto &t : q.tags)
       if (std::none_of(e.meta.tags.begin(), e.meta.tags.end(), [&](const std::string &x) { return lower(x) == lower(t); })) return false;
-    auto has = [](const std::string &hay, const std::string &w) { return lower(hay).find(w) != std::string::npos; };
-    const std::string category = CategoryNames[int(e.meta.category)];
-    for (auto &t : terms) {
-      bool tagHit = std::any_of(e.meta.tags.begin(), e.meta.tags.end(), [&](const std::string &x) { return has(x, t.word); });
-      bool ok = t.field == 'a' ? has(e.meta.author, t.word)
-              : t.field == 'c' ? has(category, t.word)
-              : t.field == '#' ? tagHit
-              : has(e.meta.name, t.word) || has(e.meta.author, t.word) || tagHit || has(category, t.word) ||
-                has(e.meta.notes, t.word) || has(e.pack(), t.word);
-      if (!ok) return false;
-    }
-    return true;
+    return matchTerms(terms, e.meta.name, e.meta.author, CategoryNames[int(e.meta.category)], e.meta.tags, e.meta.notes + "\n" + e.pack());
   }
 
   // Indices into entries, filtered and sorted. The browser list and the header arrows use this.

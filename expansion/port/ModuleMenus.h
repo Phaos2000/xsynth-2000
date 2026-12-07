@@ -34,13 +34,16 @@ template<class S>inline Menu moduleMenu(int panel,const S&s,bool canPaste){
   }
   const bool vco=panel==0||panel==2;
   m.push_back(MenuItem::action("Copy",1,"Ctrl+C"));
-  auto paste=MenuItem::action("Paste",2,"Ctrl+V");if(!canPaste)paste.disabled();m.push_back(paste);
-  auto other=MenuItem::action(vco?"Paste to other oscillator":"Paste to other envelope",3);if(!canPaste)other.disabled();m.push_back(other);
+  // Match the preset menus: actions which do not apply are not offered.
+  if(canPaste){
+    m.push_back(MenuItem::action("Paste",2,"Ctrl+V"));
+    m.push_back(MenuItem::action(vco?"Paste to other oscillator":"Paste to other envelope",3));
+  }
   if(vco)m.push_back(MenuItem::action("Swap VCO1 / VCO2",4));
   m.push_back(MenuItem::separator());
   m.push_back(MenuItem::action("Reset",5));
   m.push_back(MenuItem::action("Randomize",6));
-  m.push_back(MenuItem::submenu("Mutate",{MenuItem::action("5%",10),MenuItem::action("10%",11),MenuItem::action("20%",12),MenuItem::action("40%",13)}));
+  m.push_back(MenuItem::submenu("Mutate",{MenuItem::action("5 %",10),MenuItem::action("10 %",11),MenuItem::action("20 %",12),MenuItem::action("40 %",13)}));
   m.push_back(MenuItem::separator());
   if(vco){
     bool on=s[PitchLimit]>=.5;

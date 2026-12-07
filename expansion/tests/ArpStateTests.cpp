@@ -3,6 +3,7 @@
 #include "Morph.h"
 #include "ArpState.h"
 #include "ProtectState.h"
+#include "PresetDocument.h"
 #include <iostream>
 #include <stdexcept>
 using namespace xs;
@@ -104,6 +105,27 @@ int main(){try{
   auto future=bytes;const uint8_t tag[]={'A','R','P','S'};
   auto it=std::search(future.begin(),future.end(),tag,tag+4);expect(it!=future.end(),"ARPS missing from EDT");it[4]=2;
   expect(decodeDocument(future.data(),future.size(),restored,assets)&&restored==s&&!assets.arp&&assets.morph,"unknown ARPS broke MRPH/PARM");
+  // The preset manager adds META without displacing either essential
+  // sound chunk. Verify canonical bytes and isolation of unknown versions.
+  presets::Meta meta; meta.name="Synthetic ARP state"; meta.category=presets::Category::Lead;
+  meta.id="00000000-0000-4000-8000-000000000007";
+  auto preset=presets::encodePreset(s,doc,meta);
+  presets::Meta decoded;
+  expect(decodeDocument(preset.data(),preset.size(),restored,assets)&&restored==s&&
+         assets.arp&&assets.morph&&presets::getMeta(assets,decoded)&&decoded.name==meta.name,
+         "ARPS + MRPH + META preset roundtrip");
+  expect(ar::state::encode(*assets.arp)==packed&&morph::encode(*assets.morph)==morph::encode(*doc.morph),
+         "META changed essential audio payload");
+  expect(encodeDocument(restored,assets)==preset,"combined preset changed on reencode");
+  auto unknownMeta=preset;const uint8_t metaTag[]={'M','E','T','A'};
+  auto metaAt=std::search(unknownMeta.begin(),unknownMeta.end(),metaTag,metaTag+4);
+  expect(metaAt!=unknownMeta.end(),"META missing");metaAt[4]=2;
+  expect(decodeDocument(unknownMeta.data(),unknownMeta.size(),restored,assets)&&restored==s&&
+         assets.arp&&assets.morph&&!assets.meta,"unknown META broke sound-affecting chunks");
+  auto unknownArp=preset;auto arpAt=std::search(unknownArp.begin(),unknownArp.end(),tag,tag+4);
+  expect(arpAt!=unknownArp.end(),"combined ARPS missing");arpAt[4]=2;
+  expect(decodeDocument(unknownArp.data(),unknownArp.size(),restored,assets)&&restored==s&&
+         !assets.arp&&assets.morph&&presets::getMeta(assets,decoded),"unknown ARPS broke META/MRPH");
   auto plain=encode(s);expect(decodeDocument(plain.data(),plain.size(),restored,assets)&&restored==s&&!assets.arp,"legacy/plain document didn't clear ARPS");
   std::cout<<"PASS ARPS "<<checks<<" checks; "<<packed.size()<<" bytes; slots A-D/LEARN roundtrip and restored event equality\n";
   return 0;

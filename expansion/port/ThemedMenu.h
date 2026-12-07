@@ -17,7 +17,7 @@ inline constexpr int MinWidth = 128, Module = 4, WindowW = 992, WindowH = 568, T
 struct MenuItem {
   enum class Kind { Action, Check, Radio, Submenu, Separator, Header } kind = Kind::Action;
   std::string label;
-  std::string hint;            // right-aligned value or shortcut, e.g. "5%" or "Ctrl+C"
+  std::string hint;            // right-aligned value or shortcut, e.g. "5 %" or "Ctrl+C"
   int command = 0;             // returned when picked
   bool enabled = true;
   bool checked = false;        // Check / Radio
@@ -48,13 +48,14 @@ inline bool changed(const Menu &items) {
 inline int itemHeight(const MenuItem &i) { return i.kind == MenuItem::Kind::Separator ? SeparatorH : i.kind == MenuItem::Kind::Header ? HeaderH : RowH; }
 inline int snapUp(int v) { return (v + Module - 1) / Module * Module; }
 inline int menuWidth(Painter &p, const Menu &items) {
-  int label = 0, hint = 0; bool arrow = false;
+  int label = 0, trailing = 0;
   for (auto &i : items) {
     label = std::max(label, p.textWidth(i.label, i.kind == MenuItem::Kind::Header ? HeaderPx : TextPx, i.kind == MenuItem::Kind::Header));
-    if (!i.hint.empty()) hint = std::max(hint, p.textWidth(i.hint, TextPx, false));
-    arrow |= i.kind == MenuItem::Kind::Submenu;
+    int tail = i.hint.empty() ? 0 : p.textWidth(i.hint, TextPx, false);
+    if (i.kind == MenuItem::Kind::Submenu) tail += ArrowW + (tail ? HintGap : 0);
+    trailing = std::max(trailing, tail);
   }
-  int w = PadX + Gutter + label + (hint ? HintGap + hint : 0) + (arrow ? HintGap + ArrowW : 0) + PadX;
+  int w = PadX + Gutter + label + (trailing ? HintGap + trailing : 0) + PadX;
   return std::max(MinWidth, snapUp(w));
 }
 inline int menuHeight(const Menu &items) { int h = 2 * PadY; for (auto &i : items) h += itemHeight(i); return h; }
@@ -158,7 +159,7 @@ inline void drawMenu(Painter &p, const Palette &c, const MenuState &s) {
       if (it.kind == MenuItem::Kind::Separator) { p.fill({row.x + Module, cy - 1, row.w - 2 * Module, 1}, c.bevelDark); p.fill({row.x + Module, cy, row.w - 2 * Module, 1}, c.bevelLight); continue; }
       if (it.kind == MenuItem::Kind::Header) { p.gradient(row, c.barTop, c.barBottom); p.text(row.x + row.w / 2, cy, it.label, HeaderPx, true, c.barText, Align::Center, row.w - 8); continue; }
       bool hot = s.hover(l) == i;
-      if (hot) { p.fill(row, c.selectedRow); p.fill({row.x, row.y, row.w, 1}, c.accent); p.fill({row.x, row.b() - 1, row.w, 1}, c.accent); }
+      if (hot) { p.fill(row, c.selectedRow); p.fill({row.r() - 2, row.y, 2, row.h}, c.readout); }
       if (it.soundChanging && !it.atDefault && it.enabled) p.fill({row.x, row.y + 4, 2, row.h - 8}, c.accent); // "changed" marker
       uint32_t ink = !it.enabled ? c.dim : hot ? 0xFFFFFF : c.text;
       int gx = r.x + PadX, gy = cy;
@@ -168,7 +169,7 @@ inline void drawMenu(Painter &p, const Palette &c, const MenuState &s) {
       }
       if (it.checked && it.kind == MenuItem::Kind::Radio) p.fill({gx + 2, gy - 2, 4, 4}, c.readout);
       int labelX = r.x + PadX + Gutter, right = r.r() - PadX;
-      if (it.kind == MenuItem::Kind::Submenu) { for (int k = 0; k < 4; ++k) p.fill({right - ArrowW + 4 + k, cy - 3 + k, 1, 7 - 2 * k}, ink); right -= ArrowW + HintGap; }
+      if (it.kind == MenuItem::Kind::Submenu) { for (int k = 0; k < 4; ++k) p.fill({right - 4 + k, cy - 3 + k, 1, 7 - 2 * k}, ink); right -= ArrowW + HintGap; }
       if (!it.hint.empty()) { p.text(right, cy, it.hint, TextPx, false, it.enabled ? c.dim : c.dim, Align::Right); right -= p.textWidth(it.hint, TextPx, false) + HintGap; }
       p.text(labelX, cy, it.label, TextPx, false, ink, Align::Left, right - labelX);
     }
@@ -183,5 +184,6 @@ inline void drawIcon(Painter &p, const Palette &c, Rect box, bool changedFromDef
   uint32_t ink = changedFromDefault ? c.accent : hot ? 0xFFFFFF : c.barText;
   int x = box.x + 4, cy = box.y + box.h / 2;
   for (int k = -1; k <= 1; ++k) p.fill({x, cy + 2 * k, 7, 1}, ink);
+  if (changedFromDefault) p.fill({x + 9, cy - 2, 2, 5}, ink); // visible shape cue in the same hit box
 }
 } // namespace xs::menu

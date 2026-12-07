@@ -18,6 +18,7 @@
 #include "WaveProgrammer.h"
 #include "ParamText.h"
 #include "NewInstanceDefaults.h"
+#include "PresetEditorBridge.h"
 #include "MorphUi.h"
 #include <commdlg.h>
 #include <cstdio>
@@ -44,7 +45,7 @@ struct Button {
   int x, y, id;
   const char *label;
 };
-constexpr Button buttons[] = {{ui::LoadPatch.x,ui::LoadPatch.y-48,-1,"LOAD PATCH"},{ui::SavePatch.x,ui::SavePatch.y-48,-2,"SAVE PATCH"}};
+constexpr Button buttons[] = {{ui::LoadPatch.x,ui::LoadPatch.y-48,-1,"BROWSE"},{ui::SavePatch.x,ui::SavePatch.y-48,-2,"SAVE"}};
 using Color=theme::Color;
 // Classic-law cutoffs are linear in Hz; edit them in octave space so each
 // drag pixel/wheel step is the same musical distance across the whole range.
@@ -87,6 +88,8 @@ struct Editor::Impl {
   double startValue = 0;
   State last{};
   factory::Browser presets;
+  PresetBridge<Impl> bridge{*this}; // preset manager overlay (PresetEditorBridge.h)
+  uint64_t lastBridgeRevision=0;
   std::string lastPresetLabel;
   std::wstring importedName;
   std::array<Control,36> routes=matrixControls();
@@ -1155,7 +1158,7 @@ struct Editor::Impl {
     const bool protecting=owner->readProtect&&owner->readProtect();
     const auto morphNow=morphKey();
     if(!background.empty() && s==last && protecting==lastProtect && presetLabel==lastPresetLabel && aboutOpen==lastAboutOpen &&
-       pressedAction==lastPressedAction && pressedParam==lastPressedParam && highlightedRoutes==lastHighlightedRoutes && morphNow==lastMorphKey)return;
+       pressedAction==lastPressedAction && pressedParam==lastPressedParam && highlightedRoutes==lastHighlightedRoutes && bridge.revision==lastBridgeRevision && morphNow==lastMorphKey)return;
     GdiFlush();
     for(int o=0;o<2;++o)if(s[oscParam(o,0)]!=last[oscParam(o,0)]){if(drag>=0)finishPointer();background.clear();}
     if (background.empty()) {
@@ -1214,8 +1217,10 @@ struct Editor::Impl {
       line(offset+28,y+19,offset+486,y+19,RGB(127,215,216));
     }
     if(owner->morphEdit>0)morphFrame();
+    bridge.drawModuleIcons();
     if (aboutOpen)
       aboutPanel();
+    bridge.draw();lastBridgeRevision=bridge.revision;
     lastMorphKey=morphNow;lastProtect=protecting;last = s;lastAboutOpen=aboutOpen;lastPressedAction=pressedAction;lastPressedParam=pressedParam;lastHighlightedRoutes=highlightedRoutes;lastPresetLabel=presetLabel;
   }
   double manualValue(int id)const{auto s=owner->read();return id==DistDrive?effectiveDrive(s)*.5:s[id];}
@@ -1235,38 +1240,7 @@ struct Editor::Impl {
     if (window)
       InvalidateRect(window, nullptr, FALSE);
   }
-  // Right-click settings that have no panel control (audit appendix). Checked
-  // items show the current value; commands >=100 are handled by applySetting.
-  static void choices(HMENU menu,const wchar_t*title,const wchar_t*const*labels,int count,int base,int current){
-    HMENU sub=CreatePopupMenu();
-    for(int i=0;i<count;++i)AppendMenuW(sub,MF_STRING|(i==current?MF_CHECKED:0),base+i,labels[i]);
-    AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(sub),title);
-  }
-  void envelopeSettings(HMENU menu,int e,const State&s){
-    static const wchar_t*shape[]={L"Follow curve",L"Swell",L"Smooth"},*range[]={L"x1 (classic)",L"x3 (long)"};
-    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-    choices(menu,L"Attack shape",shape,3,150,discrete(Eg1Shape+e,s[Eg1Shape+e]));
-    choices(menu,L"Time range",range,2,160,discrete(Eg1Range+e,s[Eg1Range+e]));
-  }
-  void settingsMenu(int section){
-    auto s=owner->read();HMENU menu=CreatePopupMenu();
-    if(section==4){
-      // The wheel no longer closes VCF A (phaos 12-06), so B follows env + LFO only.
-      static const wchar_t*follow[]={L"Off",L"Env + LFO"};
-      // Cutoff law switch removed (phaos 12-06): new patches always use the Hz law.
-      choices(menu,L"Filter B follows A modulation",follow,2,110,std::min(1,discrete(VcfBFollow,s[VcfBFollow])));
-    }else{
-      static const wchar_t*quality[]={L"Raw",L"Anti-aliased (ADAA)",L"ADAA + 2x oversampling"};
-      static const wchar_t*trim[]={L"-12 dB",L"-6 dB",L"-3 dB",L"0 dB",L"+3 dB",L"+6 dB"};static const int trimDb[]={-12,-6,-3,0,3,6};
-      int currentTrim=-1;for(int i=0;i<6;++i)if(std::abs(s[DistOutput]*24-12-trimDb[i])<.05)currentTrim=i;
-      // Distortion law switch removed (phaos 12-06): new patches always use the new law.
-      choices(menu,L"Quality",quality,3,130,discrete(DistQuality,s[DistQuality]));
-      choices(menu,L"Output trim",trim,6,140,currentTrim);
-    }
-    POINT point{};GetCursorPos(&point);
-    UINT command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);
-    DestroyMenu(menu);if(command)applySetting(section,int(command),s);
-  }
+  // Module-menu settings that have no panel control (audit appendix, ModuleMenus.h); commands >=100.
   void applySetting(int section,int command,const State&s){
     auto change=[&](int id,double value){if(s[id]==stepped(id,std::clamp(value,0.,1.)))return;owner->begin(id);edit(id,value);owner->end(id);};
     if(command>=100&&command<102){
@@ -1288,33 +1262,36 @@ struct Editor::Impl {
     else if(command>=150&&command<153)change(Eg1Shape+(section-2),(command-150)/2.);
     else if(command>=160&&command<162)change(Eg1Range+(section-2),command-160);
   }
+  // Right-click on a module (or its ≡ icon): the themed module menu (ModuleMenus.h), hosted by the
+  // preset bridge as a non-modal overlay; a pick comes back through sectionCommand.
   void sectionMenu(int x,int y) {
     const int section=context::sectionAt(x,y,width,height);
     if(section<0)return;
-    PopupScope modal(*this);
-    if(section>=4){settingsMenu(section);return;}
+    if(owner->moduleMenuChoice){int command=owner->moduleMenuChoice(section);if(command)sectionCommand(section,command);return;}
+    bridge.moduleMenu(section,unscaled(x),unscaled(y));
+  }
+  bool canPaste(int section) const {return copied.kind==(section<2?1:2);}
+  // ≡ icon of a module menu section (0 VCO1, 1 VCO2, 2 EG1, 3 EG2, 4 VCF, 5 DIST), window coordinates:
+  // 4 px after the centred header label (ThemedMenu.h declared exception).
+  presets::layout::Rect moduleIcon(int section) {
+    static constexpr int panelOf[6]={0,2,8,9,4,5};
+    const auto &p=panels[panelOf[section]];auto h=faceGrid::header(p);const char *label=p.label;
+    if(section==4){h={550,4,130,14};label=owner->selectedFilter?"VCF B >":"VCF A >";} // the A|B header box (render)
+    auto previous=SelectObject(dc,header);SIZE extent{};GetTextExtentPoint32A(dc,label,int(std::strlen(label)),&extent);SelectObject(dc,previous);
+    int right=h.x+h.w/2+int(std::ceil(extent.cx/scale/2));
+    return menu::iconBox(right,h.y+48+h.h/2);
+  }
+  int moduleIconAt(int x,int y){for(int i=0;i<6;++i)if(moduleIcon(i).contains(x,y))return i;return -1;} // window coordinates
+  void sectionCommand(int section,int command) {
+    if(section<0||section>5||command<=0)return;
+    if(command>=100){applySetting(section,command,owner->read());return;}
+    if(section>=4)return;
     static constexpr int ids[4][13]={{0,1,24,Engine1,147,148,149,150,151,152,RasterFirst,-1,-1},
       {2,3,25,Engine2,153,154,155,156,157,158,RasterFirst+1,-1,-1},{9,10,11,12,Curve1,Velocity1,13,14,Eg1Shape,Eg1Range,-1,-1,-1},
       {15,16,17,18,Curve2,Velocity2,19,20,Eg2Shape,Eg2Range,Loop2,Eg2Sync,Eg2Rate}};
     int count=section<2?11:section==2?10:13,kind=section<2?1:2;
-    HMENU menu=CreatePopupMenu(),mutate=CreatePopupMenu();
-    AppendMenuW(menu,MF_STRING,1,L"Copy");
-    AppendMenuW(menu,MF_STRING|(copied.kind==kind?0:MF_GRAYED),2,L"Paste");
-    AppendMenuW(menu,MF_STRING|(copied.kind==kind?0:MF_GRAYED),3,kind==1?L"Paste to other oscillator":L"Paste to other envelope");
-    if(kind==1)AppendMenuW(menu,MF_STRING,4,L"Swap VCO1 / VCO2");
-    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(menu,MF_STRING,5,L"Reset");AppendMenuW(menu,MF_STRING,6,L"Randomize");
-    AppendMenuW(mutate,MF_STRING,10,L"5%");AppendMenuW(mutate,MF_STRING,11,L"10%");
-    AppendMenuW(mutate,MF_STRING,12,L"20%");AppendMenuW(mutate,MF_STRING,13,L"40%");
-    AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(mutate),L"Mutate...");
-    if(kind==2)envelopeSettings(menu,section-2,owner->read());
-    else{AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING|(owner->read()[PitchLimit]>=.5?MF_CHECKED:0),170,L"Clean pitch limit (no aliasing above 0.45 x sample rate)");}
-    POINT point{};GetCursorPos(&point);
-    UINT command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);
-    DestroyMenu(menu); if(!command)return;
     auto state=owner->read();
     auto change=[&](int id,double value){owner->begin(id);edit(id,value);owner->end(id);};
-    if(command>=100){applySetting(section,command,state);return;}
     if(command==1) { copied.kind=kind;copied.count=count;for(int i=0;i<count;++i)copied.values[i]=state[ids[section][i]];return; }
     if(command==4) { for(int i=0;i<11;++i){change(ids[0][i],state[ids[1][i]]);change(ids[1][i],state[ids[0][i]]);}return; }
     if(command==2 || command==3) {
@@ -1365,32 +1342,34 @@ struct Editor::Impl {
     if(transaction)for(int slot=0;slot<MatrixSlots;++slot){int id=patch[ArpSourceFirst+slot]>0?ArpSourceFirst+slot:patch[SourceExtensionFirst+slot]>0?SourceExtensionFirst+slot:matrixId(slot);owner->begin(id);edit(id,patch[id]);owner->end(id);}
     return true;
   }
-  void importDssi() {
+  bool importDssi() {
     PopupScope modal(*this);
     wchar_t path[MAX_PATH]{};OPENFILENAMEW f{sizeof f};
     f.hwndOwner=window;f.lpstrTitle=L"Import Xsynth-DSSI Bank...";
     f.lpstrFilter=L"Xsynth-DSSI banks (including extensionless banks)\0*.*\0\0";
     f.lpstrFile=path;f.nMaxFile=MAX_PATH;f.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_FILEMUSTEXIST;
-    if(!GetOpenFileNameW(&f))return;
+    if(!GetOpenFileNameW(&f))return false;
     try {
       std::ifstream input(path,std::ios::binary|std::ios::ate);
       if(!input||input.tellg()<0||input.tellg()>dssi::MaxBytes) {
-        MessageBoxW(window,L"Could not read bank (maximum 4 MiB).",XSYNTH_WIDE(XSYNTH_PRODUCT_NAME),MB_ICONERROR);return;
+        MessageBoxW(window,L"Could not read bank (maximum 4 MiB).",XSYNTH_WIDE(XSYNTH_PRODUCT_NAME),MB_ICONERROR);return false;
       }
       std::string text(size_t(input.tellg()),'\0');input.seekg(0);
-      if(!input.read(text.data(),text.size()))return;
+      if(!input.read(text.data(),text.size()))return false;
       auto bank=dssi::parse(text);
-      if(!bank.error.empty()){MessageBoxW(window,dssi::wide(bank.error).c_str(),L"Xsynth-DSSI import",MB_ICONERROR);return;}
+      if(!bank.error.empty()){MessageBoxW(window,dssi::wide(bank.error).c_str(),L"Xsynth-DSSI import",MB_ICONERROR);return false;}
       int selected=dssi::choose(window,bank);
-      if(selected<0)return;
+      if(selected<0)return false;
       auto& entry=bank.entries[size_t(selected)];
-      if(!applyPatch(entry.state))return;
+      if(!applyPatch(entry.state))return false;
       presets.loaded(entry.state,entry.patch.name);
       importedName=dssi::wide(entry.patch.name);
       for(auto& c:importedName)if(c<32||wcschr(L"<>:\"/\\|?*",c))c=L'_';
       // Bank text and diagnostics die here; playback receives only normal State.
+      return true;
     } catch(const std::exception&) {
       MessageBoxW(window,L"Could not import this bank.",XSYNTH_WIDE(XSYNTH_PRODUCT_NAME),MB_ICONERROR);
+      return false;
     }
   }
   void loadMenu() {
@@ -1403,7 +1382,7 @@ struct Editor::Impl {
     DestroyMenu(menu);
     if(choice==1)patch(false);else if(choice==2)importDssi();
   }
-  void patch(bool save) {
+  bool patch(bool save) {
     PopupScope modal(*this);
     wchar_t path[MAX_PATH]{};
     if(save&&!importedName.empty())wcsncpy_s(path,importedName.c_str(),_TRUNCATE);
@@ -1416,13 +1395,13 @@ struct Editor::Impl {
     f.Flags =
         OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     if (!(save ? GetSaveFileNameW(&f) : GetOpenFileNameW(&f)))
-      return;
+      return false;
     if (save) {
       const wchar_t *extension=wcsrchr(path,L'.');
       if(extension&&_wcsicmp(extension,L".Xpatch")==0){auto s=owner->read();// Like other expansion features, appendix settings are dropped on export,
           // except the two that change what the classic knobs mean.
-          if(s[Eg1Range]>=.5||s[Eg2Range]>=.5){MessageBoxW(window,L"This patch uses a x3 envelope time range, which the original Xpatch format cannot hold. Set Time range to x1 (right-click the EG panels) or save a native preset.",L"Xsynth 2000",MB_ICONERROR);return;}
-          if(s[oscParam(0,0)]||s[oscParam(1,0)]||s[RasterFirst]||s[RasterFirst+1]){MessageBoxW(window,L"ROM/USER/RASTER cannot be exported as an original Xpatch. Save a native preset.",L"Xsynth 2000",MB_ICONERROR);return;}}
+          if(s[Eg1Range]>=.5||s[Eg2Range]>=.5){MessageBoxW(window,L"This patch uses a x3 envelope time range, which the original Xpatch format cannot hold. Set Time range to x1 (right-click the EG panels) or save a native preset.",L"Xsynth 2000",MB_ICONERROR);return false;}
+          if(s[oscParam(0,0)]||s[oscParam(1,0)]||s[RasterFirst]||s[RasterFirst+1]){MessageBoxW(window,L"ROM/USER/RASTER cannot be exported as an original Xpatch. Save a native preset.",L"Xsynth 2000",MB_ICONERROR);return false;}}
       auto document=owner->readAssets?owner->readAssets():table::Document{};bool legacyPatch=extension&&_wcsicmp(extension,L".Xpatch")==0&&std::none_of(document.matrixTargets.begin(),document.matrixTargets.end(),[](uint8_t target){return target!=0;});
       auto exported=owner->read();if(exported[CutoffLaw]>=.5){exported[21]=cutoffFromHzLaw(exported[21]);exported[CutoffLaw]=0;} // Xpatch holds the classic cutoff
       auto b = legacyPatch ? exportPatch(exported) : encodeDocument(owner->read(),document);
@@ -1443,11 +1422,12 @@ struct Editor::Impl {
       if (!saved)
         MessageBoxW(window, L"Could not save patch.", XSYNTH_WIDE(XSYNTH_PRODUCT_NAME), MB_ICONERROR);
       else {presets.loaded(owner->read(),std::filesystem::path(path).stem().u8string());importedName=std::filesystem::path(path).stem().wstring();InvalidateRect(window,nullptr,FALSE);}
+      return saved;
     } else {
       std::ifstream in(path, std::ios::binary | std::ios::ate);
       if (!in || in.tellg()<8 || in.tellg()>table::MaxStateBytes) {
         MessageBoxW(window, L"Expected an original Xsynth patch or an Xsynth 2000 preset.", XSYNTH_WIDE(XSYNTH_PRODUCT_NAME), MB_ICONERROR);
-        return;
+        return false;
       }
       auto length=size_t(in.tellg());in.seekg(0);
       std::vector<uint8_t> b(length);
@@ -1455,11 +1435,12 @@ struct Editor::Impl {
       State s;table::Document doc;
       if (!(length==209?importPatch(b,s):decodeDocument(b.data(),b.size(),s,doc))) {
         MessageBoxW(window, L"Invalid Xsynth patch data.", XSYNTH_WIDE(XSYNTH_PRODUCT_NAME), MB_ICONERROR);
-        return;
+        return false;
       }
-      if(owner->restoreDocument){if(!owner->restoreDocument(s,doc))return;}else if(!applyPatch(s))return;
+      if(owner->restoreDocument){if(!owner->restoreDocument(s,doc))return false;}else if(!applyPatch(s))return false;
       presets.loaded(s,std::filesystem::path(path).stem().u8string());
       importedName=std::filesystem::path(path).stem().wstring();
+      return true;
     }
   }
   int hit(int x,int y) { auto c=controlAt(x,y);return c?effectiveId(*c,shown()):-100; }
@@ -1479,6 +1460,7 @@ struct Editor::Impl {
     if(self->swallowLeftRelease&&(msg==WM_LBUTTONDOWN||msg==WM_LBUTTONDBLCLK||msg==WM_LBUTTONUP)){
       if(msg==WM_LBUTTONUP){self->swallowLeftRelease=false;self->finishPointer();}return 0;
     }
+    {LRESULT handled=0;if(!self->modalActive&&self->bridge.message(msg,wp,lp,handled))return handled;} // preset overlay is modal
     switch (msg) {
     case WM_DPICHANGED:
     case WM_DPICHANGED_AFTERPARENT:
@@ -1547,9 +1529,10 @@ struct Editor::Impl {
       }
       int x = self->unscaled(GET_X_LPARAM(lp)), y = self->unscaled(GET_Y_LPARAM(lp)) - 48;
       auto inside=[&](Bounds b){return x>=b.x&&x<b.x+b.w&&y+48>=b.y&&y+48<b.y+b.h;};
-      if(inside(ui::PresetPrevious)){self->factoryPreset(self->presets.adjacent(-1));return 0;}
-      if(inside(ui::PresetNext)){self->factoryPreset(self->presets.adjacent(1));return 0;}
-      if(inside(ui::PresetField)){self->presetMenu();return 0;}
+      if(inside(ui::PresetPrevious)){self->bridge.step(-1);return 0;}
+      if(inside(ui::PresetNext)){self->bridge.step(1);return 0;}
+      if(inside(ui::PresetField)){self->bridge.openBrowser();return 0;}
+      if(int m=self->moduleIconAt(x,y+48);m>=0){self->bridge.moduleMenu(m,x,y+48);return 0;}
       if(x>=ProtectX&&x<ProtectX+ProtectW&&y>=ProtectY&&y<ProtectY+ProtectH){
         if(self->owner->changeProtect)self->owner->changeProtect(!(self->owner->readProtect&&self->owner->readProtect()));
         self->pressedAction=-4;SetCapture(w);InvalidateRect(w,nullptr,FALSE);return 0;
@@ -1591,7 +1574,7 @@ struct Editor::Impl {
             self->pressedAction = b.id;
             InvalidateRect(w, nullptr, FALSE);
             UpdateWindow(w);
-            if(b.id==-2)self->patch(true);else self->loadMenu();
+            if(b.id==-2)self->bridge.save();else self->bridge.openBrowser();
             self->pressedAction = 0;
             InvalidateRect(w, nullptr, FALSE);
           } else {
@@ -1606,6 +1589,7 @@ struct Editor::Impl {
     case WM_RBUTTONUP:
       if(!self->aboutOpen && !self->modalActive && self->drag<0 && self->pendingMatrixMenu<0 && IsWindowEnabled(w)) {
         int x=self->unscaled(GET_X_LPARAM(lp)),y=self->unscaled(GET_Y_LPARAM(lp))-48;
+        {const auto f=ui::PresetField;if(x>=f.x&&x<f.x+f.w&&y+48>=f.y&&y+48<f.y+f.h){self->bridge.nameMenu(x,y+48);return 0;}}
         if(self->vcoAction(x,y,0,true)){
           self->pressedParam=-1;if(GetCapture()==w)ReleaseCapture();InvalidateRect(w,nullptr,FALSE);return 0;
         }
@@ -1779,6 +1763,7 @@ struct Editor::Impl {
 };
 Editor::Editor(const wchar_t *key) : impl(std::make_unique<Impl>(this,key)) {}
 void Editor::setTheme(theme::Id id){impl->themeOverride=true;impl->changeTheme(id,false);}
+void Editor::factoryPreset(int index){impl->factoryPreset(index);}
 theme::Id Editor::currentTheme() const {return impl->themeId;}
 Editor::~Editor() { close(); }
 HWND Editor::open(HWND parent, int w, int h) {

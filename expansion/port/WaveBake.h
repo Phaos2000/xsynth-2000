@@ -44,6 +44,13 @@ struct Baked : Resynthesized {
 };
 
 namespace bake {
+// Morph automation must follow the dense frame grid, not the adaptive
+// retention budget. Continuous analysis uses all available frames, while
+// the more expensive FREEZE path renders at least 64.
+inline int renderedFrameCount(const BakeOptions&o){
+  const int frames=o.adaptive?(o.freeze?std::max(o.frames,64):analyze::MaxFrames):o.frames;
+  return std::clamp(frames,1,analyze::MaxFrames);
+}
 // Harmonic peak amplitudes of the live render around time c (Hann window over 4
 // periods of the local pitch) and of a table frame (exact DFT bins).
 inline std::vector<double> liveHarmonics(const std::vector<float>&x,double rate,double c,double hz,int H){
@@ -129,11 +136,14 @@ inline Baked bakeFrozen(const State&patch,const Document&users,const BakeOptions
   if(o.note<21||o.note>96)throw std::runtime_error("Bake note must be A0-C7");
   if(!(o.seconds>o.start)||o.seconds>30)throw std::runtime_error("Bake time must be 0-30 s with start before end");
   if(o.capture!=CapturePoint::Output&&!bake::tapAvailable)throw std::runtime_error("This build has no OSC/FILTER/AMP capture; use OUTPUT");
-  using convert::Complex;const int F=std::clamp(o.adaptive?std::max(o.frames,64):o.frames,1,analyze::MaxFrames),M=o.length,H=M/2-1;const double rate=o.rate,hz=440*std::exp2((o.note-69)/12.);
+  using convert::Complex;const int F=bake::renderedFrameCount(o),M=o.length,H=M/2-1;const double rate=o.rate,hz=440*std::exp2((o.note-69)/12.);
   // The engine is not copyable (voice pointers), so each frame replays the note up to its time.
   auto start=[&]{auto e=std::make_unique<Engine>();e->state=patch;e->setAssets(&factoryBank(),&users,0);e->reset(rate);bake::expandedPath(*e);
     for(int i=0;i<Count;++i)if(!bake::performance(i))e->set(i,patch[i]);
-    for(size_t i=0,n=size_t(.05*rate);i<n;++i)e->next();e->note(o.note,true,o.velocity);return e;};
+    for(size_t i=0,n=size_t(.05*rate);i<n;++i){
+      if(o.automate&&(i&15)==0)o.automate(*e,(double(i)-double(n))/rate);
+      e->next();
+    }e->note(o.note,true,o.velocity);return e;};
   const size_t settle=size_t(std::max(.03,8/hz)*rate),take=size_t(std::max(.4*rate,std::ceil(16*rate/hz)+8));double span=(o.seconds-o.start)/F;
   std::vector<std::vector<Complex>>frames;frames.reserve(size_t(F));Baked b;double peak=0;int rough=0;
   [[maybe_unused]] bake::TapType<Engine>::type tap{};
@@ -141,6 +151,7 @@ inline Baked bakeFrozen(const State&patch,const Document&users,const BakeOptions
     if(control.progress)control.progress->store(float(f)/float(F),std::memory_order_relaxed);
     auto held=start();size_t at=size_t((o.start+(f+.5)*span)*rate);
     for(size_t i=0;i<at;++i){if((i&16383)==0&&control.cancel&&control.cancel->load(std::memory_order_relaxed))throw std::runtime_error("Cancelled");
+      if(o.automate&&(i&15)==0)o.automate(*held,double(i)/rate); // MORPH SWEEP: the frame's morph state is in place when the frame freezes
       held->next();peak=std::max(peak,double(std::abs(.5f*(held->outputLeft()+held->outputRight()))));}
     bake::setFreeze(*held,true);bake::attach(*held,tap,o.capture!=CapturePoint::Output);
     std::vector<float>x(settle+take);for(auto&v:x){tap={};held->next();v=bake::capture(*held,o.capture,&tap);peak=std::max(peak,double(std::abs(v)));}

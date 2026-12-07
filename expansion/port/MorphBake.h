@@ -7,6 +7,7 @@
 #include "WaveBake.h" // brings Core.h, which Morph.h needs first
 #include "Morph.h"
 #include <memory>
+#include <limits>
 namespace xs::morph {
 
 // Path in morph space: chain modes use x only (0 = A, 1 = last snapshot);
@@ -18,10 +19,14 @@ struct BakePath { double x0 = 0, y0 = 0, x1 = 1, y1 = 1; };
 inline std::function<void(Engine &, double)> sweep(const Set &s, const State &patch, const table::BakeOptions &o, BakePath path = {}) {
   auto plan = std::make_shared<Plan>();
   plan->build(s, points(patch[MorphSnapshots]), patch.data(), vector(patch[MorphSnapshots]));
-  auto last = std::make_shared<std::array<double, MaxEntries>>(); last->fill(std::nan(""));
-  const int c = int(std::round(patch[MorphCurve] * 3)), policy = int(std::round(patch[MorphSwitch] * 2)), frames = std::max(1, o.frames);
+  std::array<double, MaxEntries> last; last.fill(std::nan(""));
+  const int c = int(std::round(patch[MorphCurve] * 3)), policy = int(std::round(patch[MorphSwitch] * 2)), frames = table::bake::renderedFrameCount(o);
   const double start = o.start, span = std::max(1e-9, o.seconds - o.start), lead = std::min(.25 * span / frames, .03);
-  return [=](Engine &e, double t) {
+  return [=, previousTime = std::numeric_limits<double>::infinity()](Engine &e, double t) mutable {
+    // FREEZE replays a new private engine for every frame. Its state must be
+    // initialized even when the first morph values equal the preceding replay.
+    if(t <= previousTime) last.fill(std::nan(""));
+    previousTime = t;
     // Each state starts `lead` before its slice so engine smoothing has settled when the slice is analysed.
     const int f = std::clamp(int(std::floor((t + lead - start) / span * frames)), 0, frames - 1);
     const double u = frames > 1 ? double(f) / (frames - 1) : 0;
@@ -30,7 +35,7 @@ inline std::function<void(Engine &, double)> sweep(const Set &s, const State &pa
     const double dp = policy == AtNoteOn ? curve(c, path.x0) : p, dq = policy == AtNoteOn ? curve(c, path.y0) : q;
     for(int r = 0; r < plan->rows; ++r) {
       const double v = plan->value2(r, p, q, dp, dq, policy);
-      if(v != (*last)[r]) { e.set(plan->id[r], v); (*last)[r] = v; }
+      if(v != last[r]) { e.set(plan->id[r], v); last[r] = v; }
     }
   };
 }
