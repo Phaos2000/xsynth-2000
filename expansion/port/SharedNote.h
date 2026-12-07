@@ -27,6 +27,9 @@
     to.topology=from.topology;
     to.control=from.control;
     to.dual.keytrack=from.dual.keytrack;
+    if(to.depthPending||from.depthPending){
+      to.depthMotion=from.depthMotion;to.depthPending=from.depthPending;to.depthAltered=from.depthAltered;
+    }
     to.followAdd=from.followAdd;to.followMul=from.followMul;std::copy_n(from.shapeUsed,2,to.shapeUsed);
   }
   static int topologyDominant(const Voice&v){int result=0;for(int t=1;t<4;++t)if(v.topology.weights[t]>v.topology.weights[result])result=t;return result;}

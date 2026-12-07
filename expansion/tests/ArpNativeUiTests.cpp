@@ -47,6 +47,10 @@ int main(){try{
     click(arpUi::tab(2));check(editor.morphPage==2,"ARP tab");paint();
     std::filesystem::create_directories("arp-native-ui-review");
     auto shot=[&](const wchar_t*name){auto path=std::filesystem::path("arp-native-ui-review")/(std::wstring(name)+L"-"+std::to_wstring(zoom*100)+L".png");check(editor.snapshot(path.c_str(),zoom*100),"native snapshot");};
+    auto route=[&](int slot,int target,int source) {
+      writeSource([&](int id,double value){state[id]=value;},slot,source);
+      state[matrixId(slot,2)]=.75;doc.matrixTargets[slot]=uint8_t(target);
+    };
     shot(L"compact");
     click(arpUi::compactCell(1,0));check(requests==0&&host==0,"compact is read-only");
     click(arpUi::settings(5,false));paint();shot(L"expanded");
@@ -54,10 +58,6 @@ int main(){try{
       const State savedState=state;
       const auto savedTargets=doc.matrixTargets;
       const std::array<int,4> savedCalls={host,requests,begins,ends};
-      auto route=[&](int slot,int target,int source) {
-        writeSource([&](int id,double value){state[id]=value;},slot,source);
-        state[matrixId(slot,2)]=.75;doc.matrixTargets[slot]=uint8_t(target);
-      };
       state[ArpState]=.5;state[Unison]=2./3.;state[Width]=.375;
       doc.matrixTargets.fill(0);
       route(0,ArpRateDestination,1);route(1,ArpSwingDestination,6);route(2,UnisonWidthDestination,10);
@@ -141,6 +141,33 @@ int main(){try{
     click(arpUi::tab(0));check(editor.morphPage==0,"DONE then MATRIX");
     click(arpUi::tab(1));check(editor.morphPage==1,"MORPH still accessible");
     click(arpUi::tab(2));click(arpUi::settings(5,false));key(VK_ESCAPE);click(arpUi::tab(0));check(editor.morphPage==0,"Escape exits expanded edit");
+    {
+      const auto priorState=state;const auto priorTargets=doc.matrixTargets;
+      const std::array<int,4> priorCalls={host,requests,begins,ends};
+      state=newInstanceState();doc.matrixTargets.fill(0);
+      route(0,AmpVolumeDestination,10);
+      constexpr int depths[]={Lfo2PitchDepthDestination,Lfo2FilterDepthDestination,Lfo3PitchDepthDestination,
+                              Lfo3FilterDepthDestination,Lfo4PitchDepthDestination,Lfo4FilterDepthDestination};
+      for(int i=0;i<6;++i)route(i+1,depths[i],i%2?2:4);
+      for(int lfo=1;lfo<=3;++lfo){
+        state[lfoParam(lfo,1)]=.5+.05*lfo;state[lfoParam(lfo,2)]=.5-.05*lfo;
+      }
+      ++revision;
+      const auto expectedState=state;const auto expectedTargets=doc.matrixTargets;const auto expectedRevision=revision;
+      check(modulationRoutes(state,23,doc.matrixTargets)==1u&&!modulated(state,5,doc.matrixTargets)&&
+            !modulated(state,6,doc.matrixTargets),"AMP or LFO1 marker identity in depth screenshots");
+      const wchar_t* names[]={L"amp-lfo2-depth-markers",L"amp-lfo3-depth-markers",L"amp-lfo4-depth-markers"};
+      for(int lfo=1;lfo<=3;++lfo){
+        const int pitchSlot=2*lfo-1;
+        check(modulationRoutes(state,lfoParam(lfo,1),doc.matrixTargets)==(1u<<pitchSlot)&&
+              modulationRoutes(state,lfoParam(lfo,2),doc.matrixTargets)==(1u<<(pitchSlot+1)),"wrong LFO tab depth marker");
+        click(lfoTabs::bounds(lfo));paint();shot(names[lfo-1]);
+      }
+      click(lfoTabs::bounds(0));
+      check(editor.morphPage==0&&state==expectedState&&doc.matrixTargets==expectedTargets&&revision==expectedRevision&&
+            priorCalls==std::array<int,4>{host,requests,begins,ends},"LFO tab screenshots edited the host or document");
+      state=priorState;doc.matrixTargets=priorTargets;++revision;
+    }
     editor.close();DestroyWindow(parent);
   }
   std::cout<<"PASS native ARP UI: "<<count<<" checks at 100% and 200%\n";

@@ -54,12 +54,17 @@ enum GlobalDistortionDestination : int {DistMixDestination=ArpDestinationEnd,
 enum VoiceDocumentDestination : int {VcfBKeytrackDestination=DistDestinationEnd, VoiceDocumentDestinationEnd};
 enum ArpTimingDestination : int {ArpRateDestination=VoiceDocumentDestinationEnd, ArpSwingDestination, ArpTimingDestinationEnd};
 enum GlobalVoiceDestination : int {UnisonWidthDestination=ArpTimingDestinationEnd, GlobalVoiceDestinationEnd};
-enum GlobalAmpDestination : int {AmpVolumeDestination=GlobalVoiceDestinationEnd, RouteDestinationCount};
+enum GlobalAmpDestination : int {AmpVolumeDestination=GlobalVoiceDestinationEnd, AmpDestinationEnd};
+// These depths belong to each sounding note. LFO rate, phase and polarity remain global.
+enum DirectLfoDepthDestination : int {Lfo2PitchDepthDestination=AmpDestinationEnd, Lfo2FilterDepthDestination,
+ Lfo3PitchDepthDestination, Lfo3FilterDepthDestination, Lfo4PitchDepthDestination, Lfo4FilterDepthDestination,
+ DirectLfoDepthDestinationEnd, RouteDestinationCount=DirectLfoDepthDestinationEnd};
+constexpr bool directLfoDepthDestination(int d){return d>=Lfo2PitchDepthDestination&&d<DirectLfoDepthDestinationEnd;}
 constexpr int ArpDestinationFirst=ArpGateDestination;
 constexpr bool arpDestination(int d){return (d>=ArpDestinationFirst&&d<ArpDestinationEnd)||d==ArpRateDestination||d==ArpSwingDestination;}
 constexpr bool distortionDestination(int d){return d>=DistMixDestination&&d<DistDestinationEnd;}
 constexpr bool lfoGlobalDestination(int d){return d>=DestinationCount&&d<LfoGlobalDestinationEnd;}
-constexpr bool documentMatrixTarget(int d){return (d>=LfoModifierDestinationFirst&&d<DestinationCount)||arpDestination(d)||distortionDestination(d)||d==VcfBKeytrackDestination||d==UnisonWidthDestination||d==AmpVolumeDestination;}
+constexpr bool documentMatrixTarget(int d){return (d>=LfoModifierDestinationFirst&&d<DestinationCount)||arpDestination(d)||distortionDestination(d)||d==VcfBKeytrackDestination||d==UnisonWidthDestination||d==AmpVolumeDestination||directLfoDepthDestination(d);}
 constexpr bool validDocumentMatrixTarget(int d){return d==0||documentMatrixTarget(d);}
 constexpr bool arpMatrixSourceAllowed(int s){return s==0||s==1||(s>=6&&s<=8)||(s>=10&&s<=13);}
 // A global shaper can also consume ARP outputs without feeding the scheduler.
@@ -68,13 +73,14 @@ constexpr bool matrixSourceAllowed(int target,int source){
  if(arpDestination(target))return arpMatrixSourceAllowed(source);
  return !(distortionDestination(target)||target==UnisonWidthDestination||target==AmpVolumeDestination)||distortionMatrixSourceAllowed(source);
 }
-static_assert(DestinationCount==64&&ArpDestinationFirst==73&&DistMixDestination==76&&VcfBKeytrackDestination==79&&ArpRateDestination==80&&ArpSwingDestination==81&&UnisonWidthDestination==82&&AmpVolumeDestination==83&&RouteDestinationCount==84);
+static_assert(DestinationCount==64&&ArpDestinationFirst==73&&DistMixDestination==76&&VcfBKeytrackDestination==79&&ArpRateDestination==80&&ArpSwingDestination==81&&UnisonWidthDestination==82&&AmpVolumeDestination==83&&Lfo2PitchDepthDestination==84&&Lfo4FilterDepthDestination==89&&RouteDestinationCount==90);
 
 inline constexpr const char *Sources[]={"OFF","LFO 1","EG1","EG2","Velocity","Key","Mod Wheel","Pressure","Pitch Bend","Note Random","Constant","LFO 2","LFO 3","LFO 4","Arp Mod A","Arp Mod B"};
 inline constexpr const char *Destinations[]={"VCO1 Pitch","VCO1 Shape / Position","VCO1 Level","VCO2 Pitch","VCO2 Shape / Position","VCO2 Level","XMOD Depth","Mixer Balance","VCF Cutoff","VCF Resonance","LFO1 Rate (global)","LFO Depth (Legacy Both)","EG1 Attack","EG1 Decay","EG1 Release","EG2 Attack","EG2 Decay","EG2 Release",
  "VCO1 Wave","VCO2 Wave","XMOD Mode","XMOD Direction","Mixer Mode","VCF Type","VCF Slope","VCF Keytrack","LFO1 Phase (global)","LFO1 Polarity (global)","LFO Pitch Depth","LFO Filter Depth","EG1 Pitch Depth","EG1 Filter Depth","EG1 Velocity","EG1 Curve","EG2 Pitch Depth","EG2 Filter Depth","EG2 Velocity","EG2 Curve","EG2 Loop","Glide Time","Master Tune","Unison Detune","VCO1 Shape / Position","VCO2 Shape / Position","VCF B Cutoff","VCF B Resonance","EG1 Sustain","EG2 Sustain",
  "LFO 1 Delay","LFO 1 Fade In","LFO 1 Skew","LFO 1 Start Phase","LFO 2 Delay","LFO 2 Fade In","LFO 2 Skew","LFO 2 Start Phase","LFO 3 Delay","LFO 3 Fade In","LFO 3 Skew","LFO 3 Start Phase","LFO 4 Delay","LFO 4 Fade In","LFO 4 Skew","LFO 4 Start Phase",
- "LFO2 Rate","LFO2 Phase","LFO2 Polarity","LFO3 Rate","LFO3 Phase","LFO3 Polarity","LFO4 Rate","LFO4 Phase","LFO4 Polarity", "ARP Gate","ARP Chance","ARP Accent","DIST Mix","DIST Output","DIST Drive","VCF B Keytrack","ARP Rate","ARP Swing","Unison Width","AMP Volume"};
+ "LFO2 Rate","LFO2 Phase","LFO2 Polarity","LFO3 Rate","LFO3 Phase","LFO3 Polarity","LFO4 Rate","LFO4 Phase","LFO4 Polarity", "ARP Gate","ARP Chance","ARP Accent","DIST Mix","DIST Output","DIST Drive","VCF B Keytrack","ARP Rate","ARP Swing","Unison Width","AMP Volume",
+ "LFO2 Pitch Depth","LFO2 Filter Depth","LFO3 Pitch Depth","LFO3 Filter Depth","LFO4 Pitch Depth","LFO4 Filter Depth"};
 static_assert(sizeof Destinations/sizeof *Destinations==RouteDestinationCount);
 inline constexpr int DestinationParams[]={0,1,-1,2,3,-1,XDepth,7,21,22,4,5,9,10,12,15,16,18,
  24,25,XMode,XDirection,MixerMode,FilterType,28,Keytrack,LfoPhase,LfoPolarity,5,6,13,14,Velocity1,Curve1,19,20,Velocity2,Curve2,Loop2,8,MasterTune,Detune,OscSourceFirst+3,OscSourceFirst+9,VcfBCutoff,VcfBResonance,11,17};
@@ -137,6 +143,9 @@ template<class S> inline int effectiveDestination(const S&s,int slot) {
 }
 inline constexpr int LfoBaseIds[]={4,5,6,26,LfoClock,LfoPhase,LfoPolarity,LfoRandom,Division};
 constexpr int lfoParam(int lfo,int field){return lfo?ExtraLfoFirst+(lfo-1)*9+field:LfoBaseIds[field];}
+constexpr int directLfoDepthParameter(int d){
+ return directLfoDepthDestination(d)?lfoParam(1+(d-Lfo2PitchDepthDestination)/2,1+(d-Lfo2PitchDepthDestination)%2):-1;
+}
 constexpr int lfoField(int id){for(int f=0;f<9;++f)if(LfoBaseIds[f]==id)return f;return -1;}
 constexpr int lfoBase(int id){return id>=ExtraLfoFirst&&id<NewMatrixFirst?LfoBaseIds[(id-ExtraLfoFirst)%9]:id;}
 constexpr int matrixId(int slot,int field=0){return (slot<6?MatrixFirst+slot*3:NewMatrixFirst+(slot-6)*3)+field;}

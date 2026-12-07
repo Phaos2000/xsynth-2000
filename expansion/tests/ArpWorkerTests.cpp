@@ -49,7 +49,7 @@ struct Fixture {
     s[21]=.45;s[22]=.6;s[12]=.9;s[13]=.3;s[14]=.5;s[VcfRoute]=.5;s[VcfBCutoff]=.5;
     s[ArpState]=0;s[ArpRate]=11./11;s[ArpRestart]=1.;s[ArpGate]=(.75-.01)/1.99;s[ArpOrder]=13./14;
     for(int l=0;l<4;++l){s[lfoParam(l,0)]=.55+.1*l;s[lfoParam(l,1)]=.03;s[lfoParam(l,2)]=.2;}
-    const bool documentTarget=target==VcfBKeytrackDestination||target==UnisonWidthDestination||target==AmpVolumeDestination;
+    const bool documentTarget=target==VcfBKeytrackDestination||target==UnisonWidthDestination||target==AmpVolumeDestination||directLfoDepthDestination(target);
     std::array<uint8_t,MatrixSlots> targets{};
     for(int slot=0;slot<2;++slot){
       writeSource([&](int id,double v){s[id]=v;},slot,14+slot);
@@ -61,6 +61,7 @@ struct Fixture {
     if(documentTarget){
       if(target==UnisonWidthDestination)s[Width]=.375;
       else if(target==AmpVolumeDestination)s[23]=.125;
+      else if(directLfoDepthDestination(target))s[directLfoDepthParameter(target)]=.375;
       else{s[VcfBKeytrack]=.5;s[VcfBCutoff]=.1;}
       // The worker frame's LFO2 changes inside a span while both ARP lanes
       // change on generated events. Reading the last frame's LFO alters audio.
@@ -251,7 +252,7 @@ void distortionWorkerTransitions(int helpers){
 int main(){try{
   _mm_setcsr(_mm_getcsr()|0x8040);
   uint64_t totalParallel=0;int cases=0;
-  for(int block:{7,17,63,64,65,127,256})for(int target:{6,8,42,int(VcfBKeytrackDestination),int(UnisonWidthDestination),int(AmpVolumeDestination)}){
+  for(int block:{7,17,63,64,65,127,256})for(int target:{6,8,42,int(VcfBKeytrackDestination),int(UnisonWidthDestination),int(AmpVolumeDestination),int(Lfo2PitchDepthDestination),int(Lfo4FilterDepthDestination)}){
     if(documentMatrixTarget(target)&&block!=63)continue;
     const bool morphActive=target==8;
     Fixture serial(target,morphActive);const auto a=serial.run(block,false);

@@ -1359,8 +1359,8 @@ class Engine : public LegacyEngine {
     bool neutral=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f)==0||(note.cross.weights[1]==0&&note.cross.weights[2]==0);
     return hold&&neutral?renderHoldDirectionBatch<N,Ready>(first,note,output):renderDirectionBatch<N,Ready>(first,note,output);
   }
-#include "RetirementLanes.h"
-#include "TopologyLanes.h"
+#include "../performance-baseline/RetirementLanes.h"
+#include "../performance-baseline/TopologyLanes.h"
 
 
 

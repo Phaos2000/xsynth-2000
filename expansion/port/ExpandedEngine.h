@@ -61,6 +61,8 @@ class Engine : public LegacyEngine {
   friend struct StealProbe;
   // Long envelopes must keep sub-float increments through sustain/loop edges.
   struct Envelope { double value=0, start=0, progress=0; int stage=0; };
+  static constexpr int DirectDepthCount=DirectLfoDepthDestinationEnd-Lfo2PitchDepthDestination;
+  static constexpr unsigned PitchDepthBits=0x15,FilterDepthBits=0x2a;
   struct XS_THREAD_ALIGN Voice {
     float phase[2]{},highFilter[4]{};
     float highG=0,highStep=0;
@@ -82,6 +84,7 @@ class Engine : public LegacyEngine {
     float egVelocity[2]{},egPitch[2]{},egFilter[2]{},lfoPitch=0,lfoFilter=0;
     float tracking=1,tune=1,glideRate=1,audibility=1,frozenEnvelope[2]{};
     bool retiring=false,firstSample=true;
+    unsigned char depthPending=0,depthAltered=0;
     Envelope eg[2]{};
     std::array<float,DestinationCount> mod{},modStep{},stepTarget{},stepValue{},stepDelta{};
     std::array<unsigned char,DestinationCount> stepRemaining{};
@@ -114,6 +117,7 @@ class Engine : public LegacyEngine {
 #ifdef XSYNTH_WORKER_THREADS
     uint8_t frame=0;
 #endif
+    std::array<VoiceMatrixMotion,DirectDepthCount> depthMotion{};
   };
   table::Selection sourceSelection[2];
   uint64_t sourceSelectionGeneration=0;
@@ -355,7 +359,7 @@ class Engine : public LegacyEngine {
     bool connected=v.active && v.gate;if(!v.active&&distortionControl.live())clearDistortion(v);v.retiring=false;v.audibility=1;
     float oldHz=v.hz>0?v.hz:lastHz;
     if(!connected || !legato) {v.syncedEg2={}; v.eg[0].stage=v.eg[1].stage=0; v.eg[0].progress=v.eg[1].progress=0; v.eg[0].start=v.eg[0].value; v.eg[1].start=v.eg[1].value; }
-    if(!v.active){v.dual.route=filterRoute;v.dual.remaining=0;v.dual.keytrack={};}
+    if(!v.active){v.dual.route=filterRoute;v.dual.remaining=0;v.dual.keytrack={};if(v.depthPending){v.depthMotion={};v.depthPending=v.depthAltered=0;}}
     v.quietSamples=0;v.note=n; v.noteId=id; v.keyDown=true;v.pedalLatched=false;v.targetHz=440*std::exp2((n-69)/12.f);
     lastHz=v.targetHz;
     int mode=discrete(GlideMode,state[GlideMode]);
@@ -384,6 +388,7 @@ class Engine : public LegacyEngine {
 #include "DistortionEngine.h"
 #include "DistortionMatrix.h"
 #include "WidthMatrix.h"
+#include "DirectLfoDepthMatrix.h"
 #include "AmpMatrix.h"
   // Invalidate constant choices on every prepare, independently of control
   // ticks. Do not reset that counter: it also clocks pitch/filter interpolation.
@@ -468,6 +473,7 @@ class Engine : public LegacyEngine {
       clearDistortionRoutes();
       clearWidthRoutes();
       clearAmpRoutes();
+      directDepthRouteCount=0;directDepthRouteMask=0;
       bKeytrackRouteCount=0;
       routeCount=0;routeDestinations=0;lfoRateRouted=false;lfoRouteCount=0;
       for(auto&target:lfoTargets)target.count=0;
@@ -481,6 +487,7 @@ class Engine : public LegacyEngine {
             addWidthRoute(source,state[id+2]*2-1);
             continue;
           }
+          if(directLfoDepthDestination(destination)){addDirectDepthRoute(source,destination,amount);continue;}
           if(destination==VcfBKeytrackDestination){
             bKeytrackRoutes[bKeytrackRouteCount++]={amount,uint8_t(source)};
             bKeytrackMayExist=true;
@@ -745,31 +752,25 @@ class Engine : public LegacyEngine {
     for(int i=0;i<bKeytrackRouteCount;++i){
       const auto& route=bKeytrackRoutes[i];
       const int source=route.source;
-      const float signal=source==1?lfoSample:source>=11?XS_LFOV(v,source-10):routeSource(v,source);
+      const float signal=frameRouteSource(v,source,lfoSample);
       if((source>=1&&source<=3)||source>=11)continuous+=signal*route.amount;
       else stepped+=signal*route.amount;
     }
-    if(stepped!=motion.stepTarget){
-      motion.stepTarget=stepped;motion.remaining=8;motion.stepDelta=(stepped-motion.stepValue)*.125f;
-    }
-    if(motion.remaining){
-      motion.stepValue+=motion.stepDelta;
-      if(!--motion.remaining)motion.stepValue=motion.stepTarget;
-    }
-    const float previous=motion.offset;
-    motion.offset=std::clamp(continuous+motion.stepValue,-4.f,4.f);
-    return previous!=motion.offset;
+    return motion.advance(continuous,stepped);
   }
   float effectiveBKeytrack(const Voice&v)const{
     const float offset=v.dual.keytrack.offset;
     return offset==0?bTrackingBase:std::clamp(bTrackingBase+offset,0.f,1.f);
   }
   bool filterBControlActive(const Voice&v)const{return filterRoute||XS_DUALFRAMES(v);}
-  void control(Voice&v,float lfoSample){
+  void refreshDirectFilter(Voice&v,float lfoSample){
+    updateFilterControl(v,lfoSample,v.mod.data(),routeSource(v,2),routeSource(v,3));
+  }
+  void control(Voice&v,float lfoSample,bool directFilter=false){
     // Filter A alone has no B coefficient or keytrack state to advance.
-    if(!filterBControlActive(v)){controlBase(v,lfoSample);return;}
+    if(!filterBControlActive(v)){controlBase(v,lfoSample,directFilter);return;}
     if(bKeytrackMayExist)advanceBKeytrack(v,lfoSample);
-    controlBase(v,lfoSample);
+    controlBase(v,lfoSample,directFilter);
     secondaryControl(v,bKeytrackMayExist?effectiveBKeytrack(v):bTrackingBase);
   }
   // CPU cut 2026-12-04: with matrix routes active the full control evaluation
@@ -783,10 +784,11 @@ class Engine : public LegacyEngine {
 #endif
   bool controlRateMatrix=XSYNTH_CONTROL_RATE_DEFAULT;
   void controlTick(Voice&v){
-    if(v.control==0||v.modSmoothing){control(v,XS_LFO0(v));return;}
+    const bool directFilter=(directDepthRouteCount||v.depthPending)&&advanceDirectDepths(v,XS_LFO0(v));
+    if(v.control==0||v.modSmoothing){control(v,XS_LFO0(v),directFilter);return;}
     if(sampleControl){
       if(!(controlRateMatrix&&matrixActive&&!v.firstSample&&v.choicesGeneration==choicesGeneration&&v.controlDestinations==routeDestinations)){
-        control(v,XS_LFO0(v));return;
+        control(v,XS_LFO0(v),directFilter);return;
       }
       uint64_t bits=routeDestinations;
       while(bits){
@@ -797,11 +799,15 @@ class Engine : public LegacyEngine {
 #endif
         bits&=bits-1;v.mod[i]+=v.modStep[i];}
     }
-    // Only B needs new coefficients between ordinary ticks when its offset moves.
-    if(bKeytrackMayExist&&filterBControlActive(v)&&advanceBKeytrack(v,XS_LFO0(v)))
-      secondaryControl(v,effectiveBKeytrack(v));
+    // Only a changed filter depth requires A's sample-rate direct LFO law between ticks.
+    // Pitch reads its effective depth directly in the oscillator renderers.
+    if(directFilter)refreshDirectFilter(v,XS_LFO0(v));
+    if((bKeytrackMayExist||(directFilter&&bFollow))&&filterBControlActive(v)){
+      const bool trackingChanged=bKeytrackMayExist&&advanceBKeytrack(v,XS_LFO0(v));
+      if(trackingChanged||(directFilter&&bFollow))secondaryControl(v,bKeytrackMayExist?effectiveBKeytrack(v):bTrackingBase);
+    }
   }
-  void controlBase(Voice &v,float lfoSample) {
+  void controlBase(Voice &v,float lfoSample,bool directFilter=false) {
     XS_DISCRETE_COUNT(0,1);
     // Global table-position routes require sample-rate position evaluation, but do not
     // change waveform/engine choices, curves or envelope coefficients. Keep
@@ -813,7 +819,7 @@ class Engine : public LegacyEngine {
       for(int i=0;i<routeCount;++i){const auto&r=activeRoutes[i];position[r.destination-42]+=(r.source==1?lfoSample:XS_LFOV(v,r.source-10))*r.amount;}
       for(int o=0;o<2;++o)v.mod[42+o]=std::clamp(position[o],-4.f,4.f);
       float s0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],s1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
-      if(!filterLfoActive&&v.egFilter[0]==0&&v.egFilter[1]==0&&v.hz==v.targetHz&&v.cachedCutoff>=0)updateFilterSteps(v,v.cachedCutoff,0);
+      if(!filterLfoActive&&!directFilter&&v.egFilter[0]==0&&v.egFilter[1]==0&&v.hz==v.targetHz&&v.cachedCutoff>=0)updateFilterSteps(v,v.cachedCutoff,0);
       else updateFilterControl(v,lfoSample,v.mod.data(),float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
       return;
     }
@@ -825,7 +831,7 @@ class Engine : public LegacyEngine {
       float value=0;for(int i=0;i<routeCount;++i){const auto&r=activeRoutes[i];value+=(r.source==1?lfoSample:XS_LFOV(v,r.source-10))*r.amount;}
       v.mod[6]=std::clamp(value,-4.f,4.f);
       float s0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],s1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
-      if(!filterLfoActive&&v.egFilter[0]==0&&v.egFilter[1]==0&&v.hz==v.targetHz&&v.cachedCutoff>=0)updateFilterSteps(v,v.cachedCutoff,0);
+      if(!filterLfoActive&&!directFilter&&v.egFilter[0]==0&&v.egFilter[1]==0&&v.hz==v.targetHz&&v.cachedCutoff>=0)updateFilterSteps(v,v.cachedCutoff,0);
       else updateFilterControl(v,lfoSample,v.mod.data(),float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
       return;
     }
@@ -996,7 +1002,7 @@ class Engine : public LegacyEngine {
   void updateFilterControl(Voice&v,float lfoSample,const float*destinations,float envSource1,float envSource2){
     float hz=v.hz*tuneBend*v.tune;
     float tracked=v.tracking==1?hz:v.tracking==0?440:440*std::pow(std::max(.01f,hz/440),v.tracking);
-    float filterLfo=lfoSample*v.lfoFilter*std::max(0.f,1+destinations[11]);for(int l=1;l<4;++l)filterLfo+=XS_LFOV(v,l)*float(state[lfoParam(l,2)]);
+    const float filterLfo=addDirectLfoDepths<2>(v,lfoSample*v.lfoFilter*std::max(0.f,1+destinations[11]));
     float cutoff;
     if(!hzLaw){
       cutoff=tracked*(p[21]+v.egFilter[0]*envSource1+v.egFilter[1]*envSource2)*
@@ -1120,7 +1126,7 @@ class Engine : public LegacyEngine {
         if(v.spread!=v.cachedSpread||v.detunePosition!=v.cachedDetunePosition){v.cachedSpread=v.spread;v.cachedDetunePosition=v.detunePosition;v.cachedDetuneRatio=std::exp2(v.detunePosition*v.spread/2400.f);}
         detuneRatio=v.cachedDetuneRatio;
       }
-      float directPitch=XS_LFO0(note)*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=XS_LFOV(note,l)*float(state[lfoParam(l,1)]);
+      const float directPitch=addDirectLfoDepths<1>(note,XS_LFO0(note)*lfoDepth*note.lfoPitch);
       float directRatio=std::max(0.f,1+directPitch);
       float hz1=note.hz*note.pitchRatio[0]*detuneRatio*directRatio;
       float hz2=note.hz*note.pitchRatio[1]*detuneRatio*std::max(0.f,1+env1*note.egPitch[0])*std::max(0.f,1+env2*note.egPitch[1])*
@@ -1349,7 +1355,7 @@ class Engine : public LegacyEngine {
     for(int i=0;i<N;++i)if(v[i]!=&note){adoptSharedTopology(*v[i],note);v[i]->resonanceStrength=note.resonanceStrength;v[i]->resonanceStep=note.resonanceStep;}
     float env1=groups[note.group].envelopeValue[0],env2=groups[note.group].envelopeValue[1];
     float depth=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f),fm=8*depth*note.cross.weights[1],pm=4*depth*note.cross.weights[2];
-    float lfoDepth=std::max(0.f,1+note.mod[11]);float directPitch=XS_LFO0(note)*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=XS_LFOV(note,l)*float(state[lfoParam(l,1)]);
+    float lfoDepth=std::max(0.f,1+note.mod[11]);const float directPitch=addDirectLfoDepths<1>(note,XS_LFO0(note)*lfoDepth*note.lfoPitch);
     float ratio=std::max(0.f,1+directPitch),shape[2]={std::clamp(p[1]+note.mod[1],0.f,1.f),std::clamp(p[3]+note.mod[4],0.f,1.f)};
     float balance=std::clamp(p[7]+note.mod[7],0.f,1.f),spread=50*std::clamp(float(state[Detune])+note.mod[41],0.f,1.f);
     alignas(16)float detune[4]{};
@@ -1419,7 +1425,7 @@ class Engine : public LegacyEngine {
     for(int i=0;i<N;++i)if(v[i]!=&note){adoptSharedTopology(*v[i],note);v[i]->resonanceStrength=note.resonanceStrength;v[i]->resonanceStep=note.resonanceStep;}
     float env1=groups[note.group].envelopeValue[0],env2=groups[note.group].envelopeValue[1];
     float depth=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f),fm=8*depth*note.cross.weights[1],pm=4*depth*note.cross.weights[2];
-    float lfoDepth=std::max(0.f,1+note.mod[11]);float directPitch=XS_LFO0(note)*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=XS_LFOV(note,l)*float(state[lfoParam(l,1)]);
+    float lfoDepth=std::max(0.f,1+note.mod[11]);const float directPitch=addDirectLfoDepths<1>(note,XS_LFO0(note)*lfoDepth*note.lfoPitch);
     float ratio=std::max(0.f,1+directPitch),shape[2]={std::clamp(p[1]+note.mod[1],0.f,1.f),std::clamp(p[3]+note.mod[4],0.f,1.f)};
     float balance=std::clamp(p[7]+note.mod[7],0.f,1.f),spread=50*std::clamp(float(state[Detune])+note.mod[41],0.f,1.f);
     alignas(16)float detune[4]{};
@@ -1492,7 +1498,7 @@ class Engine : public LegacyEngine {
     for(int i=0;i<N;++i){std::copy_n(v[i]->topologyPhase[path].data(),2,v[i]->phase);v[i]->masterWrapped=v[i]->topologyWrapped[path];}
     float env1=groups[note.group].envelopeValue[0],env2=groups[note.group].envelopeValue[1];
     float depth=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f),fm=8*depth*note.cross.weights[1],pm=4*depth*note.cross.weights[2];
-    float lfoDepth=std::max(0.f,1+note.mod[11]);float directPitch=XS_LFO0(note)*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=XS_LFOV(note,l)*float(state[lfoParam(l,1)]);
+    float lfoDepth=std::max(0.f,1+note.mod[11]);const float directPitch=addDirectLfoDepths<1>(note,XS_LFO0(note)*lfoDepth*note.lfoPitch);
     float ratio=std::max(0.f,1+directPitch),shape[2]={std::clamp(p[1]+note.mod[1],0.f,1.f),std::clamp(p[3]+note.mod[4],0.f,1.f)};
     float balance=std::clamp(p[7]+note.mod[7],0.f,1.f),spread=50*std::clamp(float(state[Detune])+note.mod[41],0.f,1.f);
     alignas(16)float detune[4]{};

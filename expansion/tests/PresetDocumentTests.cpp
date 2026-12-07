@@ -140,6 +140,17 @@ int main() {
       bool rejected=false;try{(void)encodeDocument(s,doc);}catch(const std::exception&){rejected=true;}
       check(rejected,"encoder allowed parameter-encoded LFO route in document override");
     }
+    {
+      auto doc=withTable(.5f);
+      for(int slot=0;slot<MatrixSlots;++slot)doc.matrixTargets[slot]=uint8_t(84+slot%6);
+      State back;table::Document assets;
+      auto encoded=encodeDocument(s,doc);
+      check(decodeDocument(encoded.data(),encoded.size(),back,assets)&&back==s&&assets.matrixTargets==doc.matrixTargets&&assets.slots[3],
+            "LFO2-4 direct depth document lost a lane or changed the parameter bank");
+      auto preset=encodePreset(s,doc,sample());Meta meta;
+      check(decodeDocument(preset.data(),preset.size(),back,assets)&&back==s&&assets.matrixTargets==doc.matrixTargets&&getMeta(assets,meta),
+            "LFO2-4 depth targets lost on preset round-trip");
+    }
     // 2. No META: nothing is written and nothing is invented.
     {
       auto doc = withTable(.4f); auto bytes = encodeDocument(s, doc);

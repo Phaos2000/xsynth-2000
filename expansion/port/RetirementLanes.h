@@ -24,7 +24,12 @@
   }
   void advanceRetiredNote(Voice&v,float*env){
     v.hz=v.glide?glideStep(v.hz,v.targetHz,v.glideRate):v.targetHz;
-    if(sampleControl||v.modSmoothing||v.control==0)control(v,lfoValue);
+    const bool directFilter=(directDepthRouteCount||v.depthPending)&&advanceDirectDepths(v,lfoValue);
+    if(sampleControl||v.modSmoothing||v.control==0)control(v,lfoValue,directFilter);
+    else if(directFilter){
+      refreshDirectFilter(v,lfoValue);
+      if(bFollow&&filterBControlActive(v))secondaryControl(v,bKeytrackMayExist?effectiveBKeytrack(v):bTrackingBase);
+    }
     for(int o=0;o<2;++o){v.waves[o].advance();v.engines[o].advance();}
     v.cross.advance();v.topology.advance();v.mix.advance();v.types.advance();v.slope.advance();advanceSecondary(v);
     for(int e=0;e<2;++e){v.pitchRatio[e]+=v.pitchStep[e];for(int j=0;j<3;++j)v.envelopeRate[e][j]+=v.envelopeStep[e][j];}
@@ -50,7 +55,7 @@
     for(int i=0;i<N;++i){std::copy_n(v[i]->topologyPhase[path].data(),2,v[i]->phase);v[i]->masterWrapped=v[i]->topologyWrapped[path];}
     float env1=env[0],env2=env[1];
     float depth=std::clamp(float(state[XDepth])+note.mod[6],0.f,1.f),fm=8*depth*note.cross.weights[1],pm=4*depth*note.cross.weights[2];
-    float lfoDepth=std::max(0.f,1+note.mod[11]);float directPitch=lfoValue*lfoDepth*note.lfoPitch;for(int l=1;l<4;++l)directPitch+=lfoValues[l]*float(state[lfoParam(l,1)]);
+    float lfoDepth=std::max(0.f,1+note.mod[11]);const float directPitch=addDirectLfoDepths<1>(note,lfoValue*lfoDepth*note.lfoPitch);
     float ratio=std::max(0.f,1+directPitch),shape[2]={std::clamp(p[1]+note.mod[1],0.f,1.f),std::clamp(p[3]+note.mod[4],0.f,1.f)};
     float balance=std::clamp(p[7]+note.mod[7],0.f,1.f),spread=50*std::clamp(float(state[Detune])+note.mod[41],0.f,1.f);
     alignas(16)float detune[4]{};

@@ -211,6 +211,8 @@ inline unsigned modulationRoutes(const State &s,int id,const std::array<uint8_t,
     else matches=DestinationParams[destination]==(id==Division?4:id)||(destination==11&&id==6);
   }else if(destination>=LfoModifierDestinationFirst&&destination<DestinationCount)
     matches=lfoModifierParameter(destination)==id;
+  else if(directLfoDepthDestination(destination))
+    matches=directLfoDepthParameter(destination)==id;
   else if(lfoGlobalDestination(destination))
     matches=routeTargetParam(destination)==(lfoBase(id)==Division?id-8:id);
   else if(destination==ArpRateDestination||destination==ArpSwingDestination)

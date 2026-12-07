@@ -47,4 +47,10 @@ jobs:
             build-gui/arp-native-ui-review/arp-timing-markers-200.png
             build-gui/arp-native-ui-review/unison-width-marker-100.png
             build-gui/arp-native-ui-review/unison-width-marker-200.png
+            build-gui/arp-native-ui-review/amp-lfo2-depth-markers-100.png
+            build-gui/arp-native-ui-review/amp-lfo2-depth-markers-200.png
+            build-gui/arp-native-ui-review/amp-lfo3-depth-markers-100.png
+            build-gui/arp-native-ui-review/amp-lfo3-depth-markers-200.png
+            build-gui/arp-native-ui-review/amp-lfo4-depth-markers-100.png
+            build-gui/arp-native-ui-review/amp-lfo4-depth-markers-200.png
           if-no-files-found: error

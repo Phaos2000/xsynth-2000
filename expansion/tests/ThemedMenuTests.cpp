@@ -82,6 +82,20 @@ int main() {
       }
     } }
   { using namespace xs;
+    auto s=defaults();std::array<uint8_t,MatrixSlots> targets{};
+    for(int slot=0;slot<MatrixSlots;++slot){
+      targets[slot]=uint8_t(84+slot%6);
+      writeSource([&](int id,double n){s[id]=n;},slot,slot%2?4:14);s[matrixId(slot,2)]=.75;
+    }
+    for(int l=0;l<4;++l)for(const auto&c:mainControls)if(c.id==5||c.id==6){
+      const int lane=(l-1)*2+c.id-5;
+      const unsigned expected=l?((1u<<lane)|(1u<<(lane+6))):0u;
+      check(modulationRoutes(s,effectiveId(c,s,l),targets)==expected,"LFO tab pitch/filter marker selected wrong matrix rows");
+    }
+    s[matrixId(0,2)]=.5;writeSource([&](int id,double n){s[id]=n;},6,0);
+    check(!modulated(s,lfoParam(1,1),targets),"Source OFF or zero amount left a direct depth marker");
+  }
+  { using namespace xs;
     auto state=defaults();std::array<uint8_t,MatrixSlots> targets{};
     for(int i=0;i<6;++i){targets[i]=uint8_t(DistMixDestination+i%3);state[matrixId(i)]=1.;state[matrixId(i,2)]=.75;}
     for(const auto&c:mainControls)if(c.id==DistMix||c.id==DistDrive){

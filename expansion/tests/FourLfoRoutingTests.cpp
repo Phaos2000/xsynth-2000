@@ -81,6 +81,14 @@ namespace xs {struct FourProbe {
    return true;
  }
  static auto&voice(Engine&e){return e.pool[0];}
+ static int depthRoutes(const Engine&e){return e.directDepthRouteCount;}
+ static int steals(const Engine&e){return e.steals;}
+ static unsigned topologySamples(const Engine&e){return e.topologyExtraRenders;}
+ static void setControlRate(Engine&e,bool enabled){e.controlRateMatrix=enabled;}
+ static const auto&findNote(const Engine&e,int note){
+   for(const auto&v:e.pool)if(v.active&&v.note==note)return v;
+   throw std::runtime_error("missing depth test note");
+ }
  static auto values(Engine&e){return e.lfoValues;}
  static auto&groups(Engine&e){return e.groups;}
  static float feedback(Engine&e,int field){return e.lfoModifierFeedback[field];}
@@ -185,6 +193,168 @@ void voiceRouteDifferential(){
   std::cout<<"PASS exact voice matrix sums, per-voice ramps and stereo for 2304 frames, all 15 sources and both accumulation boundaries\n";
 }
 
+void setDepthSource(xs::Engine&e,int slot,int source,double amount){
+  xs::writeSource([&](int id,double value){e.set(id,value);},slot,source);
+  e.set(xs::matrixId(slot,2),.5+amount*.5);
+}
+
+void directDepthLaw(){
+  using namespace xs;
+  static_assert(Lfo2PitchDepthDestination==84&&Lfo4FilterDepthDestination==89&&Count==302&&DestinationCount==64);
+  constexpr float base=.375f;
+  for(int slot=0;slot<MatrixSlots;++slot)for(int lane=0;lane<6;++lane){
+    const int lfo=1+lane/2,field=1+lane%2,destination=84+lane;
+    auto routed=std::make_unique<Engine>(),authored=std::make_unique<Engine>(),flat=std::make_unique<Engine>();
+    for(auto*e:{routed.get(),authored.get(),flat.get()}){
+      e->state=defaults();e->state[VoiceMode]=1;e->state[GlideMode]=0;
+      e->state[21]=.075;e->state[22]=.3;e->state[23]=.25;
+      e->state[VcfBCutoff]=.1;e->state[VcfBFollow]=.5;e->state[VcfRoute]=.5;
+      e->state[CutoffLaw]=slot&1;e->state[Engine1]=e->state[Engine2]=(slot>>1)&1;
+      e->state[lfoParam(0,1)]=.0625; // Same existing full control cadence on all three renders.
+      e->state[lfoParam(lfo,0)]=normalized(4,23.);e->state[lfoParam(lfo,field)]=base;
+      e->reset(48000);
+    }
+    std::array<uint8_t,MatrixSlots> tags{};tags[slot]=uint8_t(destination);
+    routed->setMatrixTargets(tags);setDepthSource(*routed,slot,10,.875);
+    for(auto*e:{routed.get(),authored.get(),flat.get()})e->note(60,true,.75f,42);
+    float offset=0,goal=0,increment=0;int left=0;bool audible=false;
+    for(int frame=0;frame<96;++frame){
+      float requested=frame<19?.875f:frame<29?-.875f:frame<32?.5f:frame<44?0.f:frame<49?.75f:0.f;
+      if(frame==19||frame==29||frame==32||frame==44)setDepthSource(*routed,slot,10,requested);
+      if(frame==49)setDepthSource(*routed,slot,0,.75);
+      if(requested!=goal){goal=requested;increment=(goal-offset)*.125f;left=8;}
+      if(left){offset+=increment;if(!--left)offset=goal;}
+      authored->set(lfoParam(lfo,field),std::clamp(base+offset,0.f,1.f));
+      const float a=routed->next(),b=authored->next(),z=flat->next();
+      auto&v=FourProbe::voice(*routed);auto&w=FourProbe::voice(*authored);
+      check(v.depthMotion[lane].offset==offset,"Direct LFO depth missed a stepped attack, edit or removal");
+      check(a==b&&v.phase[0]==w.phase[0]&&v.phase[1]==w.phase[1]&&v.cachedCutoff==w.cachedCutoff&&
+            v.dual.b.cachedCutoff==w.dual.b.cachedCutoff,"Routed direct depth differs from the authored pitch/filter law");
+      check(FourProbe::values(*routed)==FourProbe::values(*authored),"A direct depth changed the raw LFO waveforms");
+      check(routed->state[lfoParam(lfo,field)]==base&&routeDestination(routed->state,slot)==0,"Depth route rewrote authored parameter or old selector");
+      check(FourProbe::depthRoutes(*routed)==int(frame<32||(frame>=44&&frame<49)),"Zero amount/Off source still computes a depth plan");
+      audible|=a!=z;
+    }
+    check(audible,"Direct depth failed to change the actual audio");
+    check(FourProbe::voice(*routed).depthPending==0,"Removed stepped route never finished its tail");
+  }
+}
+
+void directDepthSources(){
+  using namespace xs;
+  // Independent source sums for both overlapping notes. The global LFO signal for
+  // this sample is published before note control; envelope sources use the prior note sample.
+  constexpr int notes[]{45,81};
+  for(int source=1;source<SourceCount;++source){
+    const int lane=(source-1)%6;
+    auto e=std::make_unique<Engine>(),waveReference=std::make_unique<Engine>();
+    for(auto*engine:{e.get(),waveReference.get()}){
+      engine->state=defaults();engine->state[VoiceMode]=1;engine->state[GlideMode]=0;
+      engine->state[Velocity1]=.25;engine->state[Velocity2]=.75;
+      engine->state[31]=.25;engine->state[Pressure]=.875;engine->state[30]=.25;
+      for(int l=0;l<4;++l)engine->state[lfoParam(l,0)]=normalized(4,11.+9*l);
+      engine->reset(48000);
+    }
+    std::array<uint8_t,MatrixSlots> tags{};tags[0]=tags[11]=uint8_t(84+lane);
+    e->setMatrixTargets(tags);setDepthSource(*e,0,source,.75);setDepthSource(*e,11,source,-.25);
+    for(auto*engine:{e.get(),waveReference.get()}){
+      engine->note(notes[0],true,.125f,1);engine->note(notes[1],true,.875f,2);
+    }
+    float step[2]{},goal[2]{},delta[2]{};int left[2]{};
+    for(int frame=0;frame<64;++frame){
+      float priorEG[2][2]{};
+      for(int n=0;n<2;++n){
+        const auto&v=FourProbe::findNote(*e,notes[n]);
+        priorEG[n][0]=float(v.eg[0].value*(1.f-.25f+.25f*v.velocity));
+        priorEG[n][1]=float(v.eg[1].value*(1.f-.75f+.75f*v.velocity));
+      }
+      for(auto*engine:{e.get(),waveReference.get()}){
+        engine->setArpMods(frame<17?-.625f:.75f,frame<31?.5f:-.875f);
+        if(frame==13){engine->set(31,.75);engine->set(Pressure,.25);engine->set(30,.875);}
+      }
+      e->next();waveReference->next();
+      const auto waves=FourProbe::values(*e);
+      check(waves==FourProbe::values(*waveReference),"Self/cross depth routing changed the published source");
+      for(int n=0;n<2;++n){
+        auto&v=FourProbe::findNote(*e,notes[n]);
+        const float values[]{0,waves[0],priorEG[n][0],priorEG[n][1],v.velocity,(notes[n]-60)/36.f,
+          float(e->state[31]),float(e->state[Pressure]),float(e->state[30]*2-1),v.random,1,
+          waves[1],waves[2],waves[3],waves[4],waves[5]};
+        const float sum=values[source]*.75f+values[source]*-.25f;
+        const bool smooth=source>=4&&source<=10;
+        if(smooth&&sum!=goal[n]){goal[n]=sum;delta[n]=(sum-step[n])*.125f;left[n]=8;}
+        if(left[n]){step[n]+=delta[n];if(!--left[n])step[n]=goal[n];}
+        check(std::abs(v.depthMotion[lane].offset-(smooth?step[n]:sum))<2e-7f,"Depth source was damped, averaged between notes, or read the wrong sample");
+        for(int other=0;other<6;++other)if(other!=lane)check(v.depthMotion[other].offset==0,"A depth source leaked into another target");
+      }
+    }
+  }
+}
+
+void directDepthFilterCadence(){
+  using namespace xs;
+  for(bool hz:{false,true})for(bool follow:{false,true}){
+    auto e=std::make_unique<Engine>();
+    e->state=defaults();e->state[VoiceMode]=1;e->state[GlideMode]=0;e->state[CutoffLaw]=hz;
+    e->state[21]=.08;e->state[VcfBCutoff]=.12;e->state[VcfRoute]=.5;e->state[VcfBFollow]=follow?.5:0.;
+    e->state[Keytrack]=e->state[VcfBKeytrack]=0.;
+    e->state[5]=e->state[6]=e->state[14]=e->state[20]=0.;
+    e->state[lfoParam(2,0)]=normalized(4,35.);e->state[lfoParam(2,3)]=.4; // saw up
+    std::array<uint8_t,MatrixSlots> tags{};tags[0]=Lfo3FilterDepthDestination;
+    e->setMatrixTargets(tags);e->reset(48000);setDepthSource(*e,0,14,1);
+    e->note(60,true);
+    for(int frame=0;frame<32;++frame){
+      const float depth=frame<3?0.f:frame<12?.5f:frame<17?0.f:.25f;
+      e->setArpMods(depth,0);e->next();
+      const auto&v=FourProbe::voice(*e);
+      const float x=FourProbe::values(*e)[2]*depth;
+      const float mul=hz?std::exp2(4*x):std::max(0.f,1+x);
+      const float baseA=hz?float(cutoffHzLaw(.08)/440.):float(physical(21,.08));
+      const float baseB=hz?float(cutoffHzLaw(.12)/440.):float(physical(21,.12));
+      const float expectedA=440.f*baseA*mul,expectedB=440.f*baseB*(follow?mul:1.f);
+      check(std::abs(v.cachedCutoff-expectedA)<.001f*(1+expectedA),"Filter depth skipped the current sample or removal between ticks");
+      check(std::abs(v.dual.b.cachedCutoff-expectedB)<.001f*(1+expectedB),"B follow used the wrong direct LFO cutoff");
+    }
+  }
+}
+
+void directDepthUnison(){
+  using namespace xs;
+  for(bool neutral:{false,true}){
+    auto fast=std::make_unique<Engine>(),ref=std::make_unique<Engine>();
+    for(auto*e:{fast.get(),ref.get()}){
+      e->state=defaults();e->state[VoiceMode]=1;e->state[Voices]=1;e->state[Unison]=1;e->state[Width]=.75;
+      e->state[Detune]=.3;e->state[GlideMode]=0;e->state[21]=.08;e->state[23]=.25;
+      for(int l=0;l<4;++l)e->state[lfoParam(l,0)]=normalized(4,21.+5*l);
+      e->reset(48000);
+      if(neutral){
+        // Preserve the independent retirement control cadence, including the optional control-rate matrix.
+        FourProbe::setControlRate(*e,true);
+        e->set(ExpandedDestinationFirst,7./41); // slot 0, XMOD Depth
+        setDepthSource(*e,0,1,.5);
+      }
+      if(!neutral||e==fast.get()){
+        std::array<uint8_t,MatrixSlots> tags{};tags[8]=Lfo2PitchDepthDestination;tags[9]=Lfo4FilterDepthDestination;
+        e->setMatrixTargets(tags);
+        setDepthSource(*e,8,neutral?10:4,neutral?-.5:.625);setDepthSource(*e,9,neutral?10:11,neutral?-.75:.375);
+      }
+    }
+    unsigned topologyFrames=0;
+    for(int frame=0;frame<640;++frame){
+      for(auto*e:{fast.get(),ref.get()}){
+        if(!frame)for(int n=0;n<4;++n)e->note(48+4*n,true,.125f+.25f*n,10+n);
+        if(frame==131)e->note(79,true,.875f,99); // U8 full: retire a sounding group.
+        if(frame==303)e->set(Unison,2./3.);
+        if(frame==476)e->set(Unison,1.);
+      }
+      const float a=fast->next(),b=neutral?ref->next():ref->nextScalar();
+      topologyFrames+=FourProbe::topologySamples(*fast)!=0;
+      check(a==b&&fast->outputLeft()==ref->outputLeft()&&fast->outputRight()==ref->outputRight(),"Depth routing changed unison, retirement or topology lane arithmetic");
+    }
+    check(FourProbe::steals(*fast)>0&&topologyFrames>0,"Direct depth fixture missed retirement or unison topologies");
+  }
+}
+
 void lfoRouteDifferential(){
   using namespace xs;
   for(bool unison:{false,true}){
@@ -249,6 +419,9 @@ int lfoRouteBenchmark(){
 }
 int cpu(){using namespace xs;std::cout<<"workload,baseline_min,baseline_median,baseline_max,modifier_min,modifier_median,modifier_max,median_delta_percent\n";for(int work=0;work<3;++work){std::array<double,9>base{},modifier{};for(int trial=0;trial<9;++trial)for(int order=0;order<2;++order){int which=order^(trial&1),target=which?LfoModifierDestinationFirst+2:26;Engine e;e.reset(48000);e.set(VoiceMode,1);e.set(Unison,work==2?1.:0.);e.set(Detune,.5);e.set(21,.1);e.set(matrixId(0),1);e.set(matrixId(0,2),.75);if(target<HistoricalDestinationCount)e.set(matrixId(0,1),target/41.);else{std::array<uint8_t,MatrixSlots>targets{};targets[0]=uint8_t(target);e.setMatrixTargets(targets);}e.transport(120,true,0,true,true);for(int note=0;note<(work==1?4:1);++note)e.note(48+note*5,true);for(int n=0;n<4096;++n)e.next();double value=timed(e,180000);(which?modifier:base)[trial]=value;}std::sort(base.begin(),base.end());std::sort(modifier.begin(),modifier.end());std::cout<<(work==0?"one-note":work==1?"four-note-chord":"U8")<<','<<base.front()<<','<<base[4]<<','<<base.back()<<','<<modifier.front()<<','<<modifier[4]<<','<<modifier.back()<<','<<(modifier[4]/base[4]-1)*100<<'\n';}return 0;}
 int main(int argc,char**argv){if(argc>1&&std::string(argv[1])=="--cpu")return cpu();try{using namespace xs;
+ directDepthLaw();directDepthSources();directDepthFilterCadence();directDepthUnison();
+ std::cout<<"PASS LFO2-4 per-note direct depth law, source isolation, filter cadence and unison/retirement parity\n";
+ if(argc>1&&std::string(argv[1])=="--direct-depth-check")return 0;
  lfoRouteDifferential();
  voiceRouteDifferential();
  if(argc>1&&std::string(argv[1])=="--lfo-target-check")return 0;
