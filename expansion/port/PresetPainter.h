@@ -102,8 +102,8 @@ inline void caret(Painter &p, const Palette &c, Rect r) {
   int cx = r.r() - layout::Pad, cy = r.y + r.h / 2; for (int i = 0; i < 3; ++i) p.fill({cx - 3 + i, cy - 1 + i, 7 - 2 * i, 1}, c.readout);
 }
 inline void dropdown(Painter &p, const Palette &c, Rect r, const std::string &value) {
-  well(p, c, r); bool small = r.h < layout::Button;
-  p.text(r.x + (small ? layout::Gap : layout::Pad), r.y + r.h / 2, value, small ? layout::Text9 : layout::Text11, false, c.text, Align::Left, r.w - (small ? layout::Gap : layout::Pad) - 16);
+  well(p, c, r); bool compact = r.h < layout::Button;
+  p.text(r.x + (compact ? layout::Gap : layout::Pad), r.y + r.h / 2, value, compact ? layout::Text9 : layout::Text11, false, c.text, Align::Left, r.w - (compact ? layout::Gap : layout::Pad) - 16);
   caret(p, c, r);
 }
 // Read-only readout: flat (no sunken well, which marks what can be edited), text at the

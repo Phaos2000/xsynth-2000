@@ -76,8 +76,8 @@ int main(){try{
   auto items=ds::collectEdit(doc);
   expect(items.size()==2&&!items.back().essential&&!std::memcmp(items.back().type,"ARPN",4),"names not optional");
   ds::EncodeNotes notes;auto budget=ds::encodeEdit(items,8+12+((originalArps.size()+3)&~size_t(3)),&notes);
-  table::Document small;
-  expect(ds::decodeEdit(budget.data(),budget.size(),small)&&small.arp&&ar::state::encode(*small.arp)==originalArps&&ds::encodeArpNames(small.arpNames).empty()&&notes.dropped==std::vector<std::string>{"ARPN"},"name budget displaced ARPS or didn't report omission");
+  table::Document budgetDocument;
+  expect(ds::decodeEdit(budget.data(),budget.size(),budgetDocument)&&budgetDocument.arp&&ar::state::encode(*budgetDocument.arp)==originalArps&&ds::encodeArpNames(budgetDocument.arpNames).empty()&&notes.dropped==std::vector<std::string>{"ARPN"},"name budget displaced ARPS or didn't report omission");
   for(int wrong:{1,2}){
     auto bad=bytes;const uint8_t tag[]={'A','R','P','N'};auto at=std::search(bad.begin(),bad.end(),tag,tag+4);
     expect(at!=bad.end(),"ARPN missing");
