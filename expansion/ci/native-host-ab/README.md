@@ -1,3 +1,6 @@
+# Worker boundary isolated experiment
+
+This branch compares 182d7fef against faba079b. Both revisions read back 302 parameters after a common 266-value state; both use the same worker count (0 in serial phase, 1 in helper phase). The guard only skips event-free worker span calculation when the existing worker eligibility predicate would reject it anyway. All scenes require exact PCM including fold. Timing conditions remain unchanged. A focused native plugin, ARP worker, and worker lifecycle suite runs after the comparison. References below to original production and different helper counts describe the original harness, not this experiment.
 # Windows native VST3 A/B
 
 The validation workflow builds `Xsynth2000` in Release x64 from pinned
