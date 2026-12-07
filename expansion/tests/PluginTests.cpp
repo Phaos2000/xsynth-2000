@@ -37,6 +37,77 @@ void check(bool b, const char *m) {
   if (!b)
     throw std::runtime_error(m);
 }
+// Characterize real host-visible tails without assuming a host re-queries
+// getTailSamples after automation. This diagnostic deliberately does not
+// change the advertised tail policy or the synthesizer's sound.
+static void tailHostDiagnostic(IComponent* component, IAudioProcessor* processor, double sampleRate) {
+  constexpr int block=512;
+  struct Result { int64_t last=-1; int silentBlocks=0; double peak=0; };
+  MemoryStream prior;check(component->getState(&prior)==kResultOk,"save before tail diagnostic");
+  for(int mode:{0,1,2}) {
+    auto state=xs::defaults();
+    state[xs::ArpState]=mode==2?1.:0.;
+    state[xs::ArpRate]=1.;
+    state[12]=.65; state[23]=.25; state[27]=1.;
+    auto bytes=xs::protect::encodeHost(state,{},false);
+    MemoryStream input(bytes.data(),bytes.size());
+    check(component->setState(&input)==kResultOk,"tail state restore");
+    const auto cached=processor->getTailSamples();
+    check(component->setActive(true)==kResultOk&&processor->setProcessing(true)==kResultOk,"tail activate");
+    float left[block]{},right[block]{};float* channels[]={left,right};
+    AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
+    ProcessContext clock{};clock.sampleRate=sampleRate;clock.tempo=120.;
+    clock.state=ProcessContext::kPlaying|ProcessContext::kTempoValid|ProcessContext::kProjectTimeMusicValid;
+    ProcessData data{};data.processMode=kOffline;data.symbolicSampleSize=kSample32;
+    data.numSamples=block;data.numOutputs=1;data.outputs=&bus;data.processContext=&clock;
+    int64_t elapsed=0;
+    auto render=[&](int blocks,IEventList* events=nullptr,IParameterChanges* changes=nullptr){
+      Result result;
+      for(int b=0;b<blocks;++b){
+        clock.projectTimeSamples=elapsed;clock.projectTimeMusic=double(elapsed)*120./(60.*sampleRate);
+        data.inputEvents=b==0?events:nullptr;data.inputParameterChanges=b==0?changes:nullptr;
+        bus.silenceFlags=3;
+        check(processor->process(data)==kResultOk,"tail callback");
+        bool silent=true;
+        for(int i=0;i<block;++i){
+          check(std::isfinite(left[i])&&std::isfinite(right[i]),"nonfinite tail output");
+          if(left[i]!=0.f||right[i]!=0.f){silent=false;result.last=int64_t(b)*block+i;}
+          result.peak=std::max(result.peak,std::max(std::abs(double(left[i])),std::abs(double(right[i]))));
+        }
+        check((bus.silenceFlags&3u)==(silent?3u:0u),"tail stereo silence flag mismatch");
+        result.silentBlocks+=silent;elapsed+=block;
+      }
+      return result;
+    };
+    auto idle=render(8);check(idle.last==-1&&idle.silentBlocks==8,"fresh tail fixture not silent");
+    EventList on;Event n{};n.type=Event::kNoteOnEvent;n.noteOn.pitch=60;n.noteOn.noteId=61;n.noteOn.velocity=.8f;on.addEvent(n);
+    auto held=render(32,&on);check(held.last>=0&&held.peak>1e-6,"tail fixture never sounded");
+    ParameterChanges pedal;int32 index=0;
+    if(mode==1)pedal.addParameterData(xs::hostId(xs::Sustain),index)->addPoint(0,1.,index);
+    EventList off;Event o{};o.type=Event::kNoteOffEvent;o.noteOff.pitch=60;o.noteOff.noteId=61;off.addEvent(o);
+    const auto released=render(int(std::ceil(3.*sampleRate/block)),&off,mode==1?&pedal:nullptr);
+    const auto queried=processor->getTailSamples();
+    // The direct fixture must have real post-note-off audio. Report rather
+    // than assert its exact duration: decay depends on the authored patch.
+    check(released.last>=int64_t(processor->getLatencySamples()),"tail fixture had no post-latency release");
+    if(mode==1){
+      ParameterChanges up;up.addParameterData(xs::hostId(xs::Sustain),index)->addPoint(0,0.,index);
+      const auto pedalRelease=render(int(std::ceil(3.*sampleRate/block)),nullptr,&up);
+      check(pedalRelease.last>=0,"pedal release fixture never sounded");
+      std::cout<<"TAIL pedal-up last="<<pedalRelease.last<<" silentBlocks="<<pedalRelease.silentBlocks<<'\n';
+    }
+    clock.state&=~ProcessContext::kPlaying;
+    const auto stopped=render(int(std::ceil(sampleRate/block)));
+    ParameterChanges panic;panic.addParameterData(xs::hostId(xs::AllSoundsOff),index)->addPoint(0,1.,index);
+    const auto killed=render(8,nullptr,&panic);check(killed.last==-1&&killed.silentBlocks==8,"all sounds off did not clear tail");
+    std::cout<<"TAIL mode="<<mode<<" rate="<<sampleRate<<" cached="<<cached<<" requery="<<queried
+      <<" releaseLast="<<released.last<<" releaseSilentBlocks="<<released.silentBlocks
+      <<" stopLast="<<stopped.last<<" panicLast="<<killed.last<<'\n';
+    check(processor->setProcessing(false)==kResultOk&&component->setActive(false)==kResultOk,"tail deactivate");
+  }
+  prior.seek(0,IBStream::kIBSeekSet,nullptr);
+  check(component->setState(&prior)==kResultOk,"restore after tail diagnostic");
+}
 static void clockFallbackHostTest(IComponent* component, IAudioProcessor* processor, IConnectionPoint* processorLink,
                                   IConnectionPoint* controllerLink, double sampleRate) {
   struct ClockProbe : IConnectionPoint {
@@ -1354,6 +1425,7 @@ int main(int argc, char **argv) {
     view->release();
     controller->setComponentHandler(nullptr);
     clockFallbackHostTest(component,processor,processorLink,controllerLink,setup.sampleRate);
+    tailHostDiagnostic(component,processor,setup.sampleRate);
     controllerLink->disconnect(processorLink);processorLink->disconnect(controllerLink);controllerLink->release();processorLink->release();
     controller->terminate();
     controller->release();

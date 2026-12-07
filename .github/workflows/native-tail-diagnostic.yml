@@ -1,0 +1,33 @@
+name: Native tail and silence diagnostic (Windows)
+on:
+  push:
+    branches: [validation/native-tail-diagnostic]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S expansion -B build -A x64 -DXSYNTH_BUILD_PC_ONLY_TESTS=OFF
+      - name: Build native plugin host
+        shell: pwsh
+        run: |
+          (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
+          $env:_CL_ = '/MP1'
+          cmake --build build --config Release --target xsynth_plugin_tests --parallel 2 -- /p:CL_MPCount=1 2>&1 | Tee-Object build.log
+          exit $LASTEXITCODE
+      - name: Run native host diagnostic
+        shell: pwsh
+        run: |
+          ctest --test-dir build -C Release -R '^plugin$' --no-tests=error --verbose --timeout 300 2>&1 | Tee-Object ctest.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-tail-diagnostic
+          path: |
+            build.log
+            ctest.log
