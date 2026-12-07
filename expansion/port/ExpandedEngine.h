@@ -373,6 +373,9 @@ class Engine : public LegacyEngine {
   // Invalidate constant choices on every prepare, independently of control
   // ticks. Do not reset that counter: it also clocks pitch/filter interpolation.
   uint32_t choicesGeneration=1;
+#ifdef XSYNTH_TEST_EAGER_STATIC_CHOICES
+  bool eagerStaticChoices=false;
+#endif
   void prepare() {
     if(!++choicesGeneration){choicesGeneration=1;for(auto&v:pool)v.choicesGeneration=0;for(auto&v:topologyVoices)v.choicesGeneration=0;for(auto&r:retirePool)for(auto&v:r.voices)v.choicesGeneration=0;}
 
@@ -830,7 +833,13 @@ class Engine : public LegacyEngine {
       return result;
     }();
     static constexpr uint64_t choiceMask=[] {uint64_t result=0;for(const auto&choice:choices)result|=uint64_t(1)<<(18+choice[0]);return result;}();
-    if(v.choicesGeneration!=choicesGeneration||v.control==0||v.firstSample){
+    // With no active or pending matrix destination, each previously evaluated
+    // selector sees the same input. Its hysteresis returns the same choice.
+    bool routedTick=v.control==0&&choiceInputs!=0;
+#ifdef XSYNTH_TEST_EAGER_STATIC_CHOICES
+    routedTick|=v.control==0&&eagerStaticChoices;
+#endif
+    if(v.choicesGeneration!=choicesGeneration||routedTick||v.firstSample){
       v.choicesGeneration=choicesGeneration;
       for(const auto&choice:choices){int i=choice[0];v.selection[i]=int8_t(stableChoice(n(choice[1],18+i),choice[2],v.selection[i]));}
     }else{

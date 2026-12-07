@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Behavioral expansion/compatibility and realtime allocation tests.
 #define XSYNTH_CLASSIFY_DIAGNOSTICS
+#define XSYNTH_TEST_EAGER_STATIC_CHOICES
 #include "Core.h"
 #include "HistoricalState.h"
 #include "StateExchange.h"
@@ -12,8 +13,30 @@
 #include <chrono>
 #include <memory>
 #include <iomanip>
+#include <ctime>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 namespace xs {struct DspValidationProbe {
  static void referenceClassify(Engine&e){e.forceFullClassification=true;}
+ static void referenceStaticChoices(Engine&e){e.eagerStaticChoices=true;}
+ static bool sameChoices(const Engine&a,const Engine&b){
+   for(size_t i=0;i<a.pool.size();++i){
+     const auto&x=a.pool[i];const auto&y=b.pool[i];
+     if(x.active!=y.active||x.selection!=y.selection||x.choicesGeneration!=y.choicesGeneration)return false;
+   }
+   return true;
+ }
+ static bool staticChoiceTick(const Engine&e){
+   if(e.changed||e.routeDestinations!=0)return false;
+   for(const auto&v:e.pool)if(v.active&&!v.retiring&&v.control==0&&!v.controlDestinations&&
+       !v.firstSample&&v.choicesGeneration==e.choicesGeneration&&
+       (v.group<0||v.member==0||!e.groups[v.group].noteShared))return true;
+   return false;
+ }
 };}
 std::atomic<size_t> allocations{0};
 void *operator new(size_t n) { ++allocations; if(auto p=std::malloc(n?n:1))return p;throw std::bad_alloc(); }
@@ -100,9 +123,99 @@ static void classificationBenchmark(){
  for(int k=0;k<7;++k){decltype(run(true)) old{},fast{};if(k&1){fast=run(false);old=run(true);}else{old=run(true);fast=run(false);}
   check(old.second==fast.second,"Classification benchmark changed stereo hash");std::cout<<k<<','<<std::fixed<<std::setprecision(4)<<old.first<<','<<fast.first<<','<<100*(old.first-fast.first)/old.first<<','<<old.second<<'\n';}
 }
+static std::unique_ptr<xs::Engine> staticChoiceFixture(bool reference,bool unison,bool direct,int rate){
+ using namespace xs;
+ auto e=std::make_unique<Engine>();
+ if(reference)DspValidationProbe::referenceStaticChoices(*e);
+ e->set(VoiceMode,1);e->set(Voices,1);e->set(Unison,unison?1.:0.);
+ e->set(Detune,.39);e->set(Width,.75);e->set(21,.22);e->set(12,.65);
+ if(direct){e->set(5,.07);e->set(lfoParam(1,2),.1);}
+ e->reset(rate);e->transport(123,true,0,true,true);
+ for(int i=0;i<(unison?4:16);++i)e->note(45+i,true,.35f+.035f*i,100+i);
+ return e;
+}
+
+static void staticChoiceExact(){
+ using namespace xs;
+ unsigned eligible=0;
+ for(int rate:{44100,96000})for(bool unison:{false,true}){
+   auto a=staticChoiceFixture(false,unison,false,rate),b=staticChoiceFixture(true,unison,false,rate);
+   bool sounding=false;
+   for(int frame=0;frame<3072;++frame){
+     for(auto*e:{a.get(),b.get()}){
+       if(frame==259){e->set(24,.8);e->set(XDirection,1);e->set(Curve2,1);}
+       if(frame==398){e->set(5,.09);e->set(lfoParam(1,2),.1);}
+       if(frame==591){e->set(MatrixFirst,1);option(*e,legacyDestinationId(0),23);e->set(MatrixFirst+2,.9);}
+       if(frame==709)e->set(MatrixFirst+2,.5);
+       if(frame==711)option(*e,FilterType,2);
+       if(frame==920){e->note(47,false,0,102);e->note(70,true,.53f,903);}
+       if(frame==1079)e->set(Unison,unison?0.:1.);
+       if(frame==1371){e->set(25,1);e->set(28,1);e->set(Loop2,.5);e->set(Curve1,0);}
+       if(frame==1637){e->set(MatrixFirst+2,.2);option(*e,legacyDestinationId(0),18);}
+       if(frame==1901)e->set(MatrixFirst,0);
+       if(frame==2167){e->set(5,0);e->set(lfoParam(1,2),0);e->set(Unison,unison?1.:0.);}
+       if(frame==2399)e->allOff();
+     }
+     eligible+=DspValidationProbe::staticChoiceTick(*a);
+     const float x[]{a->next(),a->outputLeft(),a->outputRight()};
+     const float y[]{b->next(),b->outputLeft(),b->outputRight()};
+     check(std::isfinite(x[1])&&std::isfinite(x[2])&&!std::memcmp(x,y,sizeof x),"Static choice tick changed audio bits");
+     check(DspValidationProbe::sameChoices(*a,*b),"Static choice tick changed stored selectors");
+     sounding|=std::abs(x[1])>1e-6f;
+   }
+   check(sounding,"Static choice fixture did not sound");
+ }
+ check(eligible>100,"Static choice fixture missed the cached tick path");
+ std::cout<<"PASS 12288 exact stereo frames and stored selectors; eligible frames "<<eligible<<'\n';
+}
+
+static double choiceProcessSeconds(){
+#ifdef _WIN32
+ FILETIME created,exited,kernel,user;
+ check(GetProcessTimes(GetCurrentProcess(),&created,&exited,&kernel,&user)!=0,"Cannot read process CPU time");
+ auto ticks=[](const FILETIME&t){return (uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;};
+ return double(ticks(kernel)+ticks(user))*1e-7;
+#else
+ const auto ticks=std::clock();
+ check(ticks!=std::clock_t(-1),"Cannot read process CPU time");
+ return double(ticks)/CLOCKS_PER_SEC;
+#endif
+}
+
+static void staticChoiceBenchmark(){
+ using namespace xs;
+ std::cout<<"case,pair,eager_process_ms,cached_process_ms,eager_wall_ms,cached_wall_ms,stereo_hash\n";
+ struct Case{const char*name;bool unison,direct;};
+ for(const auto&c:std::array<Case,3>{{{"static-16",false,false},{"direct-16",false,true},{"static-U8",true,false}}}){
+   for(int pair=0;pair<7;++pair){
+     double cpu[2]{},wall[2]{};uint64_t hash[2]{};
+     for(int order=0;order<2;++order){
+       const int cached=order^(pair&1);
+       auto e=staticChoiceFixture(!cached,c.unison,c.direct,48000);
+       for(int n=0;n<2048;++n)e->next();
+       uint64_t value=1469598103934665603ull;
+       const auto start=std::chrono::steady_clock::now();const double cpuStart=choiceProcessSeconds();
+       for(int n=0;n<32768;++n){
+         e->next();
+         for(float sample:{e->outputLeft(),e->outputRight()}){
+           uint32_t bits;std::memcpy(&bits,&sample,4);value=(value^bits)*1099511628211ull;
+         }
+       }
+       cpu[cached]=1000*(choiceProcessSeconds()-cpuStart);
+       wall[cached]=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+       hash[cached]=value;
+     }
+     check(hash[0]==hash[1],"Static choice benchmark changed the stereo hash");
+     std::cout<<c.name<<','<<pair<<','<<cpu[0]<<','<<cpu[1]<<','<<wall[0]<<','<<wall[1]<<','<<hash[0]<<'\n';
+   }
+ }
+}
 int main(int argc,char**argv) {
  try {
   if(argc>1&&std::strcmp(argv[1],"--classify-bench")==0){classificationBenchmark();return 0;}
+  staticChoiceExact();
+  if(argc>1&&std::strcmp(argv[1],"--static-choice-check")==0)return 0;
+  if(argc>1&&std::strcmp(argv[1],"--static-choice-bench")==0){staticChoiceBenchmark();return 0;}
   classificationExact();
   static_assert(sizeof(xs::Engine)<768*1024,"128 primary,128 topology-transition and16 steal members must remain below768KiB");
   auto original=xs::defaults();auto legacy=original;legacy[0]=legacy[2]=0;auto bytes=historicalState(legacy);bytes.resize(8+xs::LegacyCount*8);bytes[4]=1;bytes[2]='V';bytes[3]='3';xs::State old{};
