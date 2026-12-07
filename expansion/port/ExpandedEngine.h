@@ -710,7 +710,6 @@ class Engine : public LegacyEngine {
   // Match the voice matrix's polarities and eight-sample stepped-source ramp.
   // The workers read LFO/ARP values from this sample's frozen frame.
   bool advanceBKeytrack(Voice&v,float lfoSample){
-    if(!bKeytrackMayExist||(!filterRoute&&!XS_DUALFRAMES(v)))return false;
     auto& motion=v.dual.keytrack;
     if(!bKeytrackRouteCount&&!motion.active())return false;
     float continuous=0,stepped=0;
@@ -736,8 +735,11 @@ class Engine : public LegacyEngine {
     const float offset=v.dual.keytrack.offset;
     return offset==0?bTrackingBase:std::clamp(bTrackingBase+offset,0.f,1.f);
   }
+  bool filterBControlActive(const Voice&v)const{return filterRoute||XS_DUALFRAMES(v);}
   void control(Voice&v,float lfoSample){
-    advanceBKeytrack(v,lfoSample);
+    // Filter A alone has no B coefficient or keytrack state to advance.
+    if(!filterBControlActive(v)){controlBase(v,lfoSample);return;}
+    if(bKeytrackMayExist)advanceBKeytrack(v,lfoSample);
     controlBase(v,lfoSample);
     secondaryControl(v,bKeytrackMayExist?effectiveBKeytrack(v):bTrackingBase);
   }
@@ -767,7 +769,8 @@ class Engine : public LegacyEngine {
         bits&=bits-1;v.mod[i]+=v.modStep[i];}
     }
     // Only B needs new coefficients between ordinary ticks when its offset moves.
-    if(advanceBKeytrack(v,XS_LFO0(v)))secondaryControl(v,effectiveBKeytrack(v));
+    if(bKeytrackMayExist&&filterBControlActive(v)&&advanceBKeytrack(v,XS_LFO0(v)))
+      secondaryControl(v,effectiveBKeytrack(v));
   }
   void controlBase(Voice &v,float lfoSample) {
     XS_DISCRETE_COUNT(0,1);
