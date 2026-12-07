@@ -14,7 +14,7 @@ struct EnvironmentPath {
   EnvironmentPath(const wchar_t* k,const fs::path& p):key(k){
     auto n=GetEnvironmentVariableW(key,nullptr,0);
     if(n){previous.resize(n);previous.resize(GetEnvironmentVariableW(key,previous.data(),n));}
-    check(SetEnvironmentVariableW(key,p.c_str())!=FALSE,"set isolated host catalog path");
+    check(SetEnvironmentVariableW(key,p.empty()?nullptr:p.c_str())!=FALSE,"set isolated host catalog path");
   }
   ~EnvironmentPath(){SetEnvironmentVariableW(key,previous.empty()?nullptr:previous.c_str());}
 };
@@ -155,12 +155,12 @@ inline void run(IPluginFactory& factory,HostApplication& host,HWND parent){
 
 // Optional user-supplied collection. Check first, middle and last UI selections
 // against the actual catalog and restore their saved slot in a new component.
-inline void suppliedCatalog(IPluginFactory& factory,HostApplication& host,HWND parent,const fs::path& pack){
+inline void suppliedCatalog(IPluginFactory& factory,HostApplication& host,HWND parent,const fs::path& pack,bool bundled){
   lib::Catalog catalog;
   check(catalog.scan(pack,{})&&!catalog.entries.empty(),"read supplied pattern catalog");
   const auto temp=fs::current_path()/("arp-browser-scan-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
   check(!fs::exists(temp),"isolated read-only catalog user path");
-  EnvironmentPath factoryEnv(L"XSYNTH_ARP_FACTORY_FILE",fs::absolute(pack)),userEnv(L"XSYNTH_ARP_USER_DIR",temp);
+  EnvironmentPath factoryEnv(L"XSYNTH_ARP_FACTORY_FILE",bundled?fs::path{}:fs::absolute(pack)),userEnv(L"XSYNTH_ARP_USER_DIR",temp);
   xs::table::Document doc;xs::arp::Patch patch;patch.keepSettings=true;doc.arp=std::make_shared<const xs::arp::Patch>(patch);
   auto state=xs::defaults();state[xs::ArpState]=.5;state[xs::ArpRate]=1.;state[27]=1.;
   std::vector<uint8_t> bytes=xs::protect::encodeHost(state,doc,false);
@@ -185,13 +185,18 @@ inline void suppliedCatalog(IPluginFactory& factory,HostApplication& host,HWND p
     }
     Session fresh(factory,host,parent,bytes);verify(fresh.saved(),target);
   }
-  std::cout<<"PASS supplied catalog entries="<<count<<", native first/middle/last slot bytes and fresh recall\n";
+  std::cout<<(bundled?"PASS bundle-relative catalog entries=":"PASS supplied catalog entries=")<<count<<", native first/middle/last slot bytes and fresh recall\n";
 }
-inline void focused(IPluginFactory& factory,HostApplication& host,const char* supplied){
+inline void focused(IPluginFactory& factory,HostApplication& host,const fs::path& module,const char* supplied){
   auto parent=CreateWindowW(L"STATIC",L"ARP host",WS_POPUP,0,0,1000,600,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
   check(parent!=nullptr,"create isolated ARP host HWND");
   run(factory,host,parent);
-  if(supplied)suppliedCatalog(factory,host,parent,fs::path(supplied));
+  if(supplied){
+    const auto installed=fs::absolute(module).parent_path().parent_path()/"Resources"/"Arp"/"factory.json";
+    std::error_code ec;
+    const bool bundled=fs::equivalent(installed,fs::absolute(supplied),ec);
+    suppliedCatalog(factory,host,parent,fs::path(supplied),bundled);
+  }
   DestroyWindow(parent);
 }
 }

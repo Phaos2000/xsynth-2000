@@ -705,7 +705,7 @@ int main(int argc, char **argv) {
     check(factory->getFactoryInfo(&factoryInfo)==kResultOk && std::strcmp(factoryInfo.vendor,"Phaos")==0,"Phaos vendor identity");
     HostApplication host;
     if(arpBrowserOnly){
-      arp_browser_host::focused(*factory,host,argc==4?argv[3]:nullptr);
+      arp_browser_host::focused(*factory,host,argv[1],argc==4?argv[3]:nullptr);
       factory->release();
       auto exitDll=reinterpret_cast<bool (*)()>(GetProcAddress(dll,"ExitDll"));
       if(exitDll)exitDll();
