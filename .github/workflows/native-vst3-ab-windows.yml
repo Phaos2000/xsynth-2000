@@ -1,0 +1,112 @@
+name: Native VST3 A/B (Windows, MSVC)
+on:
+  # A new workflow can run on the validation branch without adding it to main.
+  push:
+    branches: [validation/xsynth-combined-audit]
+    paths:
+      - '.github/workflows/native-vst3-ab-windows.yml'
+      - 'expansion/ci/native-host-ab/**'
+  workflow_dispatch:
+    inputs:
+      one_helper:
+        type: boolean
+        description: Also run a separate comparison with one candidate helper
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  BASELINE_SHA: a4d9301eef067a014e1c955245cd5426b0217453
+  CANDIDATE_SHA: 182d7fefc4e3b004be4815fd6d689381020cdeb5
+  _CL_: /MP1
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/validation/xsynth-combined-audit'
+    # Use one runner for both complete DLLs and both benchmark modes.
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: validation
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE_SHA }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+          persist-credentials: false
+      - name: Verify source identities and record runner
+        run: |
+          New-Item -ItemType Directory -Path evidence | Out-Null
+          $baseline = git -C baseline rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $baseline -ne $env:BASELINE_SHA) { throw 'Baseline revision mismatch' }
+          $candidate = git -C candidate rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $candidate -ne $env:CANDIDATE_SHA) { throw 'Candidate revision mismatch' }
+          $validation = git -C validation rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $validation -ne $env:GITHUB_SHA) { throw 'Validation harness revision mismatch' }
+          @(
+            "baseline=$baseline"
+            "candidate=$candidate"
+            "validation=$validation"
+            "image=$env:ImageOS $env:ImageVersion"
+            "runner=$env:RUNNER_OS $env:RUNNER_ARCH"
+            "processor=$env:PROCESSOR_IDENTIFIER"
+            "logical_processors=$env:NUMBER_OF_PROCESSORS"
+            'configuration=Release x64 MSVC /MP1; sequential BelowNormal builds, CMake --parallel 2'
+          ) | Set-Content evidence/identity.txt
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List | Out-String | Add-Content evidence/identity.txt
+          cmake --version | Add-Content evidence/identity.txt
+          Copy-Item validation/expansion/ci/native-host-ab/README.md evidence/method.md
+      - name: Configure and build the production and candidate DLLs sequentially
+        run: |
+          (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
+          foreach ($ref in @('baseline', 'candidate')) {
+            $build = "build-$ref"
+            cmake -S "$ref/expansion" -B $build -A x64 -DXSYNTH_BUILD_PC_ONLY_TESTS=OFF -DSMTG_RUN_VST_VALIDATOR=OFF 2>&1 | Tee-Object "evidence/$ref-configure.log"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build $build --config Release --target Xsynth2000 --parallel 2 -- /p:CL_MPCount=1 2>&1 | Tee-Object "evidence/$ref-build.log"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $modules = @(Get-ChildItem $build -Recurse -File -Filter '*.vst3' | Where-Object { $_.Directory.Name -eq 'x86_64-win' })
+            if ($modules.Count -ne 1) { throw "Expected one x64 $ref VST3 module, found $($modules.Count)" }
+            $dll = $modules[0].FullName
+            "$($ref.ToUpperInvariant())_DLL=$dll" | Add-Content $env:GITHUB_ENV
+            "$ref runner DLL=$dll" | Add-Content evidence/identity.txt
+            "$ref DLL SHA256=$((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash)" | Add-Content evidence/identity.txt
+            Select-String -Path "$build/CMakeCache.txt" -Pattern '^XSYNTH_WORKER_THREADS:' | Add-Content evidence/identity.txt
+          }
+      - name: Build the benchmark host
+        id: host
+        run: |
+          (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
+          $candidateSource = (Resolve-Path candidate).Path
+          cmake -S validation/expansion/ci/native-host-ab -B build-host -A x64 "-DXSYNTH_CANDIDATE_SOURCE=$candidateSource" 2>&1 | Tee-Object evidence/host-configure.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-host --config Release --target xsynth_native_host_ab --parallel 2 -- /p:CL_MPCount=1 2>&1 | Tee-Object evidence/host-build.log
+          exit $LASTEXITCODE
+      - name: Compare native serial callbacks
+        run: |
+          $env:XSYNTH_WORKERS = '0'
+          & ./build-host/Release/xsynth_native_host_ab.exe $env:BASELINE_DLL $env:CANDIDATE_DLL evidence/serial 0 2>&1 | Tee-Object evidence/serial.log
+          exit $LASTEXITCODE
+      - name: Compare candidate with one helper
+        if: ${{ !cancelled() && steps.host.outcome == 'success' && (github.event_name == 'push' || inputs.one_helper) }}
+        run: |
+          $env:XSYNTH_WORKERS = '1'
+          & ./build-host/Release/xsynth_native_host_ab.exe $env:BASELINE_DLL $env:CANDIDATE_DLL evidence/candidate-one-helper 1 2>&1 | Tee-Object evidence/candidate-one-helper.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xsynth-native-vst3-ab-msvc-x64
+          path: evidence/
+          if-no-files-found: warn
