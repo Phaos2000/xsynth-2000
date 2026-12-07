@@ -260,7 +260,7 @@ inline void rotate(std::vector<Complex>&X,int M,int H,double d){for(int k=1;k<=H
 
 // Recording -> wavetable. Throws std::runtime_error with a user-facing reason.
 inline Resynthesized resynthesize(const std::vector<float>&x,double rate,const ResynthOptions&o,const ResynthControl&control={}){
-  if(o.adaptive){ResynthOptions dense=o;dense.adaptive=false;dense.frames=256;auto r=resynthesize(x,rate,dense,control);
+  if(o.adaptive){ResynthOptions dense=o;dense.adaptive=false;dense.frames=analyze::MaxFrames;auto r=resynthesize(x,rate,dense,control);
     auto keep=adaptFrames(r,o.frames,o.toleranceDb);std::vector<int>still;
     for(int f:r.interpolated){auto i=std::find(keep.begin(),keep.end(),f);if(i!=keep.end())still.push_back(int(i-keep.begin()));}r.interpolated=std::move(still);return r;}
   using namespace resynth;
