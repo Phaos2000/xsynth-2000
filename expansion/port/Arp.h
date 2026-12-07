@@ -458,7 +458,6 @@ class Engine {
   // voice ID for unavailable or simultaneously colliding IDs. This avoids the
   // synth's -1 wildcard from releasing another channel's same-pitch voice.
   int32_t voiceId(const Input &k){
-    for(int i=0;i<keyCount;++i)if(keys[i].pitch==k.pitch&&keys[i].channel==k.channel&&keys[i].hostId==k.noteId)return keys[i].voiceId;
     auto used=[&](int32_t id){for(int i=0;i<keyCount;++i)if(keys[i].pitch==k.pitch&&keys[i].voiceId==id)return true;return false;};
     if(k.noteId>=0&&!used(k.noteId))return k.noteId;
     for(;;){
@@ -471,22 +470,28 @@ class Engine {
     if(k.pitch>=128)return;
     const bool firstPhysical=nPhysical==0;
     if(k.down){
+      // An explicit duplicate ID is a retrigger, not an extra unmatched voice.
+      // Anonymous MIDI note-ons are distinct and pair FIFO with later offs.
+      if(k.noteId>=0)for(int i=0;i<keyCount;++i)if(keys[i].pitch==k.pitch&&keys[i].channel==k.channel&&keys[i].hostId==k.noteId){
+        if(settings.state==State::Off)directOff(keys[i],off);
+        for(int j=i+1;j<keyCount;++j)keys[j-1]=keys[j];
+        --keyCount;break;
+      }
       if(keyCount==MaxPhysicalKeys){++droppedEvents;return;} // never pass an untrackable note
       auto &key=keys[keyCount];key={k.pitch,k.channel,k.noteId,voiceId(k),k.velocity,serial++,false};++keyCount;
       if(!physical[k.pitch])++nPhysical;
       physical[k.pitch]=1;physVel[k.pitch]=k.velocity;physOrder[k.pitch]=key.order;
       if(settings.state==State::Off)directOn(key,off);
     }else{
-      bool matched=false;
-      for(int i=0;i<keyCount;){
-        auto &key=keys[i];
-        if(key.pitch==k.pitch&&key.channel==k.channel&&(k.noteId<0||key.hostId==k.noteId)){
-          if(settings.state==State::Off)directOff(key,off);matched=true;
-          for(int j=i+1;j<keyCount;++j)keys[j-1]=keys[j];
-          --keyCount;
-        }else ++i;
+      int matched=-1;
+      for(int i=0;i<keyCount;++i){const auto&key=keys[i];if(key.pitch!=k.pitch||key.channel!=k.channel)continue;
+        if(k.noteId>=0){if(key.hostId==k.noteId){matched=i;break;}}
+        else if(matched<0||key.hostId<0){matched=i;if(key.hostId<0)break;} // oldest anonymous, or oldest known ID if the host omitted the release ID
       }
-      if(!matched)return; // stale/mismatched release cannot kill another channel or identity
+      if(matched<0)return; // stale/mismatched release cannot kill another channel or identity
+      if(settings.state==State::Off)directOff(keys[matched],off);
+      for(int j=matched+1;j<keyCount;++j)keys[j-1]=keys[j];
+      --keyCount;
       bool remains=false;
       for(int i=keyCount-1;i>=0;--i)if(keys[i].pitch==k.pitch){physVel[k.pitch]=keys[i].vel;physOrder[k.pitch]=keys[i].order;remains=true;break;}
       if(!remains&&physical[k.pitch]){physical[k.pitch]=0;--nPhysical;}

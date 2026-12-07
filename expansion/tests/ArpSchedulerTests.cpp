@@ -153,6 +153,19 @@ static void noteIdentity(){
     h.run(ar::State::Off,false,&au);check(h.gates(60)==1,"release crossed MIDI channels");
     h.run(ar::State::Off,false,&bu);check(h.gates(60)==0,"channel-distinct identities not released");
   }
+  for(bool pedal:{false,true}){ // Two anonymous note-ons pair with two note-offs in FIFO order.
+    PedalHost h;auto down=key(true,-1,5),up=key(false,-1,5);
+    h.run(ar::State::On,pedal,&down);h.run(ar::State::On,pedal,&down);h.run(ar::State::Off,pedal);
+    check(h.gates(60)==2,"anonymous overlapping note-ons lost a voice");
+    h.run(ar::State::Off,pedal,&up);check(h.gates(60)==(pedal?2:1),"anonymous release did not pair FIFO");
+    h.run(ar::State::Off,pedal,&up);h.run(ar::State::Off,false);check(h.gates(60)==0,"anonymous pair did not fully release");
+  }
+  for(auto mode:{ar::State::Off,ar::State::On}){ // Duplicate explicit IDs are retriggers, not extra physical keys.
+    PedalHost h;auto down=key(true,90,5),up=key(false,90,5);
+    h.run(mode,false,&down);h.run(mode,false,&down);h.run(ar::State::Off,false);
+    check(h.gates(60)==1,"duplicate positive ID created a double gate");
+    h.run(ar::State::Off,false,&up);check(h.gates(60)==0,"duplicate positive-ID retrigger left gate");
+  }
   { // Original legacy/mono engine is pitch-based; releasing one ID must keep the other pitch playing.
     PedalHost h(false);auto a=key(true,7),b=key(true,8),au=key(false,7),bu=key(false,8);
     check(h.synth->usingLegacy(),"legacy fixture did not use legacy engine");
