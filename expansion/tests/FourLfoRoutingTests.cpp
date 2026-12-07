@@ -1,9 +1,43 @@
 // GPL-2.0-or-later. Direct-depth isolation and all twelve matrix lanes.
+#define XSYNTH_TEST_EAGER_LFO_ROUTES
 #include "Core.h"
+#include <cstring>
+#include <memory>
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
+// Former flat slot scan, retained only in the differential and timed reference.
+namespace xs {
+int Engine::eagerLfoModulation(int index,float&rate,float&phase,float&polarity) const {
+  bool targeted=false;
+  for(int r=0;r<lfoRouteCount;++r)targeted|=lfoTargetIndex(eagerLfoRoutes[r].destination)==index;
+  int count=0;
+  if(targeted)for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active&&!v.retiring){
+    const auto&note=v.group>=0&&groups[v.group].noteShared?pool[v.group*groupSize]:v;
+    for(int r=0;r<lfoRouteCount;++r){
+      const auto&route=eagerLfoRoutes[r];
+      if(lfoTargetIndex(route.destination)!=index)continue;
+      const float value=routeSource(note,route.source)*route.amount;
+      const int parameter=lfoTargetBase(route.destination);
+      (parameter==10?rate:parameter==26?phase:polarity)+=value;
+    }
+    ++count;
+  }
+  return count;
+}
+}
 namespace xs {struct FourProbe {
+ static void eager(Engine&e){e.useEagerLfoRoutes=true;}
+ static int globalRouteCount(const Engine&e){return e.lfoRouteCount;}
+ static bool sameSums(const Engine&e){
+   for(int lfo=1;lfo<4;++lfo){
+     std::array<float,3> actual{},reference{};
+     const int count=e.extraLfoModulation(lfo,actual[0],actual[1],actual[2]);
+     const int expected=e.eagerLfoModulation(lfo,reference[0],reference[1],reference[2]);
+     if(count!=expected||std::memcmp(actual.data(),reference.data(),sizeof actual)!=0)return false;
+   }
+   return true;
+ }
  static auto&voice(Engine&e){return e.pool[0];}
  static auto values(Engine&e){return e.lfoValues;}
  static auto&groups(Engine&e){return e.groups;}
@@ -21,8 +55,112 @@ namespace xs {struct FourProbe {
 };}
 void check(bool value,const char*text){if(!value)throw std::runtime_error(text);}
 double timed(xs::Engine&e,int samples){auto begin=std::chrono::steady_clock::now();for(int n=0;n<samples;++n)e.next();return std::chrono::duration<double,std::nano>(std::chrono::steady_clock::now()-begin).count()/samples;}
+namespace {
+void setLfoRoutes(xs::Engine&e,int slots,bool split,int revision){
+  using namespace xs;
+  constexpr double amounts[]{.873212,.50001,.109847,.99999,.499998,.674993,.281739,.904023,.386214,.75,.1,.500003};
+  constexpr int parameters[]{10,26,27};
+  for(int slot=0;slot<MatrixSlots;++slot){
+    if(slot>=slots){e.set(matrixId(slot,2),.5);continue;}
+    const int source=1+(slot+4*revision)%15;
+    writeSource([&](int id,double value){e.set(id,value);},slot,source);
+    const int base=parameters[(slot/3+revision)%3];
+    if(slot<6)e.set(ExpandedDestinationFirst+slot,(base+1.)/EstablishedDestinationCount);
+    else e.set(matrixId(slot,1),base/41.);
+    const int target=1+((split?slot:0)+revision)%3;
+    e.set(LfoTargetFirst+slot,target/3.);
+    e.set(matrixId(slot,2),amounts[slot]);
+  }
+}
+
+std::unique_ptr<xs::Engine> lfoFixture(bool eager,bool unison,int slots,bool split){
+  using namespace xs;
+  auto e=std::make_unique<Engine>();
+  if(eager)FourProbe::eager(*e);
+  e->set(VoiceMode,1);e->set(Voices,1);e->set(Unison,unison?1.:0.);
+  e->set(Detune,.43);e->set(Width,.67);e->set(21,.16);
+  for(int l=0;l<4;++l){
+    e->set(lfoParam(l,0),.4+.1*l);
+    e->set(lfoParam(l,1),.025*(l+1));
+    e->set(lfoParam(l,2),.016*(4-l));
+  }
+  setLfoRoutes(*e,slots,split,0);
+  e->reset(48000);
+  e->transport(119,true,0,true,true);
+  return e;
+}
+
+void chord(xs::Engine&e,bool unison){
+  for(int n=0;n<(unison?4:16);++n)e.note(40+n,true,.35f+.031f*n,101+n);
+}
+
+void lfoRouteDifferential(){
+  using namespace xs;
+  for(bool unison:{false,true}){
+    auto current=lfoFixture(false,unison,MatrixSlots,true);
+    auto eager=lfoFixture(true,unison,MatrixSlots,true);
+    bool sounding=false;
+    for(int frame=0;frame<3072;++frame){
+      for(auto*e:{current.get(),eager.get()}){
+        if(frame==64)chord(*e,unison);
+        if(frame==257)setLfoRoutes(*e,MatrixSlots,false,1);
+        if(frame==542)setLfoRoutes(*e,MatrixSlots,true,2);
+        if(frame==777){e->note(42,false,0,103);e->note(67,true,.83f,901);}
+        if(frame==1001)setLfoRoutes(*e,1,true,3);
+        if(frame==1299)setLfoRoutes(*e,0,true,0);
+        if(frame==1541)setLfoRoutes(*e,MatrixSlots,true,1);
+        if(frame==1984)e->allOff();
+        if(frame%97==0){
+          e->set(31,(frame%997)/997.);e->set(Pressure,(frame%631)/631.);
+          e->setArpMods(float(frame%113)/57.f-1,float(frame%79)/40.f-1);
+        }
+      }
+      const float a[]{current->next(),current->outputLeft(),current->outputRight()};
+      const float b[]{eager->next(),eager->outputLeft(),eager->outputRight()};
+      const auto av=FourProbe::values(*current),bv=FourProbe::values(*eager);
+      check(std::isfinite(a[1])&&std::isfinite(a[2])&&!std::memcmp(a,b,sizeof a)&&!std::memcmp(av.data(),bv.data(),sizeof av),
+            "LFO target edit changed audio or LFO bits");
+      sounding|=std::abs(a[1])>1e-6f;
+      check(FourProbe::sameSums(*current),"LFO target accumulator or voice count differs from flat slot scan");
+      const int expected=frame<1001?MatrixSlots:frame<1299?1:frame<1541?0:MatrixSlots;
+      check(FourProbe::globalRouteCount(*current)==expected,"LFO target fixture route count");
+    }
+    check(sounding,"LFO target fixture emitted no audio");
+  }
+  std::cout<<"PASS exact LFO target sums, voice counts, four LFO outputs and stereo for 6144 frames\n";
+}
+
+int lfoRouteBenchmark(){
+  struct Workload {const char*name;int slots;bool split,unison;};
+  constexpr Workload cases[]={{"unrouted-16",0,false,false},{"one-route-16",1,false,false},
+    {"12-one-target-16",12,false,false},{"12-split-16",12,true,false},{"12-split-U8",12,true,true}};
+  constexpr int runs=7,frames=16384;
+  std::cout<<"workload,eager_ns_per_frame,indexed_ns_per_frame,indexed_delta_percent\n";
+  for(const auto&work:cases){
+    std::array<double,runs> old{},now{};
+    for(int trial=0;trial<runs;++trial){
+      std::array<float,2> last{};
+      for(int order=0;order<2;++order){
+        const bool eager=(order^(trial&1))==0;
+        auto e=lfoFixture(eager,work.unison,work.slots,work.split);
+        chord(*e,work.unison);
+        for(int k=0;k<1024;++k)e->next();
+        (eager?old:now)[trial]=timed(*e,frames);
+        last[eager]=e->outputLeft();
+      }
+      check(!std::memcmp(&last[0],&last[1],sizeof(float)),"timed LFO renders ended on different samples");
+    }
+    std::sort(old.begin(),old.end());std::sort(now.begin(),now.end());
+    std::cout<<work.name<<','<<old[runs/2]<<','<<now[runs/2]<<','<<100*(now[runs/2]/old[runs/2]-1)<<'\n';
+  }
+  return 0;
+}
+}
 int cpu(){using namespace xs;std::cout<<"workload,baseline_min,baseline_median,baseline_max,modifier_min,modifier_median,modifier_max,median_delta_percent\n";for(int work=0;work<3;++work){std::array<double,9>base{},modifier{};for(int trial=0;trial<9;++trial)for(int order=0;order<2;++order){int which=order^(trial&1),target=which?LfoModifierDestinationFirst+2:26;Engine e;e.reset(48000);e.set(VoiceMode,1);e.set(Unison,work==2?1.:0.);e.set(Detune,.5);e.set(21,.1);e.set(matrixId(0),1);e.set(matrixId(0,2),.75);if(target<HistoricalDestinationCount)e.set(matrixId(0,1),target/41.);else{std::array<uint8_t,MatrixSlots>targets{};targets[0]=uint8_t(target);e.setMatrixTargets(targets);}e.transport(120,true,0,true,true);for(int note=0;note<(work==1?4:1);++note)e.note(48+note*5,true);for(int n=0;n<4096;++n)e.next();double value=timed(e,180000);(which?modifier:base)[trial]=value;}std::sort(base.begin(),base.end());std::sort(modifier.begin(),modifier.end());std::cout<<(work==0?"one-note":work==1?"four-note-chord":"U8")<<','<<base.front()<<','<<base[4]<<','<<base.back()<<','<<modifier.front()<<','<<modifier[4]<<','<<modifier.back()<<','<<(modifier[4]/base[4]-1)*100<<'\n';}return 0;}
 int main(int argc,char**argv){if(argc>1&&std::string(argv[1])=="--cpu")return cpu();try{using namespace xs;
+ lfoRouteDifferential();
+ if(argc>1&&std::string(argv[1])=="--lfo-target-check")return 0;
+ if(argc>1&&std::string(argv[1])=="--lfo-target-cpu")return lfoRouteBenchmark();
  for(int slot=0;slot<12;++slot)for(int destination=0;destination<HistoricalDestinationCount;++destination){Engine e;e.set(VoiceMode,1);e.set(matrixId(slot),1);e.set(matrixId(slot,2),.6);if(destination>=46)e.set(SustainRouteFirst+slot,(destination-45)/2.);else if(destination>=44)e.set(BFilterRouteFirst+slot,(destination-43)/2.);else if(destination>=42)e.set(PositionRouteFirst+slot,(destination-41)/2.);else if(slot<6){if(destination==41)e.set(DetuneRouteFirst+slot,1);else e.set(ExpandedDestinationFirst+slot,(destination+1)/41.);}else e.set(matrixId(slot,1),destination/41.);int expected=destination==42?1:destination==43?4:destination;check(FourProbe::destination(e)==expected,"Destination inaccessible on matrix lane");e.note(60,true);for(int n=0;n<256;++n)check(std::isfinite(e.next()),"Destination render nonfinite");}
  // Reasserting an already-set lower-priority selector must invalidate a
  // cached shape/position override, even when its own normalized value is unchanged.

@@ -153,7 +153,18 @@ class Engine : public LegacyEngine {
   struct Route {int source=0,destination=0;float amount=0;};
   std::array<Route,12> activeRoutes{};
   // Routes to LFO2..4 Rate/Phase/Polarity: global targets, averaged over sounding notes.
-  std::array<Route,12> lfoRoutes{};int lfoRouteCount=0;
+  struct LfoTargetRoutes {
+    struct Entry {float amount;uint8_t source,parameter;};
+    std::array<Entry,MatrixSlots> route{};
+    int count=0;
+  };
+  std::array<LfoTargetRoutes,3> lfoTargets{};
+  int lfoRouteCount=0;
+#ifdef XSYNTH_TEST_EAGER_LFO_ROUTES
+  std::array<Route,MatrixSlots> eagerLfoRoutes{};
+  bool useEagerLfoRoutes=false;
+  int eagerLfoModulation(int index,float&rate,float&phase,float&polarity)const;
+#endif
   int routeCount=0;
   uint64_t routeDestinations=0;
   std::array<uint8_t,MatrixSlots> matrixTargets{};
@@ -435,13 +446,22 @@ class Engine : public LegacyEngine {
     loopKind=discrete(Loop2,state[Loop2]);lfoKind=discrete(26,state[26]);randomKind=discrete(LfoRandom,state[LfoRandom]);phaseKind=discrete(LfoPhase,state[LfoPhase]);
     if(routesDirty) {
       routeCount=0;routeDestinations=0;lfoRateRouted=false;lfoRouteCount=0;
+      for(auto&target:lfoTargets)target.count=0;
       for(int i=0;i<MatrixSlots;++i) {
         int id=matrixId(i),source=effectiveSource(state,i);
         float amount=float(state[id+2]*2-1);
         if(source && amount!=0) {
           int destination=effectiveRouteDestination(routeDestination(state,i),matrixTargets[i]);
           if(arpDestination(destination))continue; // global ARP scheduling, not a voice or LFO route
-          if(lfoGlobalDestination(destination)){lfoRoutes[lfoRouteCount++]={source,destination,amount};continue;}
+          if(lfoGlobalDestination(destination)){
+            auto&target=lfoTargets[lfoTargetIndex(destination)-1];
+            target.route[target.count++]={amount,uint8_t(source),uint8_t(lfoTargetBase(destination))};
+#ifdef XSYNTH_TEST_EAGER_LFO_ROUTES
+            eagerLfoRoutes[lfoRouteCount]={source,destination,amount};
+#endif
+            ++lfoRouteCount;
+            continue;
+          }
           destination=renderDestination(state,destination);
           activeRoutes[routeCount++]={source,destination,amount};
           routeDestinations|=uint64_t(1)<<destination;
@@ -510,6 +530,22 @@ class Engine : public LegacyEngine {
       case 6:return float(state[31]);case 7:return float(state[Pressure]);case 8:return float(state[30]*2-1);case 9:return v.random;case 10:return 1;
       default:return source>=11&&source<=15?lfoValues[source-10]:0;}
   }
+  int extraLfoModulation(int index,float&rate,float&phase,float&polarity)const{
+    const auto&target=lfoTargets[index-1];
+    if(!target.count)return 0;
+    int count=0;
+    // Voice order and the original matrix-slot order within this LFO both matter.
+    for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active&&!v.retiring){
+      const auto&note=v.group>=0&&groups[v.group].noteShared?pool[v.group*groupSize]:v;
+      for(int r=0;r<target.count;++r){
+        const auto&route=target.route[r];
+        const float value=routeSource(note,route.source)*route.amount;
+        (route.parameter==10?rate:route.parameter==26?phase:polarity)+=value;
+      }
+      ++count;
+    }
+    return count;
+  }
  float lfo(int index=0) {
  auto &runtime=extraLfos[index?index-1:0];
  auto &randomSeed=index?runtime.seed:firstLfoSeed;
@@ -546,12 +582,12 @@ class Engine : public LegacyEngine {
         lfoFeedbackMayExist=pendingFeedback;
       }
     }
-    if(index){rateMod=phaseMod=polarityMod=0;count=0;
-      bool targeted=false;for(int r=0;r<lfoRouteCount;++r)targeted|=lfoTargetIndex(lfoRoutes[r].destination)==index;
-      if(targeted)for(int i=0;i<renderEnd();++i)if(auto&v=pool[i];v.active&&!v.retiring){const auto&note=v.group>=0&&groups[v.group].noteShared?pool[v.group*groupSize]:v;
-        for(int r=0;r<lfoRouteCount;++r){const auto&route=lfoRoutes[r];if(lfoTargetIndex(route.destination)!=index)continue;
-          float value=routeSource(note,route.source)*route.amount;int base=lfoTargetBase(route.destination);(base==10?rateMod:base==26?phaseMod:polarityMod)+=value;}
-        ++count;}
+    if(index){
+#ifdef XSYNTH_TEST_EAGER_LFO_ROUTES
+      if(useEagerLfoRoutes)count=eagerLfoModulation(index,rateMod,phaseMod,polarityMod);
+      else
+#endif
+      count=extraLfoModulation(index,rateMod,phaseMod,polarityMod);
       if(count){rateMod=std::clamp(rateMod/count,-4.f,4.f)*count;phaseMod=std::clamp(phaseMod/count,-4.f,4.f)*count;polarityMod=std::clamp(polarityMod/count,-4.f,4.f)*count;}
     }
     if(count){rateMod/=count;phaseMod/=count;polarityMod/=count;}
