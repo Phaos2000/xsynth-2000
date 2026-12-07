@@ -129,10 +129,13 @@ if(XCODE AND SMTG_ENABLE_AUV2_BUILDS)
         # Allow packaging clients to build a relocatable AU without modifying
         # the developer's registered components.
         if(SMTG_AUV2_EMBED_WITHOUT_INSTALL)
+            get_target_property(plugin_package ${ARG_VST3_PLUGIN_TARGET} SMTG_PLUGIN_PACKAGE_PATH)
+            get_target_property(plugin_name ${ARG_VST3_PLUGIN_TARGET} OUTPUT_NAME)
             set(embedded "${outputdir}/${ARG_BUNDLE_NAME}.component/Contents/Resources/plugin.vst3")
             add_custom_command(TARGET ${target} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E rm -rf "${embedded}"
-                COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:${ARG_VST3_PLUGIN_TARGET}>" "${embedded}"
+                COMMAND /usr/bin/ditto "${plugin_package}" "${embedded}"
+                COMMAND ${CMAKE_COMMAND} -E compare_files "${plugin_package}/Contents/MacOS/${plugin_name}" "${embedded}/Contents/MacOS/${plugin_name}"
                 VERBATIM)
             return()
         endif()

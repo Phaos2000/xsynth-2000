@@ -58,9 +58,10 @@ if(XSYNTH_PLUGIN)
   if(APPLE)
     smtg_target_set_bundle(Xsynth2000 BUNDLE_IDENTIFIER org.phaos.xsynth2000.vst3 COMPANY_NAME Phaos)
   endif()
+  get_target_property(product_package Xsynth2000 SMTG_PLUGIN_PACKAGE_PATH)
   add_custom_command(TARGET Xsynth2000 POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/factory"
-            "$<TARGET_FILE_DIR:Xsynth2000>/../Resources/Factory" VERBATIM)
+            "${product_package}/Contents/Resources/Factory" VERBATIM)
   option(XSYNTH_AU "Build the macOS AUv2 instrument" OFF)
   if(XSYNTH_AU)
     if(NOT APPLE OR NOT XCODE)
