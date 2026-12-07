@@ -1,3 +1,6 @@
+# Serial dispatcher isolated experiment
+
+Both DLLs read back 302 parameters. Both run serial first and with one helper second. The candidate isolates the large parallel render job from the serial dispatcher; a rejected job returns without changing engine state. Every scene requires bit-identical PCM including fold. The focused native worker, host and lifecycle regressions run after the unchanged benchmark. References below to the production baseline and unequal helper counts describe the original harness rather than this experiment.
 # Windows native VST3 A/B
 
 The validation workflow builds `Xsynth2000` in Release x64 from pinned
