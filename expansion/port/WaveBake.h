@@ -141,6 +141,7 @@ inline Baked bakeFrozen(const State&patch,const Document&users,const BakeOptions
     if(control.progress)control.progress->store(float(f)/float(F),std::memory_order_relaxed);
     auto held=start();size_t at=size_t((o.start+(f+.5)*span)*rate);
     for(size_t i=0;i<at;++i){if((i&16383)==0&&control.cancel&&control.cancel->load(std::memory_order_relaxed))throw std::runtime_error("Cancelled");
+      if(o.automate&&(i&15)==0)o.automate(*held,double(i)/rate); // MORPH SWEEP: the frame's morph state is in place when the frame freezes
       held->next();peak=std::max(peak,double(std::abs(.5f*(held->outputLeft()+held->outputRight()))));}
     bake::setFreeze(*held,true);bake::attach(*held,tap,o.capture!=CapturePoint::Output);
     std::vector<float>x(settle+take);for(auto&v:x){tap={};held->next();v=bake::capture(*held,o.capture,&tap);peak=std::max(peak,double(std::abs(v)));}

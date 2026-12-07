@@ -1,0 +1,63 @@
+# Keyframe panels and bell source for the USER tables baked by tablebake.
+# One voice, no unison, instant attack, so each panel is a clean repeating cycle at C3.
+@ AURORA KEY A | pad | src | pad | 92
+VCO1 Wave = saw up
+VCO2 Wave = tri
+Mixer Balance = 40%
+EG1 Attack = 1.0 ms
+EG1 Sustain = 100%
+VCF Cutoff = 450 Hz
+VCF Resonance = 10%
+
+@ AURORA KEY B | pad | src | pad | 92
+VCO1 Wave = saw up
+VCO2 Wave = tri
+Mixer Balance = 40%
+EG1 Attack = 1.0 ms
+EG1 Sustain = 100%
+VCF Cutoff = 3 kHz
+VCF Resonance = 15%
+
+@ AURORA KEY C | pad | src | pad | 92
+VCO1 Wave = saw up
+VCO2 Wave = tri
+Mixer Balance = 40%
+EG1 Attack = 1.0 ms
+EG1 Sustain = 100%
+VCF Cutoff = 3 kHz
+VCF Resonance = 15%
+XMOD Mode = PM
+XMOD Direction = 2 > 1
+XMOD Depth = 0.12
+
+@ AURORA KEY D | pad | src | pad | 92
+VCO1 Wave = saw up
+VCO2 Wave = tri
+Mixer Balance = 40%
+EG1 Attack = 1.0 ms
+EG1 Sustain = 100%
+VCF Cutoff = 3 kHz
+VCF Resonance = 15%
+XMOD Mode = PM
+XMOD Direction = 2 > 1
+XMOD Depth = 0.12
+Dist Mode = SINE FOLD
+Dist Drive = 20%
+
+@ NEBULA BELL SOURCE | bell | src | bell | 120
+VCO1 Wave = sine
+VCO2 Wave = sine
+VCO2 Pitch = +24.0 st
+XMOD Mode = PM
+XMOD Direction = 2 > 1
+XMOD Depth = 0.05
+Mixer Balance = 0%
+EG1 Attack = 1.0 ms
+EG1 Sustain = 100%
+VCF Cutoff = 12 kHz
+EG2 Attack = 1.0 ms
+EG2 Decay = 1.5 s
+EG2 Sustain = 0%
+M1 Src = EG2
+M1 Dst = XMOD Depth
+M1 Amt = +60.0
