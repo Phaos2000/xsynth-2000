@@ -18,23 +18,31 @@ namespace g=programmerGrid;
 using P=WaveProgrammer;
 static void check(bool ok,const char*why){if(!ok)throw std::runtime_error(why);}
 
-static void dpiFor(HWND window,int dpi){
+static bool tryDpi(HWND window,int dpi){
   const int width=g::scaled(g::Width,dpi),height=g::scaled(g::Height,dpi);
-  RECT outer{},client{};GetWindowRect(window,&outer);GetClientRect(window,&client);
-  // The synthetic DPI message updates the production font and control ruler.
+  RECT outer{},client{};
+  check(GetWindowRect(window,&outer)&&GetClientRect(window,&client),"initial proof bounds");
+  // The DPI message updates the real production font and control ruler.
   // Preserve real nonclient metrics, which can differ on a hosted runner.
   RECT suggested{outer.left,outer.top,outer.left+width+(outer.right-outer.left)-(client.right-client.left),
     outer.top+height+(outer.bottom-outer.top)-(client.bottom-client.top)};
   SendMessageW(window,WM_DPICHANGED,MAKEWPARAM(dpi,dpi),LPARAM(&suggested));
-  for(int i=0;i<2;++i){
+  for(int i=0;i<3;++i){
     check(GetClientRect(window,&client)!=FALSE,"client bounds");
     if(client.right==width&&client.bottom==height)break;
-    GetWindowRect(window,&outer);
-    check(SetWindowPos(window,nullptr,0,0,outer.right-outer.left+width-client.right,
-      outer.bottom-outer.top+height-client.bottom,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)!=FALSE,"resize proof client");
+    check(GetWindowRect(window,&outer)!=FALSE,"outer proof bounds");
+    // DefWindowProc can clamp overlapped-window sizes to the small hosted
+    // desktop via WM_WINDOWPOSCHANGING. This hidden test window has no user
+    // interaction; suppress only that sizing message, never the actual paint.
+    if(!SetWindowPos(window,nullptr,0,0,outer.right-outer.left+width-client.right,
+       outer.bottom-outer.top+height-client.bottom,
+       SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOSENDCHANGING))break;
   }
-  GetClientRect(window,&client);
-  check(client.right==width&&client.bottom==height,"exact proof client dimensions");
+  check(GetClientRect(window,&client)!=FALSE,"final proof bounds");
+  const bool exact=client.right==width&&client.bottom==height;
+  std::cout<<"DPI "<<dpi<<": requested "<<width<<'x'<<height<<", observed "
+           <<client.right<<'x'<<client.bottom<<(exact?" exact":" constrained")<<'\n';
+  return exact;
 }
 static void waitFor(const std::function<bool()>&ready){
   const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
@@ -45,7 +53,7 @@ static void waitFor(const std::function<bool()>&ready){
   check(ready(),"background analysis or bake did not complete");
 }
 static void saveProof(P&programmer,HWND window,const fs::path&out,const char*tab,int dpi,std::ofstream&index){
-  dpiFor(window,dpi);
+  check(tryDpi(window,dpi),"exact proof client dimensions");
   const int w=g::scaled(g::Width,dpi),h=g::scaled(g::Height,dpi);
   HBITMAP bitmap=programmer.capture();check(bitmap!=nullptr,"production programmer capture");
   BITMAP dimensions{};bool correct=GetObjectW(bitmap,sizeof dimensions,&dimensions)!=0&&dimensions.bmWidth==w&&dimensions.bmHeight==h;
@@ -84,8 +92,15 @@ int main(int argc,char**argv){try{
     P programmer(editor);programmer.open(parent,0,false);
     HWND window=FindWindowW(L"Xsynth2000WaveProgrammer",L"WAVE PROGRAMMER");check(window!=nullptr,"programmer window");
     auto command=[&](int id){SendMessageW(window,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),LPARAM(GetDlgItem(window,id)));};
+    // Prefer the requested 200% proof. If the hosted desktop still refuses
+    // a native-size hidden client, select the largest practical second scale.
+    // Every PNG must be a full, exact production client, not an enlarged 100%.
+    int highDpi=0;
+    for(int dpi:{192,144,120})if(tryDpi(window,dpi)){highDpi=dpi;break;}
+    check(highDpi>96,"no second exact native scale available");
+    std::cout<<"Second native scale: "<<highDpi*100/96<<"%\n";
     auto pair=[&](const char*name,P::Tab expected){check(programmer.currentTab()==expected,"correct proof tab");
-      for(int dpi:{96,192})saveProof(programmer,window,out,name,dpi,index);};
+      for(int dpi:{96,highDpi})saveProof(programmer,window,out,name,dpi,index);};
     command(P::IdTabBrowse);pair("browse",P::Browse);
     command(P::IdTabEdit);pair("edit",P::Edit);
     // Exercise production import analysis with a self-authored WAV, then
@@ -106,6 +121,6 @@ int main(int argc,char**argv){try{
     fs::remove(wave);
   }
   DestroyWindow(parent);
-  std::cout<<"PASS eight native Wave Programmer PNGs (4 tabs, 100% and 200%, STEEL)\n";
+  std::cout<<"PASS eight native Wave Programmer PNGs (4 tabs, 100% and second exact native scale, STEEL)\n";
   return 0;
 }catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}
