@@ -40,7 +40,7 @@ void check(bool b, const char *m) {
 // The host may choose mono/stereo and either sample precision; null individual
 // channel buffers on inactive buses must not change the synth's timeline.
 static void outputBindingHostTest(IComponent* component, IAudioProcessor* processor, ProcessSetup original){
-  constexpr int block=128,blocks=24;
+  enum : int {block=128,blocks=24}; // compile-time constants, not lambda captures
   MemoryStream prior;check(component->getState(&prior)==kResultOk,"save before output binding test");
   struct Result{std::vector<float> left,right;};
   auto render=[&](bool mono,bool useDouble,int skipChannel){
