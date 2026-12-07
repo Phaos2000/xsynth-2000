@@ -48,6 +48,18 @@ int Engine::eagerLfoModulation(int index,float&rate,float&phase,float&polarity) 
 }
 namespace xs {struct FourProbe {
  static void eager(Engine&e){e.useEagerLfoRoutes=true;}
+ static unsigned freeSamples(const Engine&e){return e.steadyFreeLfoSamples;}
+ static bool sameFreeHistory(const Engine&a,const Engine&b){
+   if(std::memcmp(a.lfoValues.data(),b.lfoValues.data(),sizeof a.lfoValues) ||
+      a.lfoPhaseAccumulator!=b.lfoPhaseAccumulator || a.firstLfoSeed!=b.firstLfoSeed ||
+      a.randomA!=b.randomA || a.randomB!=b.randomB)return false;
+   for(int i=0;i<3;++i){
+     const auto&x=a.extraLfos[i];const auto&y=b.extraLfos[i];
+     if(x.lfoPhaseAccumulator!=y.lfoPhaseAccumulator || x.seed!=y.seed ||
+        x.randomA!=y.randomA || x.randomB!=y.randomB)return false;
+   }
+   return true;
+ }
  static void eagerVoice(Engine&e){e.useEagerVoiceSums=true;}
  static bool voiceIndices(const Engine&e,unsigned&sources,bool&highStepped,bool&highContinuous){
    for(int i=0;i<e.routeCount;++i){const auto&r=e.activeRoutes[i];
@@ -142,6 +154,49 @@ std::unique_ptr<xs::Engine> lfoFixture(bool eager,bool unison,int slots,bool spl
 
 void chord(xs::Engine&e,bool unison){
   for(int n=0;n<(unison?4:16);++n)e.note(40+n,true,.35f+.031f*n,101+n);
+}
+
+void steadyFreeLfoDifferential(){
+  using namespace xs;
+  auto fast=lfoFixture(false,false,0,false),full=lfoFixture(true,false,0,false);
+  for(auto*e:{fast.get(),full.get()}){
+    for(int l=0;l<4;++l){
+      e->set(lfoParam(l,0),1.-.025*l);
+      e->set(lfoParam(l,3),l/5.);
+    }
+  }
+  unsigned samplesAtWake=0;
+  bool sounded=false;
+  for(int frame=0;frame<9216;++frame){
+    for(auto*e:{fast.get(),full.get()}){
+      if(frame==2305)e->note(60,true,.73f,7);
+      if(frame==2903)for(int l=0;l<4;++l)e->set(lfoParam(l,7),l%2?.5:1.);
+      if(frame==3533)for(int l=0;l<4;++l)e->set(lfoParam(l,7),0.);
+      if(frame==3731){e->set(lfoParam(2,5),1.);e->set(lfoParam(2,4),1.);e->set(lfoParam(1,6),1.);}
+      if(frame==3989)e->transport(153,true,4.3,true,true);
+      if(frame==4417){e->set(lfoParam(2,5),0.);e->set(lfoParam(2,4),0.);e->set(lfoParam(1,6),0.);}
+      if(frame==4731)e->set(lfoFeature(3,2),.77);
+      if(frame==4897)e->set(lfoFeature(3,2),.5);
+      if(frame==5077)setLfoRoutes(*e,6,true,1);
+      if(frame==5621)setLfoRoutes(*e,0,false,0);
+      if(frame==5953)e->note(60,false,0,7);
+      if(frame==7039){e->reset(44100);e->transport(97,true,0,true,true);}
+      if(frame==8201)e->note(52,true,.65f,8);
+    }
+    const float actual[]{fast->next(),fast->outputLeft(),fast->outputRight()};
+    const float expected[]{full->next(),full->outputLeft(),full->outputRight()};
+    check(!std::memcmp(actual,expected,sizeof actual)&&FourProbe::sameFreeHistory(*fast,*full),
+          "Free LFO changed oscillator state or output during idle, wake or mode switching");
+    if(frame==2304){
+      samplesAtWake=FourProbe::freeSamples(*fast);
+      check(samplesAtWake>8000,"Steady Free LFO path missed the idle fixture");
+    }
+    if(frame<2305)check(actual[0]==0&&actual[1]==0&&actual[2]==0,"Idle LFO fixture sounded");
+    if(frame>=2305&&frame<2903)sounded|=std::abs(actual[1])>1.e-6f;
+  }
+  check(sounded&&FourProbe::freeSamples(*fast)>samplesAtWake+4000&&FourProbe::freeSamples(*full)==0,
+        "Free LFO differential missed the audible or resumed steady path");
+  std::cout<<"PASS 9216 exact Free LFO frames, idle/wake, random history, host/polarity/matrix/motion transitions and reset\n";
 }
 
 void voiceRouteDifferential(){
@@ -423,6 +478,7 @@ int main(int argc,char**argv){if(argc>1&&std::string(argv[1])=="--cpu")return cp
  std::cout<<"PASS LFO2-4 per-note direct depth law, source isolation, filter cadence and unison/retirement parity\n";
  if(argc>1&&std::string(argv[1])=="--direct-depth-check")return 0;
  lfoRouteDifferential();
+ steadyFreeLfoDifferential();
  voiceRouteDifferential();
  if(argc>1&&std::string(argv[1])=="--lfo-target-check")return 0;
  if(argc>1&&std::string(argv[1])=="--lfo-target-cpu")return lfoRouteBenchmark();

@@ -175,6 +175,10 @@ class Engine : public LegacyEngine {
   };
   std::array<LfoTargetRoutes,3> lfoTargets{};
   int lfoRouteCount=0;
+  unsigned steadyFreeLfos=0;
+#ifdef XSYNTH_TEST_EAGER_LFO_ROUTES
+  unsigned steadyFreeLfoSamples=0;
+#endif
 #ifdef XSYNTH_TEST_EAGER_LFO_ROUTES
   std::array<Route,MatrixSlots> eagerLfoRoutes{};
   bool useEagerLfoRoutes=false;
@@ -513,6 +517,17 @@ class Engine : public LegacyEngine {
       if(routeDestinations&LfoFeedbackMask)lfoFeedbackEverRouted=lfoFeedbackMayExist=true;
       if(routeDestinations&LfoModifierMask)lfoModifierFeedbackMayExist=true;
     }
+    // In FREE, a settled bipolar LFO without a rate/phase/polarity route
+    // advances independently of the transport. Feature and feedback tails
+    // can change between prepare calls, so lfo() checks those at render time.
+    steadyFreeLfos=0;
+    if(!lfoRouteCount && !(routeDestinations&(LfoFeedbackMask|LfoModifierMask))){
+      for(int l=0;l<4;++l){
+        if(state[lfoParam(l,4)]==0 && state[lfoParam(l,5)]==0 &&
+           state[lfoParam(l,6)]==0 && state[lfoParam(l,7)]==0)
+          steadyFreeLfos|=1u<<l;
+      }
+    }
     if(ampRouteCount){
       if(volumeChanged){ampNeedsEvaluation=true;ampBaseGainPending=true;}
     }else if(volumeChanged||ampBaseGainPending||ampLevelBits!=NoRoutedAmpLevel){
@@ -595,6 +610,11 @@ class Engine : public LegacyEngine {
     }
     return count;
   }
+ static void nextLfoRandom(float& a,float& b,uint32_t& seed){
+   a=b;
+   seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;
+   b=float(seed>>8)*(2.f/16777216.f)-1.f;
+ }
  float lfo(int index=0) {
  auto &runtime=extraLfos[index?index-1:0];
  auto &randomSeed=index?runtime.seed:firstLfoSeed;
@@ -611,6 +631,25 @@ class Engine : public LegacyEngine {
  int lfoKind=this->lfoKind,randomKind=this->randomKind;
  if(index){auto&kc=lfoKindCache[index];double a=state[lfoParam(index,3)],b=state[lfoParam(index,7)];if(!kc.valid||kc.shapeIn!=a){kc.shapeIn=a;kc.shape=discrete(lfoParam(index,3),a);}if(!kc.valid||kc.randomIn!=b){kc.randomIn=b;kc.random=discrete(lfoParam(index,7),b);}kc.valid=true;lfoKind=kc.shape;randomKind=kc.random;}
  float rateValue=index?extraLfoRates[index-1]:p[4];
+    if((steadyFreeLfos&(1u<<index)) && !lfoFeaturesActive &&
+       !lfoFeedbackMayExist && !lfoModifierFeedbackMayExist &&
+       effectivePhase==0 && effectivePolarity==0 && !phaseMix.remaining && !polarityMix.remaining
+#ifdef XSYNTH_TEST_EAGER_LFO_ROUTES
+       && !useEagerLfoRoutes
+#endif
+       ){
+#ifdef XSYNTH_TEST_EAGER_LFO_ROUTES
+      ++steadyFreeLfoSamples;
+#endif
+      lfoFactor=1.f;
+      const float previous=lfoPos;
+      lfoPhaseAccumulator+=std::min(double(rateValue),1000.)/sr;
+      lfoPos=float(lfoPhaseAccumulator-std::floor(lfoPhaseAccumulator));
+      if(lfoPos<previous)nextLfoRandom(randomA,randomB,randomSeed);
+      const float value=raw(lfoPos,lfoKind,.25f);
+      // Keep the original weighted polarity expression, including signed zero.
+      return value*polarityMix.weights[0]+(value+1)*.5f*polarityMix.weights[1];
+    }
     auto valueFor=[&](int field){return field<4?effectiveLfoFeature(index,field):state[lfoParam(index,field)];};
     float previous=lfoPos;
     double duration=divisionBeats(valueFor(8));
@@ -661,7 +700,7 @@ class Engine : public LegacyEngine {
       auto hash=[](uint32_t x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return float(x>>8)*(2.f/16777216.f)-1.f;};
       uint32_t cycle=uint32_t(int64_t(std::floor(std::clamp(cycles,-1.e12,1.e12))));
       randomA=hash(cycle+uint32_t(index)*0x9e3779b9u);randomB=hash(cycle+1+uint32_t(index)*0x9e3779b9u);
-    } else if(lfoPos<previous){randomA=randomB;randomSeed^=randomSeed<<13;randomSeed^=randomSeed>>17;randomSeed^=randomSeed<<5;randomB=float(randomSeed>>8)*(2.f/16777216.f)-1.f;}
+    } else if(lfoPos<previous)nextLfoRandom(randomA,randomB,randomSeed);
     auto motion=lfoSettings[index];auto &motionState=lfoMotionState[index];
     if((routeDestinations&(uint64_t(0xf)<<(LfoModifierDestinationFirst+index*4)))||lfoModifierFeedbackMayExist){
       double delay=valueFor(0),fade=valueFor(1);auto&tc=lfoTimeCache[index];if(!tc.valid||tc.delayIn!=delay||tc.fadeIn!=fade||tc.sync!=motion.sync||tc.sr!=sr){tc.delayOut=motion.sync?lfoTimeBeats(delay):std::round(lfoTime(delay,0)*sr);tc.fadeOut=motion.sync?lfoTimeBeats(fade):std::round(lfoTime(fade,1)*sr);tc.delayIn=delay;tc.fadeIn=fade;tc.sync=motion.sync;tc.sr=sr;tc.valid=true;}motion.delay=tc.delayOut;motion.fade=tc.fadeOut;motion.skew=valueFor(2);double start=valueFor(3);motion.start=start==1?0:start;
