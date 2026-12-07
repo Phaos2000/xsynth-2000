@@ -181,6 +181,53 @@ struct Fixture {
     return {audio.value,state.value,events.value,parallel,transitions,modsA,modsB,outNotes};
   }
 };
+#if defined(XSYNTH_WORKER_THREADS)
+// Changes to DIST output/law/quality do not dirty unrelated engine controls.
+// The worker prefix must refuse a block while these ramps/fades are active;
+// otherwise all worker frames would read the final distortion coefficients.
+void distortionWorkerTransitions(int helpers){
+#ifdef _WIN32
+  xs::GroupWorkers workers(helpers,false);
+#else
+  xs::PortableWorkers workers(helpers);
+#endif
+  Fixture serial(6,false),parallel(6,false);
+  auto&a=*serial.synth;auto&b=*parallel.synth;
+  b.attachWorkers(&workers);
+  for(auto*engine:{&a,&b}){
+    engine->set(DistMode,double(distortion::FeedbackFold)/double(distortion::ModeCount-1));
+    engine->set(DistDrive,.65);engine->set(DistMix,.8);
+    engine->setArpMods(.7f,-.4f);
+    for(int k=0;k<3;++k)engine->note(48+k*7,true,.8f,k+1);
+  }
+  auto render=[&](int count,bool refuseFirst){
+    bool first=true;
+    while(count){
+      float l[64],r[64];const int wanted=std::min(count,64);
+      int n=b.nextBlock(l,r,wanted);
+      require(n>=1&&n<=wanted,"distortion worker span size");
+      if(first&&refuseFirst)require(n==1,"distortion edit admitted a non-steady worker block");
+      first=false;
+      for(int i=0;i<n;++i){
+        a.next();float al=a.outputLeft(),ar=a.outputRight();
+        require(std::isfinite(al)&&std::isfinite(ar),"distortion worker fixture nonfinite");
+        require(!std::memcmp(&al,&l[i],sizeof al)&&!std::memcmp(&ar,&r[i],sizeof ar),"distortion worker transition changed audio");
+      }
+      count-=n;
+    }
+  };
+  render(1024,false);
+  require(b.parallelSampleCount()>0,"distortion fixture never reached worker path");
+  struct Edit{int id;double value;};
+  for(auto edit:{Edit{DistOutput,.8},Edit{DistLaw,1.},Edit{DistQuality,1.},Edit{DistOutput,.3},Edit{DistLaw,0.},Edit{DistQuality,0.}}){
+    uint64_t before=b.parallelSampleCount();
+    a.set(edit.id,edit.value);b.set(edit.id,edit.value);
+    render(1024,true);
+    require(b.parallelSampleCount()>before,"distortion transition did not return to worker path");
+  }
+  require(!b.blockHazardCount(),"distortion worker ownership hazard");
+}
+#endif
 }
 int main(){try{
   _mm_setcsr(_mm_getcsr()|0x8040);
@@ -207,6 +254,7 @@ int main(){try{
   }
 #ifdef XSYNTH_WORKER_THREADS
   require(totalParallel>0,"no samples used worker pool");
+  for(int helpers:{1,3})distortionWorkerTransitions(helpers);
 #endif
   std::cerr<<"PASS "<<cases<<" ARP/CPU scheduler differential cases; parallel frames "<<totalParallel<<'\n';
   return 0;

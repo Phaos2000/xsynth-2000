@@ -1619,7 +1619,7 @@ public:
     for(int q;(q=j.next.fetch_add(1,std::memory_order_relaxed))<j.groupCount;){const int g=j.order[q];
       const unsigned long long start=__rdtsc();j.engine->renderGroupBlock(g,j.count);j.engine->groupCost[g]=__rdtsc()-start;}}
   static bool distortionSteady(const distortion::Control&c){
-    return !c.live()||(c.drive.remaining==0&&c.mix.remaining==0&&c.placementGain.remaining==0&&c.placementPhase==0&&c.requestedPlace==c.place&&c.fadeRemaining==0&&c.pending==c.mode[c.active]);}
+    return !c.live()||(c.drive.remaining==0&&c.mix.remaining==0&&c.trim.remaining==0&&c.placementGain.remaining==0&&c.placementPhase==0&&c.requestedPlace==c.place&&c.fadeRemaining==0&&c.pending==c.mode[c.active]&&c.pendingLaw==c.law[c.active]&&c.pendingQuality==c.quality[c.active]);}
   // Every condition is decided from the state at the start of the sub-block and
   // cannot change inside it without a host event (which ends the sub-block).
   bool blockEligible(BlockJob&job)const{
