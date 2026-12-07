@@ -4,6 +4,7 @@
 #include "Morph.h"
 #include "Arp.h"
 #include "ArpScheduler.h"
+#include "ArpSlotHost.h"
 #include "NewInstanceDefaults.h"
 #include "OutputProtect.h"
 #include "ProtectState.h"
@@ -72,9 +73,11 @@ class Processor : public AudioEffect {
   xs::arp::Engine arp;
   std::array<xs::arp::Out,xs::arp::MinOutCapacity> arpOut{};
   xs::arp::HostInputs arpIn{};
-  int arpOutCount=0,arpOutNext=0,arpChunkStart=0,arpChunkEnd=0,arpSlot=-1;
+  int arpOutCount=0,arpOutNext=0,arpChunkStart=0,arpChunkEnd=0;
+  xs::arp::SlotTransition slotTransition;
+  unsigned slotExplicitWrites=0;
   xs::arp::SustainRouter sustainRouter;
-  void arpReset(){arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;sustainRouter.reset();engine.setArpMods(0,0);}
+  void arpReset(){arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;slotTransition.reset();sustainRouter.reset();engine.setArpMods(0,0);}
   void arpSettings(){
     using namespace xs; const auto &s=engine.state; auto &a=arp.settings;
     a.state=arp::State(discrete(ArpState,s[ArpState]));a.order=arp::Order(discrete(ArpOrder,s[ArpOrder]));
@@ -83,9 +86,16 @@ class Processor : public AudioEffect {
     a.chance=s[ArpChance];a.velocity=arp::VelSource(discrete(ArpVelocity,s[ArpVelocity]));a.restart=arp::Restart(discrete(ArpRestart,s[ArpRestart]));
     a.fill=s[ArpFill]>=.5;a.transpose=discrete(ArpTranspose,s[ArpTranspose])-24;a.scaleRoot=discrete(ArpScaleRoot,s[ArpScaleRoot]);
     a.scale=arp::Scale(discrete(ArpScale,s[ArpScale]));a.degrees=s[ArpNoteMode]>=.5;a.accent=s[ArpAccent];
-    const int slot=discrete(ArpSlot,s[ArpSlot]);if(slot!=arpSlot){if(arpSlot>=0)arp.selectSlot(slot);arpSlot=slot;}
     a.chord=discrete(ArpChord,s[ArpChord])-1;a.chordMode=arp::chords::Mode(discrete(ArpChordMode,s[ArpChordMode]));a.chordShape=discrete(ArpChordShape,s[ArpChordShape]);
     a.chordVoice=arp::chords::Voicing(discrete(ArpChordVoice,s[ArpChordVoice]));a.chordInv=discrete(ArpChordInv,s[ArpChordInv]);
+  }
+  static void onArpSlot(void* context,int offset,int slot,const xs::arp::Pattern::Play*play,const xs::arp::Settings&before,xs::arp::Settings&after){
+    auto&self=*static_cast<Processor*>(context);
+    self.slotTransition.prepare(offset,slot,play,offset==0?self.slotExplicitWrites:0,before,after,[&](int id,double value){
+      // ARP may precompute future samples. MORPH position is constant across
+      // each chunk; preview the effective value without changing live state.
+      return self.morph.previewBaseWrite(id,value);
+    });
   }
   std::atomic<bool> protectEnabled{true}; // New instances ON; old host states without metadata restore OFF.
   const xs::table::Bank* factory=&xs::table::factoryBank();
@@ -96,7 +106,7 @@ class Processor : public AudioEffect {
   uint64_t stateGeneration=0;
 
 public:
-  Processor() { setControllerClass(ControllerID);engine.state=xs::newInstanceState();states.restore(engine.state);engine.setAssets(&xs::table::factoryBank());protection.prepare(44100,1,20,-1,true); }
+  Processor() { arp.setSlotHook({this,onArpSlot});setControllerClass(ControllerID);engine.state=xs::newInstanceState();states.restore(engine.state);engine.setAssets(&xs::table::factoryBank());protection.prepare(44100,1,20,-1,true); }
   uint32 PLUGIN_API getLatencySamples() override {return uint32(protection.latency);}
   uint32 PLUGIN_API getProcessContextRequirements() override {
     return IProcessContextRequirements::kNeedTempo | IProcessContextRequirements::kNeedProjectTimeMusic |
@@ -199,7 +209,7 @@ public:
     if(states.audioRestore(restored,restoredAssets,assetOwner)) {
       if(restored.applyParameters){engine.setAssets(factory,restoredAssets,assetOwner);for(int i=0;i<xs::Count;++i)if(!restored.preservePerformance || (i!=30&&i!=31&&i!=xs::AllNotesOff&&i!=xs::AllSoundsOff&&i!=xs::Pressure&&i!=xs::Sustain&&i!=xs::Sostenuto))engine.set(i,restored.value[i]);
         morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);
-        arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);sustainRouter.reset(restored.preservePerformance?sustainRouter.physical:restored.value[xs::Sustain]>=.5);
+        const int arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);sustainRouter.reset(restored.preservePerformance?sustainRouter.physical:restored.value[xs::Sustain]>=.5);
         if(restoredAssets&&restoredAssets->arp)arp.restorePatch(*restoredAssets->arp,arpSlot);
         else arp.restorePatch(xs::arp::Patch{},arpSlot);}
       else if(restoredAssets)engine.setMatrixTargets(restoredAssets->matrixTargets);
@@ -245,6 +255,7 @@ public:
     Event event{};
     bool eventReady=eventCount && data.inputEvents->getEvent(0,event)==kResultOk;
     auto apply=[&](int sample) {
+      slotExplicitWrites=0;
       for(int pass=0;pass<3;++pass)for(int q=0;q<active;++q) {
         auto &lane=lanes[q];
         if(lane.priority!=pass||!lane.available)continue;
@@ -252,19 +263,20 @@ public:
           if(lane.id==AllNotesOff){engine.allOff();arp.panic();sustainRouter.reset();numericChanged=true;}
           else if(lane.id==AllSoundsOff){engine.reset(processSetup.sampleRate);protection.reset();arp.panic();sustainRouter.reset();numericChanged=true;}
           else if(lane.id==xs::Sustain){sustainRouter.physical=lane.value>=.5;numericChanged=true;} // routed after all same-sample automation
-          else {if(!morph.write(lane.id,lane.value,engine))engine.set(lane.id,lane.value);numericChanged=true;}
+          else if(lane.id==xs::ArpSlot){if(xs::valid(lane.value))arp.selectSlot(xs::discrete(xs::ArpSlot,lane.value));}
+          else {if(xs::valid(lane.value))slotExplicitWrites|=xs::arp::slotPlayBit(lane.id);if(!morph.write(lane.id,lane.value,engine))engine.set(lane.id,lane.value);numericChanged=true;}
           lane.previousValue=lane.value;lane.previousOffset=lane.offset;lane.advance();
         }
         if(lane.available && lane.continuous && lane.offset>lane.previousOffset && xs::valid(lane.value)) {
           double t=double(sample-lane.previousOffset)/(lane.offset-lane.previousOffset);
-          {double v=lane.previousValue+(lane.value-lane.previousValue)*std::clamp(t,0.,1.);if(!morph.write(lane.id,v,engine))engine.set(lane.id,v);}numericChanged=true;
+          {double v=lane.previousValue+(lane.value-lane.previousValue)*std::clamp(t,0.,1.);slotExplicitWrites|=xs::arp::slotPlayBit(lane.id);if(!morph.write(lane.id,v,engine))engine.set(lane.id,v);}numericChanged=true;
         }
       }
       (void)sample;
     };
     // ARP chunk: host note events in [start, start + n) go through the arp; its output is applied per sample.
     auto runArp=[&](int start,int n) {
-      arpSettings();
+      slotTransition.reset();arpSettings();
       int inCount=0;
       const auto route=sustainRouter.prepare(arp.settings.state!=xs::arp::State::Off,arp.enteringDirect());
       if(route.arpChanged)arpIn[inCount++]={0,0,route.arpValue,0.f,-1,xs::arp::Input::Sustain};
@@ -284,6 +296,15 @@ public:
       arpOutCount=arp.process(c,n,arpIn.data(),inCount,arpOut.data(),int(arpOut.size()));arpOutNext=0;arpChunkStart=start;arpChunkEnd=start+n;
     };
     auto applyArp=[&](int sample) {
+      if(slotTransition.offset>=0&&arpChunkStart+slotTransition.offset==sample){
+        auto announce=[&](int id,double v){
+          const bool changed=morph.hostValue(engine.state.data(),id)!=v;
+          if(!morph.write(id,v,engine))engine.set(id,v);
+          if(changed&&data.outputParameterChanges){int32 qIndex=0,pIndex=0;auto*q=data.outputParameterChanges->addParameterData(xs::hostId(id),qIndex);if(q)q->addPoint(sample,v,pIndex);}
+        };
+        for(unsigned k=0;k<xs::arp::SlotPlayIds.size();++k)if(slotTransition.changed&(1u<<k))announce(xs::arp::SlotPlayIds[k],slotTransition.base[k]);
+        announce(xs::ArpSlot,slotTransition.slot/3.);numericChanged=true;slotTransition.reset();
+      }
       while(arpOutNext<arpOutCount && arpChunkStart+arpOut[arpOutNext].offset<=sample) {
         const auto &o=arpOut[arpOutNext++];
         switch(o.kind) {
@@ -308,7 +329,7 @@ public:
     const bool protecting=protectEnabled.load(std::memory_order_relaxed);
     arpChunkEnd=0;arpOutCount=arpOutNext=0;
     for(int i=0;i<data.numSamples;++i) {
-      if(active)apply(i);
+      if(active)apply(i);else slotExplicitWrites=0;
       if(i==arpChunkEnd){
         int n=xs::arp::chunkSamples(lanes.data(),active,i,data.numSamples-i);
         if(morph.isActive())n=std::min(n,i%xs::morph::TickSamples==0?1:xs::morph::TickSamples-i%xs::morph::TickSamples+1);

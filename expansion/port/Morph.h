@@ -238,10 +238,15 @@ public:
     if(!active || !plan.morphed(id)) return false;
     plan.setBase(id, host[id]);
     // Apply now (same sample as an unmorphed write would) at the current position.
-    const int r = plan.rowOf[id], c = int(std::round(host[MorphCurve] * 3)), policy = int(std::round(host[MorphSwitch] * 2));
-    const double p = curve(c, applied < 0 ? 0 : applied), dp = policy == AtNoteOn ? curve(c, latchedPosition) : p;
-    const double q = curve(c, appliedY), dq = policy == AtNoteOn ? curve(c, latchedY) : q;
-    const double value = plan.value2(r, p, q, dp, dq, policy); last[r] = value; engine.set(id, value); return true;
+    const int r = plan.rowOf[id];const double value=atAppliedPosition(r);last[r]=value;engine.set(id,value);return true;
+  }
+  // Preview the effective value of a valid host-base write without modifying
+  // the live engine, host baseline, or MORPH position. Audio-thread-only, one
+  // fixed row: used while precomputing an ARP slot transition later in a chunk.
+  double previewBaseWrite(int id,double v){
+    v=stepped(id,v);if(!active||!plan.morphed(id))return v;
+    const int r=plan.rowOf[id];const double previous=plan.raw[r][0];
+    plan.setBase(id,v);const double value=atAppliedPosition(r);plan.setBase(id,previous);return value;
   }
   // Value to publish/save for id (host value while morphed).
   double hostValue(const double *engineState, int id) const { return active && plan.morphed(id) ? host[id] : engineState[id]; }
@@ -311,6 +316,12 @@ public:
   const Plan &currentPlan() const { return plan; }
   const Set &currentSet() const { return set; }
 private:
+  double atAppliedPosition(int r)const{
+    const int c=int(std::round(host[MorphCurve]*3)),policy=int(std::round(host[MorphSwitch]*2));
+    const double p=curve(c,applied<0?0:applied),dp=policy==AtNoteOn?curve(c,latchedPosition):p;
+    const double q=curve(c,appliedY),dq=policy==AtNoteOn?curve(c,latchedY):q;
+    return plan.value2(r,p,q,dp,dq,policy);
+  }
   void rebuild() {
     plan.build(set, points(host[MorphSnapshots]), host.data(), vector(host[MorphSnapshots])); active = plan.rows > 0;
     for(int r = 0; r < plan.rows; ++r) last[r] = std::nan("");

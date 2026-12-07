@@ -131,6 +131,13 @@ struct Settings {
   chords::Voicing chordVoice = chords::Voicing::Close; int chordInv = 0;
 };
 
+// Optional host bridge: resolve saved playing values before the first step
+// on the new grid (standalone users do not need a hook).
+struct SlotHook {
+  void* context=nullptr;
+  void (*resolve)(void*,int offset,int slot,const Pattern::Play*,const Settings&,Settings&)=nullptr;
+};
+
 struct Clock {
   double bpm = 0; bool playing = false; double ppq = 0; bool ppqValid = false; double sampleRate = 48000;
   bool valid = true;               // false: the host sent no process context this block (keep extrapolating)
@@ -180,7 +187,8 @@ class Engine {
   bool keepSettings = false;             // pattern changes keep order, rate, octaves, gate, swing, velocity
 
   // Switch to slot k at the end of the running loop (TRIG lane), or at once when stopped or now = true.
-  void selectSlot(int k, bool now = false) { if(k >= 0 && k < 4) { queuedSlot = k; slotNow = now; } }
+  void selectSlot(int k, bool now = false) { if(k >= 0 && k < 4) { queuedSlot = k == curSlot ? -1 : k; slotNow = now && queuedSlot>=0; } }
+  void setSlotHook(SlotHook hook) { slotHook=hook; }
   int slot() const { return curSlot; }
   int queued() const { return queuedSlot; }
   // Load a pattern (browser): applies its play settings unless keepSettings.
@@ -248,17 +256,26 @@ class Engine {
     if(c.barValid && std::isfinite(c.barPpq)) { barPpq = c.barPpq; barKnown = true; }
     if(n > 0 && c.valid) clock(c);
     stateChange();
-    if(queuedSlot >= 0 && (!run || slotNow)) switchSlot();
+    if(queuedSlot >= 0 && (!run || slotNow)) switchSlot(0);
     if(settings.state != State::Off) { if(settings.stepBeats != L) retime(); checkSettings(); }
     if(n <= 0) {   // flush block: keys only, the clock does not move
       for(int i=0;i<inCount;++i){input(in[i],0);if(in[i].kind==Input::Panic)break;}
+      if(queuedSlot>=0&&!run){switchSlot(0);checkSettings();}
       finish(); return oc;
     }
     int s0 = 0;
     for(int i = 0; i <= inCount; ++i) {
       const int s1 = i < inCount ? std::clamp(in[i].offset, 0, n - 1) : n;
       if(settings.state != State::Off) segment(s0, s1);
-      if(i<inCount){input(in[i],s1);if(in[i].kind==Input::Panic)i=inCount-1;}
+      if(i<inCount){
+        input(in[i],s1);
+        if(in[i].kind==Input::Panic)i=inCount-1;
+        // Only after all same-sample notes/pedal events: a simultaneous key
+        // replacement should not count as stopped merely due to event order.
+        if(queuedSlot>=0&&!run&&(i+1>=inCount||std::clamp(in[i+1].offset,0,n-1)>s1)){
+          switchSlot(s1);if(settings.state!=State::Off){if(settings.stepBeats!=L)retime();checkSettings();}
+        }
+      }
       s0 = std::max(s0, s1);
     }
     pos += n * pps; expected = pos; prevN = n;
@@ -294,6 +311,7 @@ class Engine {
   std::array<chords::Def, UserChords> user{};
   int sChord = -1, sChordShape = 1, sChordInv = 0, sScaleRoot = 0; chords::Mode sChordMode = chords::Mode::Fixed; chords::Voicing sChordVoice = chords::Voicing::Close; Scale sScale = Scale::Off;
   Order sOrder = Order::Up; int sOct = 1; OctOrder sOctOrder = OctOrder::Up; uint32_t sSeed = 0;
+  SlotHook slotHook{};
   Out *o = nullptr; int oc = 0, ocap = 0, cursor = 0; bool panicSlotReserved=false;
 
   static constexpr double EpsSamples = 1e-3;
@@ -333,9 +351,12 @@ class Engine {
     settings.order = p.order; settings.octaves = std::clamp<int>(p.octaves, 1, 4); settings.octOrder = p.octOrder;
     settings.stepBeats = p.stepBeats; settings.gate = p.gate; settings.swing = p.swing; settings.velocity = p.velocity;
   }
-  void switchSlot() {
+  void switchSlot(int off) {
+    const auto before=settings;
     slots[curSlot] = pattern; curSlot = queuedSlot; queuedSlot = -1; slotNow = false;
-    pattern = slots[curSlot]; applyPlay(); dirty = true;
+    pattern = slots[curSlot]; applyPlay();
+    if(slotHook.resolve)slotHook.resolve(slotHook.context,off,curSlot,!keepSettings&&pattern.play.valid?&pattern.play:nullptr,before,settings);
+    dirty = true;
   }
   void directOn(PhysicalKey &k,int off){if(emit(off,Out::NoteOn,k.pitch,k.vel,k.voiceId,0,k.channel)){k.passed=true;++pass[k.pitch];}}
   void directOff(PhysicalKey &k,int off){
@@ -709,7 +730,7 @@ class Engine {
   void fire(int64_t g, double t, int off) {
     if(queuedSlot >= 0 && (g - gBegin) % pattern.len(Trig) == 0) {
       const double oldSwing=settings.swing;
-      switchSlot();
+      switchSlot(off);
       if(settings.stepBeats != L && settings.restart == Restart::Key) {   // the new rate starts with this step
         const double tg = anchor + g * L; L = std::clamp(settings.stepBeats, 1. / 64, 4.); anchor = tg - g * L;
       } else if(settings.restart!=Restart::Key&&(settings.stepBeats!=L||settings.swing!=oldSwing)){

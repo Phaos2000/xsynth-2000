@@ -10,6 +10,7 @@
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
@@ -439,6 +440,48 @@ int main(int argc, char **argv) {
       prior.seek(0,IBStream::kIBSeekSet,nullptr);
       check(component->setState(&prior)==kResultOk,"restore state after ARPS test");
       std::cout<<"PASS host ARPS state, selected slot playback and roundtrip\n";
+    }
+    { // Live ARPS: the host save follows the audibly active slot; parameter writeback is on the exact switch sample.
+      MemoryStream prior;check(component->getState(&prior)==kResultOk,"save before live slot test");
+      auto fixture=xs::defaults();fixture[xs::ArpState]=.5;fixture[xs::ArpSlot]=0.;fixture[xs::ArpRate]=7./11;
+      fixture[xs::ArpGate]=(1.-.01)/1.99;fixture[xs::ArpSwing]=0.;fixture[xs::ArpRestart]=1.;
+      auto patch=std::make_shared<xs::arp::Patch>();patch->slots[0].length=4;patch->slots[1].length=4;
+      patch->slots[1].play={true,xs::arp::Order::Down,1,xs::arp::OctOrder::Up,.5f,.8f,.625f,xs::arp::VelSource::Pattern};
+      xs::table::Document document;document.arp=patch;
+      constexpr int boundary=22050; // four 1/16 steps at 120 BPM, 44.1 kHz
+      for(int hostBlock:{64,127})for(bool automatedGate:{false,true}){
+        auto bytes=xs::protect::encodeHost(fixture,document,false);MemoryStream initial(bytes.data(),bytes.size());
+        check(component->setState(&initial)==kResultOk,"restore live slot fixture");
+        component->setActive(true);processor->setProcessing(true);
+        float l[127]{},r[127]{};float*ch[]={l,r};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=ch;
+        int slotOutputs=0,rateOutputs=0,gateOutputs=0,swingOutputs=0;
+        auto snapshot=[&](int slot,double rate,double gate,double swing){MemoryStream saved;check(component->getState(&saved)==kResultOk,"live slot state save");xs::State actual;xs::table::Document assets;
+          check(xs::decodeDocument(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),actual,assets)&&assets.arp,"live slot state decode");
+          check(std::abs(actual[xs::ArpSlot]-slot/3.)<1.e-12 && actual[xs::ArpRate]==rate && std::abs(actual[xs::ArpGate]-gate)<1.e-10 && actual[xs::ArpSwing]==swing && xs::arp::state::encode(*assets.arp)==xs::arp::state::encode(*patch),"saved active ARP slot/playing parameters disagree");};
+        for(int start=0;start<boundary+23000;start+=hostBlock){
+          EventList events;ParameterChanges changes,outputChanges;int32 index=0;
+          auto point=[&](int id,int sample,double value){auto*q=changes.addParameterData(xs::hostId(id),index);q->addPoint(sample-start,value,index);};
+          if(start==0){Event event{};event.type=Event::kNoteOnEvent;event.noteOn.noteId=101;event.noteOn.pitch=60;event.noteOn.velocity=1.;events.addEvent(event);point(xs::ArpSlot,17,1./3.);}
+          if(automatedGate&&start<=boundary&&boundary<start+hostBlock)point(xs::ArpGate,boundary,.2);
+          ProcessContext clock{};clock.state=ProcessContext::kTempoValid|ProcessContext::kPlaying|ProcessContext::kProjectTimeMusicValid;
+          clock.tempo=120;clock.projectTimeMusic=start/22050.;clock.sampleRate=44100;
+          ProcessData data{};data.numSamples=hostBlock;data.symbolicSampleSize=kSample32;data.processMode=kOffline;data.numOutputs=1;data.outputs=&bus;data.inputEvents=&events;data.inputParameterChanges=&changes;data.outputParameterChanges=&outputChanges;data.processContext=&clock;
+          check(processor->process(data)==kResultOk,"live slot render");
+          for(int q=0;q<outputChanges.getParameterCount();++q){auto*queue=outputChanges.getParameterData(q);int id=xs::parameterIndex(queue->getParameterId());for(int p=0;p<queue->getPointCount();++p){int32 offset;ParamValue value;check(queue->getPoint(p,offset,value)==kResultOk&&start+offset==boundary,"slot output parameter emitted before/after audible boundary");
+            if(id==xs::ArpSlot){++slotOutputs;check(value==1./3.,"slot output value");}if(id==xs::ArpRate){++rateOutputs;check(value==4./11.,"rate output value");}
+            if(id==xs::ArpGate){++gateOutputs;check(!automatedGate&&std::abs(value-(double(.8f)-.01)/1.99)<1.e-10,"gate output value/precedence");}if(id==xs::ArpSwing){++swingOutputs;check(value==.5,"swing output value");}}}
+          if(start==0)snapshot(0,7./11,(1.-.01)/1.99,0.);
+        }
+        const double gate=automatedGate?.2:(double(.8f)-.01)/1.99;
+        check(slotOutputs==1&&rateOutputs==1&&gateOutputs==(automatedGate?0:1)&&swingOutputs==1,"missing/duplicate live slot output points");
+        snapshot(1,4./11,gate,.5);
+        MemoryStream saved;check(component->getState(&saved)==kResultOk,"save active live slot");
+        processor->setProcessing(false);component->setActive(false);saved.seek(0,IBStream::kIBSeekSet,nullptr);check(component->setState(&saved)==kResultOk,"reopen active live slot");
+        component->setActive(true);processor->setProcessing(true);ProcessData flush{};flush.numSamples=0;flush.symbolicSampleSize=kSample32;check(processor->process(flush)==kResultOk,"live slot reopen flush");
+        snapshot(1,4./11,gate,.5);processor->setProcessing(false);component->setActive(false);
+      }
+      prior.seek(0,IBStream::kIBSeekSet,nullptr);check(component->setState(&prior)==kResultOk,"restore after live slot test");
+      std::cout<<"PASS live ARPS boundary writeback, active save/reopen, and same-sample automation precedence\n";
     }
     { // Pathological host burst: the dropped note-off must trigger an exact-sample safety release.
       MemoryStream prior;check(component->getState(&prior)==kResultOk,"save before overflow");
