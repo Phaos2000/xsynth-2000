@@ -3,9 +3,26 @@
 Bakes USER wavetables for factory presets straight from preset recipes (forge spec syntax),
 then renders each preset before/after with VCO1 switched to the USER table.
 
-Build (mingw + wine, like the preset forge): compile tablebake.cpp with port/DocumentAssets.cpp
-and port/FactoryAssets.cpp, -Iport -Iassets, -static -lbcrypt, 256 MB stack.
-Run: tablebake OUTDIR tables-src.txt pad.txt tex.txt (the preset spec files).
+Build with MinGW from the expansion directory (then use Wine on Linux).
+The worktree must include the bounded DestinationParams lookup fix from integration
+in ParamNames.h; the older unbounded lookup reads outside that array.
 
-Note: port/ParamNames.h loops k < DestinationCount (64) over DestinationParams (48 entries):
-an out-of-bounds read that crashes the forge under mingw. Local fix: k < std::size(DestinationParams).
+```sh
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -DNOMINMAX -static -Iport -Iassets \
+  tools/tablebake/tablebake.cpp port/DocumentAssets.cpp port/FactoryAssets.cpp \
+  -Wl,--stack,268435456 -lbcrypt -o tablebake.exe
+```
+
+DocumentAssets.cpp includes the real morph payload definitions. Do not link
+a second implementation of those functions.
+
+Run: tablebake OUTDIR tables-src.txt pad.txt tex.txt (the preset spec files).
+OUTDIR must already exist; use the real original preset specs. The three USER
+table WAVs are the generated assets; listening.wav is the single audition file
+with a numbered timestamp index in tables.txt. The report records unscaled
+mid-channel RMS and stereo peak levels; both clips in each before/after pair use the same listening
+gain, so a quieter replacement table is not hidden by independent normalization.
+
+FREEZE aligns its frames to one another as before. The phase selector's KEEP/OFF
+choices apply to continuous bakes, not the existing FREEZE algorithm; this is an
+existing limitation, not a change to the baked phase behaviour.
