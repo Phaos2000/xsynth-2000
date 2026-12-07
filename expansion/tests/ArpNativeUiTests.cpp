@@ -340,8 +340,21 @@ int main(){try{
       click(arpUi::tab(2));click(arpUi::settings(5,false));paint();
       const auto startEdits=requests;const auto startHost=host;const auto stored=state;
       const auto original=arp::state::encode(*doc.arp);
+      auto dialogKey=[&](WPARAM k){
+        MSG msg{};msg.hwnd=w;msg.message=WM_KEYDOWN;msg.wParam=k;
+        return SendMessageW(w,WM_GETDLGCODE,k,reinterpret_cast<LPARAM>(&msg));
+      };
+      auto menuKeys=[&]{
+        for(WPARAM k:{VK_LEFT,VK_RIGHT,VK_UP,VK_DOWN,VK_RETURN,VK_ESCAPE})
+          check((dialogKey(k)&DLGC_WANTMESSAGE)!=0,"ARP popup must own navigation in dialog hosts");
+      };
+      // The themed lane menu can be reached through either its name or LEN.
+      const auto label=arpUi::laneLabel(1);
+      SendMessageW(w,WM_RBUTTONDOWN,MK_RBUTTON,pos(label));SendMessageW(w,WM_RBUTTONUP,0,pos(label));
+      menuKeys();key(VK_ESCAPE);
+      check((dialogKey(VK_DOWN)&DLGC_WANTALLKEYS)==0&&requests==startEdits,"closed lane menu releases keyboard routing");
       auto menuRow=[&](int row){
-        click(arpUi::laneLength(1));
+        click(arpUi::laneLength(1));menuKeys();
         for(int i=0;i<=row;++i)key(VK_DOWN);
       };
       auto action=[&](int row){menuRow(row);key(VK_RETURN);};

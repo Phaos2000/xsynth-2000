@@ -1801,6 +1801,7 @@ struct Editor::Impl {
     {LRESULT handled=0;if(!self->modalActive&&self->bridge.message(msg,wp,lp,handled))return handled;} // preset overlay is modal
     switch (msg) {
     case WM_GETDLGCODE:
+      if(self->arpMenu.isOpen()&&!self->aboutOpen)return DLGC_WANTALLKEYS;
       if(self->owner->morphPage==2&&!self->aboutOpen&&
          (wp==VK_F4||(wp=='B'&&GetKeyState(VK_CONTROL)<0)))return DLGC_WANTMESSAGE;
       break;
