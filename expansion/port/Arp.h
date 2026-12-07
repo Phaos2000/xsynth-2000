@@ -147,11 +147,11 @@ inline Clock offsetClock(Clock c,int offset,double fallback){
   return c;
 }
 struct Input {
-  enum Kind : uint8_t { Note, Sustain };
+  enum Kind : uint8_t { Note, Sustain, Panic }; // host input overflow: exact-sample safety panic
   int offset; uint8_t pitch; bool down; float velocity; int32_t noteId = -1; Kind kind = Note; uint8_t channel = 0; // Sustain: down = pedal
 };
 struct Out {
-  enum Kind : uint8_t { NoteOff, NoteOn, ModA, ModB, ToDirect }; // pedal transfer barrier, before direct MIDI
+  enum Kind : uint8_t { NoteOff, NoteOn, ModA, ModB, ToDirect, Panic }; // pedal transfer barrier, before direct MIDI
   enum Flag : uint8_t { Accent = 1, Glide = 2, KeepPitch = 4 }; // direct off: another key of this pitch remains held
   int offset; Kind kind; uint8_t pitch; float value; int32_t noteId = -1;   // value: velocity 0..1 or mod -1..1
   uint8_t flags = 0; // NoteOn: Accent, Glide; direct NoteOff: KeepPitch
@@ -159,7 +159,9 @@ struct Out {
 };
 // Largest block the caller should hand in so the output never overflows: run in chunks of <= 64 samples
 // and give out[] at least MinOutCapacity entries.
-inline constexpr int MinOutCapacity = 1024;
+// Up to 512 host inputs can each retrigger a positive ID (off+on), plus
+// 256 replayed identities, a panic's releases and generated note/mod events.
+inline constexpr int MinOutCapacity = 2048;
 
 // Stateless hash: probability and random choices are a function of (seed, step, salt), so a
 // render is identical every time, also after seeks and loop jumps.
@@ -235,7 +237,10 @@ class Engine {
   // One audio block. Inputs sorted by offset. Returns the number of events written to out, sorted by
   // offset, note-offs first at equal offsets. Pass-through when the arp is off.
   int process(const Clock &c, int n, const Input *in, int inCount, Out *out, int cap) {
-    o = out; oc = 0; ocap = cap; cursor = 0;
+    o = out; oc = 0; ocap = cap; cursor = 0;panicSlotReserved=false;
+    // A pathological MIDI burst may also fill the output list; always preserve
+    // capacity for the safety marker so the host engine can clear every voice.
+    if(cap>0)for(int i=0;i<inCount;++i)if(in[i].kind==Input::Panic){--ocap;panicSlotReserved=true;break;}
     if(panicRequest) doPanic();
     const double bpm = effectiveBpm(c.bpm,settings.freeBpm);
     pps = bpm / (60. * c.sampleRate); bpmNow = bpm;
@@ -246,14 +251,14 @@ class Engine {
     if(queuedSlot >= 0 && (!run || slotNow)) switchSlot();
     if(settings.state != State::Off) { if(settings.stepBeats != L) retime(); checkSettings(); }
     if(n <= 0) {   // flush block: keys only, the clock does not move
-      for(int i = 0; i < inCount; ++i) input(in[i], 0);
+      for(int i=0;i<inCount;++i){input(in[i],0);if(in[i].kind==Input::Panic)break;}
       finish(); return oc;
     }
     int s0 = 0;
     for(int i = 0; i <= inCount; ++i) {
       const int s1 = i < inCount ? std::clamp(in[i].offset, 0, n - 1) : n;
       if(settings.state != State::Off) segment(s0, s1);
-      if(i < inCount) input(in[i], s1);
+      if(i<inCount){input(in[i],s1);if(in[i].kind==Input::Panic)i=inCount-1;}
       s0 = std::max(s0, s1);
     }
     pos += n * pps; expected = pos; prevN = n;
@@ -289,7 +294,7 @@ class Engine {
   std::array<chords::Def, UserChords> user{};
   int sChord = -1, sChordShape = 1, sChordInv = 0, sScaleRoot = 0; chords::Mode sChordMode = chords::Mode::Fixed; chords::Voicing sChordVoice = chords::Voicing::Close; Scale sScale = Scale::Off;
   Order sOrder = Order::Up; int sOct = 1; OctOrder sOctOrder = OctOrder::Up; uint32_t sSeed = 0;
-  Out *o = nullptr; int oc = 0, ocap = 0, cursor = 0;
+  Out *o = nullptr; int oc = 0, ocap = 0, cursor = 0; bool panicSlotReserved=false;
 
   static constexpr double EpsSamples = 1e-3;
   int sampleOf(double t) const { return int(std::ceil((t - pos) / pps - EpsSamples)); }
@@ -312,7 +317,7 @@ class Engine {
     for(int i = 1; i < oc; ++i) {
       Out x = o[i]; int j = i - 1;
       // an off never moves before the on of its own pitch (a note can start and end on one sample)
-      auto before = [](const Out &a, const Out &b) { return a.offset < b.offset || (a.offset == b.offset && a.kind == Out::NoteOff && b.kind != Out::NoteOff && b.kind != Out::ToDirect && !(b.kind == Out::NoteOn && b.pitch == a.pitch)); };
+      auto before = [](const Out &a, const Out &b) { return a.offset < b.offset || (a.offset == b.offset && a.kind == Out::NoteOff && b.kind != Out::NoteOff && b.kind != Out::ToDirect && b.kind != Out::Panic && !(b.kind == Out::NoteOn && b.pitch == a.pitch)); };
       while(j >= 0 && before(x, o[j])) { o[j + 1] = o[j]; --j; }
       o[j + 1] = x;
     }
@@ -344,8 +349,8 @@ class Engine {
     if(!modSent || b != lastModB) { if(emit(off, Out::ModB, 0, b)) lastModB = b; }
     modSent = true;
   }
-  void doPanic() {
-    panicRequest = false; releaseAll(0); releasePass(0); mods(0, 0, 0);
+  void doPanic(int off=0) {
+    panicRequest = false; releaseAll(off); releasePass(off); mods(off, 0, 0);
     nHeld = 0; physical.fill(0); keyCount=0;pass.fill(0); nPhysical = 0; sustain = false; run = false; dirty = true;
   }
 
@@ -467,6 +472,7 @@ class Engine {
   }
   void input(const Input &k, int off) {
     if(k.kind == Input::Sustain) { sustainPedal(k.down, off); return; }
+    if(k.kind==Input::Panic){doPanic(off);if(panicSlotReserved){++ocap;panicSlotReserved=false;}emit(off,Out::Panic,0,0);return;}
     if(k.pitch>=128)return;
     const bool firstPhysical=nPhysical==0;
     if(k.down){

@@ -399,6 +399,29 @@ int main(int argc, char **argv) {
       check(component->setState(&prior)==kResultOk,"restore state after ARPS test");
       std::cout<<"PASS host ARPS state, selected slot playback and roundtrip\n";
     }
+    { // Pathological host burst: the dropped note-off must trigger an exact-sample safety release.
+      MemoryStream prior;check(component->getState(&prior)==kResultOk,"save before overflow");
+      auto fixture=xs::defaults();fixture[xs::VoiceMode]=1.;fixture[xs::ArpState]=0.;
+      auto bytes=xs::protect::encodeHost(fixture,{},false);MemoryStream input(bytes.data(),bytes.size());
+      check(component->setState(&input)==kResultOk,"restore overflow fixture");
+      component->setActive(true);processor->setProcessing(true);
+      EventList events(1024);Event on{};on.type=Event::kNoteOnEvent;on.noteOn.pitch=48;on.noteOn.velocity=1;on.noteOn.noteId=731;
+      check(events.addEvent(on)==kResultOk,"overflow note on");
+      Event dummy{};dummy.type=Event::kNoteOffEvent;dummy.sampleOffset=17;dummy.noteOff.pitch=80;
+      for(int i=0;i<511;++i){dummy.noteOff.noteId=i;check(events.addEvent(dummy)==kResultOk,"overflow dummy release");}
+      Event release{};release.type=Event::kNoteOffEvent;release.sampleOffset=37;release.noteOff.pitch=48;release.noteOff.noteId=731;
+      check(events.addEvent(release)==kResultOk,"overflow matching release");
+      ParameterChanges changes;int32 q=0;auto pedal=changes.addParameterData(xs::hostId(xs::Sustain),q);pedal->addPoint(0,1.,q);
+      float l[64]{},r[64]{};float*channels[]={l,r};AudioBusBuffers output{};output.numChannels=2;output.channelBuffers32=channels;
+      ProcessData data{};data.processMode=kOffline;data.symbolicSampleSize=kSample32;data.numSamples=64;data.numOutputs=1;data.outputs=&output;data.inputEvents=&events;data.inputParameterChanges=&changes;
+      check(processor->process(data)==kResultOk,"process overflow burst");
+      MemoryStream after;check(component->getState(&after)==kResultOk,"save overflow state");
+      xs::State actual{};xs::table::Document assets;
+      check(xs::decodeDocument(reinterpret_cast<const uint8_t*>(after.getData()),after.getSize(),actual,assets)&&actual[xs::Sustain]==0.,"overflow left a held pedal");
+      processor->setProcessing(false);component->setActive(false);prior.seek(0,IBStream::kIBSeekSet,nullptr);
+      check(component->setState(&prior)==kResultOk,"restore after overflow");
+      std::cout<<"PASS host event overflow safety release\n";
+    }
     auto view = controller->createView(ViewType::kEditor);
     check(view != nullptr, "editor interface");
     EditHandler handler;

@@ -211,6 +211,36 @@ static void gridContext(){
     check(barGrid(4096,meter[0],meter[1],0.,false,true)!=expected,"old zero-tempo reanchor must reproduce grid error");
   }
 }
+static void inputOverflow(){
+  ar::HostInputs input{};int count=0;
+  for(int i=0;i<ar::MaxHostInputs;++i)ar::appendHostInput(input,count,{17,80,false,0.f,i});
+  ar::appendHostInput(input,count,{37,48,false,0.f,731}); // first dropped event: a necessary release
+  ar::appendHostInput(input,count,{42,60,true,1.f,999}); // discarded after panic
+  check(count==ar::MaxHostInputs+1&&input.back().kind==ar::Input::Panic&&input.back().offset==37,"host burst did not reserve exactly one panic at first dropped input");
+  for(auto mode:{ar::State::Off,ar::State::On}){
+    PedalHost h;ar::Input down{0,48,true,1.f,731};h.run(mode,true,&down);
+    const int pitch=mode==ar::State::Off?48:60;
+    check(h.gates(pitch)==1,"overflow fixture missing held voice");
+    ar::Clock c{120,true,1./24000,true,48000};
+    std::array<ar::Out,ar::MinOutCapacity>out{};
+    int n=h.arp.process(c,64,input.data(),count,out.data(),out.size());
+    int marker=-1;
+    for(int i=0;i<n;++i){
+      const auto&e=out[i];
+      if(e.kind==ar::Out::Panic){marker=e.offset;h.synth->allOff();h.router.reset();}
+      else if(e.kind==ar::Out::NoteOn||e.kind==ar::Out::NoteOff)h.synth->note(e.pitch,e.kind==ar::Out::NoteOn,e.value,e.noteId,(e.flags&ar::Out::KeepPitch)!=0);
+    }
+    check(marker==37&&h.gates(pitch)==0&&h.arp.heldCount()==0&&h.synth->state[Sustain]==0,"host overflow left stuck voice or pedal");
+    h.run(ar::State::Off,false,&down);check(h.gates(48)==1,"engine failed to resume on next valid note");
+  }
+  { // Even a pathological full output list must retain its panic marker.
+    ar::Engine arp;ar::HostInputs in{};int count=0;
+    for(int i=0;i<ar::MaxHostInputs;++i)ar::appendHostInput(in,count,{0,60,true,1.f,88});
+    ar::appendHostInput(in,count,{37,60,false,0.f,88});
+    std::array<ar::Out,1024>out{};int n=arp.process({120,true,0,true,48000},64,in.data(),count,out.data(),out.size());
+    check(n<=int(out.size())&&n>0&&out[n-1].kind==ar::Out::Panic&&out[n-1].offset==37,"saturated output list dropped emergency marker");
+  }
+}
 int main(){try{
   check(ar::chunkSamples<Lane>(nullptr,0,0,512)==64,"normal chunk changed");
   check(ar::chunkSamples<Lane>(nullptr,0,0,17)==17,"short block changed");
@@ -230,7 +260,7 @@ int main(){try{
     check(ref==expected,"note leaked through muted ARP or was delayed at a boundary");
     for(int block:{7,17,64,127,256})check(replay(block,offset)==ref,"automation timing depended on host block size");
   }
-  pedalTransition();noteIdentity();gridContext();
+  pedalTransition();noteIdentity();gridContext();inputOverflow();
   std::cout<<"PASS ARP scheduler "<<checks<<" checks; exact on/off/panic at samples 101/137/138, block sizes 1,7,17,64,127,256\n";
   return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

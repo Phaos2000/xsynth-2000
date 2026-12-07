@@ -71,7 +71,7 @@ class Processor : public AudioEffect {
   // (Arp.h contract), so its output never exceeds MinOutCapacity events per chunk.
   xs::arp::Engine arp;
   std::array<xs::arp::Out,xs::arp::MinOutCapacity> arpOut{};
-  std::array<xs::arp::Input,512> arpIn{};
+  xs::arp::HostInputs arpIn{};
   int arpOutCount=0,arpOutNext=0,arpChunkStart=0,arpChunkEnd=0,arpSlot=-1;
   xs::arp::SustainRouter sustainRouter;
   void arpReset(){arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;sustainRouter.reset();engine.setArpMods(0,0);}
@@ -273,11 +273,9 @@ public:
       const bool directDown=route.directValue&&!route.deferDirect;
       if((engine.state[xs::Sustain]>=.5)!=directDown)engine.set(xs::Sustain,directDown?1.:0.);
       while(eventReady && (n==0 || event.sampleOffset<start+n || start+n>=data.numSamples)) {
-        if(inCount<int(arpIn.size())){
-          const int off=std::clamp(int(event.sampleOffset)-start,0,std::max(0,n-1));
-          if(event.type==Event::kNoteOnEvent&&event.noteOn.pitch>=0&&event.noteOn.pitch<128)arpIn[inCount++]={off,uint8_t(event.noteOn.pitch),event.noteOn.velocity>0,event.noteOn.velocity,event.noteOn.noteId,xs::arp::Input::Note,uint8_t(event.noteOn.channel)};
-          else if(event.type==Event::kNoteOffEvent&&event.noteOff.pitch>=0&&event.noteOff.pitch<128)arpIn[inCount++]={off,uint8_t(event.noteOff.pitch),false,0.f,event.noteOff.noteId,xs::arp::Input::Note,uint8_t(event.noteOff.channel)};
-        }
+        const int off=std::clamp(int(event.sampleOffset)-start,0,std::max(0,n-1));
+        if(event.type==Event::kNoteOnEvent&&event.noteOn.pitch>=0&&event.noteOn.pitch<128)xs::arp::appendHostInput(arpIn,inCount,{off,uint8_t(event.noteOn.pitch),event.noteOn.velocity>0,event.noteOn.velocity,event.noteOn.noteId,xs::arp::Input::Note,uint8_t(event.noteOn.channel)});
+        else if(event.type==Event::kNoteOffEvent&&event.noteOff.pitch>=0&&event.noteOff.pitch<128)xs::arp::appendHostInput(arpIn,inCount,{off,uint8_t(event.noteOff.pitch),false,0.f,event.noteOff.noteId,xs::arp::Input::Note,uint8_t(event.noteOff.channel)});
         ++eventIndex;
         eventReady=eventIndex<eventCount && data.inputEvents->getEvent(eventIndex,event)==kResultOk;
       }
@@ -296,6 +294,7 @@ public:
           case xs::arp::Out::ModA:engine.setArpMods(o.value,engine.arpMod(1));break;
           case xs::arp::Out::ModB:engine.setArpMods(engine.arpMod(0),o.value);break;
           case xs::arp::Out::ToDirect:if((engine.state[xs::Sustain]>=.5)!=sustainRouter.physical)engine.set(xs::Sustain,sustainRouter.physical?1.:0.);break;
+          case xs::arp::Out::Panic:engine.allOff();sustainRouter.reset();numericChanged=true;break;
         }
       }
     };
