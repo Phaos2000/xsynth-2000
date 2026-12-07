@@ -63,6 +63,19 @@ inline bool unit(const char*end,std::initializer_list<const char*>units,const ch
     if(same){const char*rest=end+k;while(*rest==' ')++rest;if(!*rest){if(matched)*matched=u;return true;}}}
   return false;
 }
+// ARP's percentage strings are physical: gate 1..200%, swing 50..75%,
+// chance and accent 0..100%. Keep bare normalized numbers accepted by older
+// hosts; do not change existing host parameter IDs or plain mappings.
+inline bool isArpPercentage(int id){return id==ArpGate||id==ArpSwing||id==ArpChance||id==ArpAccent;}
+inline bool parseArpPercentage(int id,const char*b,double&n){
+  if(!isArpPercentage(id)||!b)return false;
+  char*end=nullptr;const double v=std::strtod(b,&end);const char*matched=nullptr;
+  if(end==b||!std::isfinite(v)||!unit(end,{"%"},&matched))return false;
+  if(!*matched){n=std::clamp(v,0.,1.);return true;}
+  const double amount=v/100.;
+  const double normalized=id==ArpGate?(amount-.01)/1.99:id==ArpSwing?(amount-.5)/.25:amount;
+  n=std::clamp(normalized,0.,1.);return true;
+}
 inline bool parse(int id,const char*b,const Context&c,double&n){
   if(!std::strncmp(b,"+/-",3))b+=3; // bipolar depth readouts
   char*end=nullptr;double v=std::strtod(b,&end);if(end==b||!std::isfinite(v))return false;

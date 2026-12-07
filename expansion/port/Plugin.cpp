@@ -615,6 +615,7 @@ public:
     if(xs::text::owns(id)){double n=0;if(!xs::text::parse(id,b,context,n))return kResultFalse;value=xs::stepped(id,n);return kResultOk;}
     if((id==xs::Curve1||id==xs::Curve2)&&!std::strcmp(b,"LOG")){value=1;return kResultOk;} // pre-rename host text
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst&&xs::lfoBase(id)==6&&context.hzLaw){double n=0;if(!xs::text::parse(6,b,context,n))return kResultFalse;value=n;return kResultOk;}
+    if(xs::text::isArpPercentage(id))return xs::text::parseArpPercentage(id,b,value)?kResultOk:kResultFalse;
     if(id==xs::VcfBResonance||id==xs::VcfBKeytrack){char*e=nullptr;double v=std::strtod(b,&e);if(e==b||!std::isfinite(v)||!xs::text::unit(e,{"%"}))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
     if(id==xs::DistOutput){char*e=nullptr;double v=std::strtod(b,&e);if(e==b||!std::isfinite(v)||!xs::text::unit(e,{"dB"}))return kResultFalse;value=std::clamp((v+12)/24,0.,1.);return kResultOk;}
     if(id>=xs::OscSourceFirst&&id<xs::PositionRouteFirst&&((id-xs::OscSourceFirst)%6==1||(id-xs::OscSourceFirst)%6==2)){char*end=nullptr;long number=std::strtol(b,&end,10);if(end==b||*end||number<0||number>xs::stepsFor(id))return kResultFalse;value=number/double(xs::stepsFor(id));return kResultOk;}

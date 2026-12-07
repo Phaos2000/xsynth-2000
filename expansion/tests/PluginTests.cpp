@@ -232,6 +232,18 @@ int main(int argc, char **argv) {
       }
       std::cout<<"PASS "<<cases<<" LFO/MORPH host text and plain unit roundtrips\n";
     }
+    { // Host automation text is physical percent; legacy bare normalized input/host plain mapping remain unchanged.
+      int count=0;
+      for(int id:{xs::ArpGate,xs::ArpSwing,xs::ArpChance,xs::ArpAccent}){
+        const double scale=id==xs::ArpGate?199.:id==xs::ArpSwing?25.:100.;
+        for(int i=0;i<=1000;++i){double n=i/1000.;String128 label{};ParamValue parsed=-1;
+          check(controller->getParamStringByValue(xs::hostId(id),n,label)==kResultOk&&controller->getParamValueByString(xs::hostId(id),label,parsed)==kResultOk&&std::abs(parsed-n)<=.5/scale+1.e-12,"ARP percent host roundtrip");
+          check(std::abs(controller->normalizedParamToPlain(xs::hostId(id),n)-n*100.)<1.e-10&&std::abs(controller->plainParamToNormalized(xs::hostId(id),n*100.)-n)<1.e-10,"ARP plain mapping compatibility");++count;}
+        String128 legacy{};UString(legacy,128).fromAscii("0.25");ParamValue parsed=-1;
+        check(controller->getParamValueByString(xs::hostId(id),legacy,parsed)==kResultOk&&parsed==.25,"legacy ARP bare normalized input");
+      }
+      std::cout<<"PASS "<<count<<" ARP percentage host string/plain roundtrips\n";
+    }
     // Editor stepping must never quantize processor queues, host controller
     // values or recalled state for pitch Amount parameters.
     {
