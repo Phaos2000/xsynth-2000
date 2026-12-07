@@ -273,6 +273,8 @@ int main(int argc, char **argv) {
         }
       }
       {auto tab=lfoTabs::bounds(0);scaledClick(tab.x+tab.w/2,tab.y+48+tab.h/2);}
+      // The preceding destination menu picked its final entry (ARP Accent) for each slot.
+      document.matrixTargets.fill(0);
       const int identities[]={0,1,11,12,13,2,3,4,5,6,7,8,9,10,14,15};
       static_assert(sizeof identities/sizeof *identities==SourceCount);
       for(int slot=0;slot<12;++slot)for(int display=0;display<SourceCount;++display){
@@ -292,6 +294,8 @@ int main(int argc, char **argv) {
       }
     }
 
+    check(sourceMenuChecks==MatrixSlots*SourceCount*4,"Not all ordinary source choices/slots/scales inspected");
+    const int ordinarySourceMenus=sourceMenuChecks;
     // Native ARP target source menu: unsafe generated-voice/ARP feedback sources
     // remain visible but disabled, and an injected disabled result cannot write.
     pointerScale=1;editor.resize(xs::NativeWidth,xs::NativeHeight);
@@ -326,7 +330,7 @@ int main(int argc, char **argv) {
     int preservedModifierOffChecks=0;
     for(int slot=0;slot<MatrixSlots;++slot)for(int target=LfoModifierDestinationFirst;target<RouteDestinationCount;++target)if(documentMatrixTarget(target)){state=defaults();document.matrixTargets[slot]=uint8_t(target);state[matrixId(slot)]=.1;state[matrixId(slot,2)]=.91;auto before=state;auto c=matrixControls()[slot*3+1];expectedDestinationOff=false;expectedDestination=target;popupChoice=destinationMenu::OffCommand;click(w,c.x+c.w/2,c.y+48+8);pump();popupChoice=-999;expectedDestination=-1;if(!(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target))std::cerr<<"preserve-off slot="<<slot<<" target="<<target<<" source="<<effectiveSource(state,slot)<<" amount="<<state[matrixId(slot,2)]<<" saved="<<int(document.matrixTargets[slot])<<" shown="<<displayedDestination(slot)<<"\\n";check(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target,"Destination Off erased a new modifier target or amount");++preservedModifierOffChecks;}
     std::cout<<"PASS "<<preservedModifierOffChecks<<" destination Off operations preserve all 16 modifier targets across all 12 routes\n";
-    check(sourceMenuChecks==12*SourceCount*4,"Not all source choices/slots/scales inspected");
+    check(sourceMenuChecks-ordinarySourceMenus==8*MatrixSlots,"Not all ARP target source menus inspected");
     check(lfoShapeMenuChecks==4*8*4*4,"Not all LFO shapes/tabs/scales inspected");
     std::cout<<"PASS all 8 LFO shapes: every starting shape, forward/backward clamping, menu/wheel coherence, 4 LFOs x 4 scales; unrelated state preserved\n";
     std::cout<<"PASS exact Source menu order/checkmarks and all 16 identities on 12 slots at 4 scales; stable /10, LFO and arp extension encoding; forward/reverse wheel mapping\n";

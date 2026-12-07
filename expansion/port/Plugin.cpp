@@ -71,6 +71,7 @@ struct DenormalGuard {
 class Processor : public AudioEffect {
   xs::Engine engine;
   xs::morph::Runtime morph; // MORPH layer between host writes and the engine (inert with no snapshots)
+  xs::morph::TickClock morphTick;
   uint32_t morphNoise=0x6d6f7270;
   std::atomic<double> morphShown{-1},morphShownY{0};       // live position for the editor (-1 = inactive)
   std::atomic<int> morphAuditionPoint{-1};  // editor EDIT: snapshot 0..3; HOLD: 4..7 (impulse glide); -1 = live
@@ -151,7 +152,7 @@ public:
   tresult PLUGIN_API setupProcessing(ProcessSetup &s) override {
     if (!std::isfinite(s.sampleRate) || s.sampleRate < 1)
       return kResultFalse;
-    engine.reset(s.sampleRate);morph.setSampleRate(s.sampleRate);editorTempo.store(120,std::memory_order_relaxed);editorRate.store(s.sampleRate,std::memory_order_relaxed);
+    engine.reset(s.sampleRate);morph.setSampleRate(s.sampleRate);morphTick.reset();editorTempo.store(120,std::memory_order_relaxed);editorRate.store(s.sampleRate,std::memory_order_relaxed);
     // Bounded recovery avoids a long exponential attenuation tail after a rare peak.
     protection.prepare(s.sampleRate,1,20,-1,true);
     return AudioEffect::setupProcessing(s);
@@ -170,7 +171,7 @@ public:
   tresult PLUGIN_API setActive(TBool on) override {
     wasPlaying = false;
     protection.reset();
-    engine.reset(processSetup.sampleRate > 0 ? processSetup.sampleRate : 44100);arpReset();
+    engine.reset(processSetup.sampleRate > 0 ? processSetup.sampleRate : 44100);arpReset();morphTick.reset();
 #ifdef XSYNTH_WORKER_THREADS
     engine.attachWorkers(nullptr);workers.reset();
     // Resource exhaustion must leave a usable serial processor, not an exception
@@ -185,7 +186,7 @@ public:
   tresult PLUGIN_API setProcessing(TBool on) override {
     if (!on) {
       protection.reset();
-      engine.reset(processSetup.sampleRate > 0 ? processSetup.sampleRate : 44100);arpReset();
+      engine.reset(processSetup.sampleRate > 0 ? processSetup.sampleRate : 44100);arpReset();morphTick.reset();
       wasPlaying = false;
     }
     return kResultOk;
@@ -267,7 +268,7 @@ public:
     const xs::table::Document* restoredAssets=nullptr;int assetOwner=-1;
     if(states.audioRestore(restored,restoredAssets,assetOwner)) {
       if(restored.applyParameters){engine.setAssets(factory,restoredAssets,assetOwner);for(int i=0;i<xs::Count;++i)if(!restored.preservePerformance || (i!=30&&i!=31&&i!=xs::AllNotesOff&&i!=xs::AllSoundsOff&&i!=xs::Pressure&&i!=xs::Sustain&&i!=xs::Sostenuto))engine.set(i,restored.value[i]);
-        morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);
+        morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);morphTick.reset();
         const int arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);sustainRouter.reset(restored.preservePerformance?sustainRouter.physical:restored.value[xs::Sustain]>=.5);
         if(restoredAssets&&restoredAssets->arp)arp.restorePatch(*restoredAssets->arp,arpSlot);
         else arp.restorePatch(xs::arp::Patch{},arpSlot);slotSelection.restore(arp);}
@@ -402,21 +403,22 @@ public:
       if(i==arpChunkEnd){
         int n=xs::arp::chunkSamples(lanes.data(),active,i,data.numSamples-i);
         n=xs::arp::matrix::limitedChunk(n,engine.state,engine.arpMatrixSlots(),lanes.data(),active,i);
-        if(morph.isActive())n=std::min(n,i%xs::morph::TickSamples==0?1:xs::morph::TickSamples-i%xs::morph::TickSamples+1);
+        if(morph.isActive())n=std::min(n,morphTick.arpSpan());
         runArp(i,n);
       }
       applyArp(i);
-      if(morph.isActive()&&i%xs::morph::TickSamples==0){xs::morph::Inputs in;in.wheel=engine.state[31];in.pressure=engine.state[xs::Pressure];in.bend=engine.state[30];for(int l=0;l<4;++l)in.lfo[l]=engine.morphLfo(l);in.arp[0]=engine.arpMod(0);in.arp[1]=engine.arpMod(1);if(morph.wantsEnvelope()){in.eg[0]=engine.morphEnvelope(0);in.eg[1]=engine.morphEnvelope(1);}morph.tick(engine,in);}
+      if(morph.isActive()&&morphTick.due()){xs::morph::Inputs in;in.wheel=engine.state[31];in.pressure=engine.state[xs::Pressure];in.bend=engine.state[30];for(int l=0;l<4;++l)in.lfo[l]=engine.morphLfo(l);in.arp[0]=engine.arpMod(0);in.arp[1]=engine.arpMod(1);if(morph.wantsEnvelope()){in.eg[0]=engine.morphEnvelope(0);in.eg[1]=engine.morphEnvelope(1);}morph.tick(engine,in);}
       int span=1;
 #ifdef XSYNTH_WORKER_THREADS
       // Host note events are already consumed by runArp. Bound the render by
       // its pending outputs AND the independent slot writeback marker.
       const int nextOut=arpOutNext<arpOutCount?arpChunkStart+arpOut[arpOutNext].offset:-1;
       const int nextSlot=slotTransition.offset>=0?arpChunkStart+slotTransition.offset:-1;
-      const int untilMorph=morph.isActive()?xs::morph::TickSamples-i%xs::morph::TickSamples:64;
+      const int untilMorph=morph.isActive()?morphTick.untilTick():64;
       span=xs::arp::renderSpan(lanes.data(),active,i,data.numSamples-i,arpChunkEnd,nextOut,nextSlot,untilMorph);
 #endif
       const int rendered=engine.nextBlock(blockLeft,blockRight,span);
+      if(morph.isActive())morphTick.advance(rendered);else morphTick.reset();
       for(int k=0;k<rendered;++k,++i) {
         float left=blockLeft[k],right=blockRight[k];
         protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;

@@ -41,3 +41,10 @@ xs_gui_test(xsynth_arp_native_ui_tests ArpNativeUiTests.cpp)
 add_test(NAME arp_native_ui COMMAND xsynth_arp_native_ui_tests)
 xs_gui_test(xsynth_morph_ui_tests MorphUiTests.cpp)
 add_test(NAME morph_ui COMMAND xsynth_morph_ui_tests)
+
+# Opt-in screenshot evidence on the isolated hosted Windows validation branch.
+option(XSYNTH_GUI_WAVE_PROOFS "Build native Wave Programmer visual proofs" OFF)
+if(XSYNTH_GUI_WAVE_PROOFS)
+ xs_gui_test(xsynth_wave_programmer_proofs WaveProgrammerProofTests.cpp)
+ add_test(NAME wave_programmer_proofs COMMAND xsynth_wave_programmer_proofs "${CMAKE_CURRENT_BINARY_DIR}/wave-programmer-proofs")
+endif()

@@ -1476,7 +1476,7 @@ public:
     auto releaseB=[&](int slot){releaseS(slot);if(state[BFilterRouteFirst+slot]!=0){state[BFilterRouteFirst+slot]=0;changed=true;routesDirty=true;}};
     if(id>=BFilterRouteFirst&&id<PreDistortionCount)releaseS(id-BFilterRouteFirst);
     if(id>=PositionRouteFirst&&id<RasterFirst)releaseB(id-PositionRouteFirst);
-    if(matrixDestination(id)||expandedDestination(id)|| (id>=DetuneRouteFirst&&id<PreFourLfoCount)){int slot=matrixDestination(id)?matrixSlot(id):expandedDestination(id)?id-ExpandedDestinationFirst:id-DetuneRouteFirst;state[PositionRouteFirst+slot]=0;releaseB(slot);}
+    if(matrixDestination(id)||expandedDestination(id)|| (id>=DetuneRouteFirst&&id<PreFourLfoCount)){int slot=matrixDestination(id)?matrixSlot(id):expandedDestination(id)?id-ExpandedDestinationFirst:id-DetuneRouteFirst;if(state[PositionRouteFirst+slot]!=0){state[PositionRouteFirst+slot]=0;changed=true;routesDirty=true;}releaseB(slot);}
     if(legacyDestination(id)||expandedDestination(id)){
       int extension=DetuneRouteFirst+(legacyDestination(id)?(id-MatrixFirst)/3:id-ExpandedDestinationFirst);
       if(state[extension]!=0){state[extension]=0;changed=true;routesDirty=true;classify();}

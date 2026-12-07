@@ -266,6 +266,37 @@ int main() {
       check(in.eg[0] < 1e-3 && std::abs(e->state[21] - p[21]) < 1e-3, "after release the morph returns to A");
       std::cout << "M2 sources: velocity, key, note random, EG1 (peak " << peak << ") pass" << std::endl;
     }
+    // Fixed-rate morph glides and tick values must be independent of host
+    // callback length and variable worker consumption (including short spans).
+    {
+      struct Fake {State state=defaults();void set(int id,double value){state[id]=value;}};
+      auto run=[&](int block,int workerSpan){
+        Fake e;auto host=e.state;host[MorphSource]=0;host[MorphGlide]=defaults()[MorphGlide];
+        morph::Runtime rt;rt.setSampleRate(48000);morph::Set m;m.overlays[0].put(21,.9);
+        rt.install(m,host.data(),e);morph::TickClock clock;morph::Inputs in;
+        std::vector<double> trace;constexpr int total=1025;
+        for(int begin=0;begin<total;begin+=block){
+          int end=std::min(total,begin+block);
+          for(int f=begin;f<end;){
+            if(f==3||f==109||f==227)rt.write(MorphPosition,f==3?1.:f==109?.2:.8,e);
+            check(clock.due()==(f%morph::TickSamples==0),"MORPH tick shifted with host callback");
+            if(clock.due())rt.tick(e,in);
+            const int toEvent=f<3?3-f:f<109?109-f:f<227?227-f:end-f;
+            int n=std::min({end-f,workerSpan,clock.untilTick(),toEvent});
+            // ARP cannot see a future effective morph value; its previous
+            // cap includes the following tick's sample but not beyond it.
+            check(clock.arpSpan()==(f%morph::TickSamples==0?1:morph::TickSamples-f%morph::TickSamples+1),"ARP MORPH cap shifted");
+            for(int i=0;i<n;++i)trace.push_back(e.state[21]);
+            f+=n;clock.advance(n);
+          }
+        }
+        return trace;
+      };
+      const auto expected=run(1,1);
+      check(expected[0]!=expected[32],"MORPH cadence test did not drive a glide");
+      for(int block:{7,17,31,64,127,512})for(int workerSpan:{1,3,16,64})
+        check(run(block,workerSpan)==expected,"MORPH stream differed with host/worker partition");
+    }
     // ---- cost: morph 16 parameters on a sweeping wheel, 32 voices
     {
       auto p = patch(); p[Voices] = 1; p[VoicesExtension] = .5; // 32 voices

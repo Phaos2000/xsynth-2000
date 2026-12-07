@@ -25,6 +25,17 @@ inline constexpr uint16_t FormatVersion = 1;    // MRPH sub-chunk version
 inline constexpr size_t MaxPayloadBytes = 8192; // reserved in the EDT budget
 static_assert(Count <= MaxEntries, "overlay capacity must cover every parameter id");
 
+// Stream-relative control cadence. Host process callbacks and worker spans
+// can end anywhere in a control period; neither is a new morph tick.
+struct TickClock {
+  int phase=0;
+  void reset(){phase=0;}
+  bool due() const {return phase==0;}
+  int untilTick() const {return TickSamples-phase;} // samples renderable after handling this sample's tick
+  int arpSpan() const {return due()?1:untilTick()+1;} // ARP runs before the tick on its boundary sample
+  void advance(int samples){phase=(phase+samples)%TickSamples;}
+};
+
 // Combined editor sources. The legacy host selectors keep the original /13 encoding.
 enum Source : int { Off, Wheel, PressureSource, Bend, Expression, Lfo1, Lfo2, Lfo3, Lfo4,
                     Velocity, KeySource, NoteRandom, Eg1, Eg2, ArpModA, ArpModB, SourceCount };
@@ -269,7 +280,7 @@ public:
     if(!valid(velocity)||key<0||key>127||!valid(random))return; // protect both axes and the discrete latch
     lastInputs.velocity = velocity; lastInputs.key = key / 127.; lastInputs.random = random; noteEvent = true;
   }
-  // Call every TickSamples samples (and at block start). Writes only rows whose
+  // Call every TickSamples rendered samples, independent of host block size. Writes only rows whose
   // value changed; skips everything while the position is still.
   template<class E> void tick(E &engine, const Inputs &in, bool force = false) {
     lastInputs.wheel = in.wheel; lastInputs.pressure = in.pressure; lastInputs.bend = in.bend; lastInputs.expression = in.expression;

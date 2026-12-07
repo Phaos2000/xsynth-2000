@@ -1,8 +1,7 @@
 // GPL-2.0-or-later. Integration-tree variant. Offline exactness oracle, never in plugin (cloud work 2026-12-06).
-// Renders every destination x 3 sources x
-// 2 signed amounts (LFO 1/EG2/Note Random), 15 sources -> VCF Cutoff, 24 mixed
-// 12-route patches) through the same note script as
-// CpuCutRoutes check, and prints one 64-bit FNV hash of the stereo output per case.
+// Renders every audio destination x 3 sources x 2 signed amounts (LFO 1/EG2/Note Random),
+// 15 sources -> VCF Cutoff, and 24 mixed 12-route patches through the same note script
+// as CpuCutRoutes, and prints one 64-bit FNV hash of the stereo output per case.
 // Two builds are bit-identical on a case when their hashes match.
 // Usage: cpu_cut_golden <distortion 0..10> [shard] [shards]
 #include "Core.h"
@@ -60,12 +59,14 @@ void route(Case&k,int slot,int source,int destination,double amount){
 }
 std::string destName(int d){return d<xs::DestinationCount?std::string(xs::Destinations[d]):"LFO"+std::to_string(xs::lfoTargetIndex(d)+1)+" target "+std::to_string(d);}
 std::vector<Case> cases(int distortion){
+ // Keep the direct-note audio fixtures and their indices stable. ARP Gate,
+ // Chance, and Accent only affect the scheduler, which this harness bypasses.
  std::vector<Case> c;const int sources[3]={1,3,9};const double amounts[2]={.7,-.45};
- for(int d=0;d<xs::RouteDestinationCount;++d)for(int src:sources)for(double amount:amounts){
+ for(int d=0;d<xs::LfoGlobalDestinationEnd;++d)for(int src:sources)for(double amount:amounts){
   Case k{std::string(xs::Sources[src])+" -> "+destName(d)+(amount<0?" (neg)":""),baseState(distortion)};route(k,0,src,d,amount);c.push_back(std::move(k));}
  for(int src=1;src<xs::SourceCount;++src){Case k{std::string(xs::Sources[src])+" -> VCF Cutoff",baseState(distortion)};route(k,0,src,8,.7);c.push_back(std::move(k));}
  for(int seed=0;seed<24;++seed){Case k{"12 mixed routes, seed "+std::to_string(seed),baseState(distortion)};
-  for(int slot=0;slot<12;++slot)route(k,slot,1+(slot*7+seed*3)%(xs::SourceCount-1),(slot*11+seed*5)%xs::RouteDestinationCount,((slot+seed)%5-2)*.3+.1);c.push_back(std::move(k));}
+  for(int slot=0;slot<12;++slot)route(k,slot,1+(slot*7+seed*3)%(xs::SourceCount-1),(slot*11+seed*5)%xs::LfoGlobalDestinationEnd,((slot+seed)%5-2)*.3+.1);c.push_back(std::move(k));}
  {Case k{"no route",baseState(distortion)};c.push_back(std::move(k));}
  return c;
 }

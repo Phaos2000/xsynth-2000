@@ -1,0 +1,32 @@
+name: Native Wave Programmer visual proofs (Windows, MSVC)
+on:
+  push:
+    branches: [ 'validation/xsynth-combined-audit' ]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  wave-programmer-proofs:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native proof target
+        run: cmake -S expansion/ci/gui -B build-gui-wave-proofs -A x64 -DXSYNTH_GUI_WAVE_PROOFS=ON
+      - name: Build only native proof target (one compiler)
+        shell: pwsh
+        run: |
+          $env:_CL_ = '/MP1'
+          cmake --build build-gui-wave-proofs --config Release --target xsynth_wave_programmer_proofs --parallel 1 -- /p:CL_MPCount=1
+          exit $LASTEXITCODE
+      - name: Capture native PNGs
+        run: ctest --test-dir build-gui-wave-proofs -C Release -R '^wave_programmer_proofs$' --output-on-failure --timeout 300
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-wave-programmer-proofs
+          path: |
+            build-gui-wave-proofs/wave-programmer-proofs/*.png
+            build-gui-wave-proofs/wave-programmer-proofs/proofs.csv
+          if-no-files-found: error

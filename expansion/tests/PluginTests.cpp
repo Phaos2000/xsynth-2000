@@ -607,7 +607,7 @@ int main(int argc, char **argv) {
         if(mode==ChanceRoute)fixture[xs::matrixId(slots[1],2)]=0.;
         if(mode==AccentRoute)fixture[xs::matrixId(slots[2],2)]=.875;
         auto inputDoc=doc;if(viaMessage)inputDoc.matrixTargets={};
-        const auto bytes=xs::protect::encodeHost(fixture,inputDoc,false);
+        auto bytes=xs::protect::encodeHost(fixture,inputDoc,false);
         MemoryStream initial(bytes.data(),bytes.size());
         check(component->setState(&initial)==kResultOk&&component->setActive(true)==kResultOk
           &&processor->setProcessing(true)==kResultOk,"restore and activate ARP matrix fixture");
