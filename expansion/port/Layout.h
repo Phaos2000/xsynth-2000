@@ -201,7 +201,8 @@ inline unsigned modulationRoutes(const State &s,int id,const std::array<uint8_t,
  unsigned mask=0;
  for(int slot=0;slot<MatrixSlots;++slot) {
   int k=matrixId(slot);
-  if(!effectiveSource(s,slot)||s[k+2]==.5)continue;
+  const int source=effectiveSource(s,slot);
+  if(!source||s[k+2]==.5)continue;
   int destination=renderDestination(s,effectiveRouteDestination(routeDestination(s,slot),targets[slot]));
   bool matches=false;
   if(destination>=0&&destination<HistoricalDestinationCount) {
@@ -210,8 +211,14 @@ inline unsigned modulationRoutes(const State &s,int id,const std::array<uint8_t,
     else matches=DestinationParams[destination]==(id==Division?4:id)||(destination==11&&id==6);
   }else if(destination>=LfoModifierDestinationFirst&&destination<DestinationCount)
     matches=lfoModifierParameter(destination)==id;
-  else if(destination>=DestinationCount&&destination<DestinationCount+9)
+  else if(lfoGlobalDestination(destination))
     matches=routeTargetParam(destination)==(lfoBase(id)==Division?id-8:id);
+  else if((arpDestination(destination)||distortionDestination(destination))&&matrixSourceAllowed(destination,source)){
+    constexpr int parameter[]={ArpGate,ArpChance,ArpAccent,DistMix,DistOutput,DistDrive};
+    static_assert(sizeof parameter/sizeof *parameter==RouteDestinationCount-ArpDestinationFirst);
+    // Both host parameters operate the single visible 0..200% Drive knob.
+    matches=parameter[destination-ArpDestinationFirst]==(id==DriveExtension?DistDrive:id);
+  }
   if(matches)mask|=1u<<slot;
  }
  return mask;

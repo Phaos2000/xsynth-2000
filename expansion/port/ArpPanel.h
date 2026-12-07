@@ -168,7 +168,13 @@ inline void paintPanel(Painter&p,const Palette&c,const PanelView&v){
     selector(p,c,settings(9,true),scaleText(v.values));selector(p,c,settings(10,true),paramText(ArpNoteMode,v.values[ArpNoteMode]));
     groupLabel(p,c,{ColX,editRow(11)+3,ColW,12},"FEEL",false,false);
     const char*names[]={"GATE ","SWING ","CHANCE ","ACCENT "};
-    for(int i=0;i<4;++i){auto f=FeelFields[i];auto b=settings(f.row,true);well(p,c,b);paintText(p,b,std::string(names[i])+paramText(f.id,v.values[f.id]),c.readout);compactBar(p,c,b,v.values[f.id],true);}
+    for(int i=0;i<4;++i){
+      auto f=FeelFields[i];auto b=settings(f.row,true);
+      well(p,c,b);paintText(p,b,std::string(names[i])+paramText(f.id,v.values[f.id]),c.readout);compactBar(p,c,b,v.values[f.id],true);
+      if(modulated(v.values,f.id,v.assets.matrixTargets)){
+        auto r=screen(b);p.fill({r.r()-6,r.y+3,3,3},c.accent);
+      }
+    }
     button(p,c,settings(16,true),"FILL",v.values[ArpFill]>=.5);
     groupLabel(p,c,{LaneX,editRow(0)+3,LaneW,12},"STEPS",true);
     for(int i=0;i<Steps;++i)paintStep(p,c,v,i,editStep(i));

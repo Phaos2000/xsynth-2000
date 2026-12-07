@@ -370,6 +370,7 @@ class Engine : public LegacyEngine {
 #include "VoiceStealing.h"
 #include "Pedals.h"
 #include "DistortionEngine.h"
+#include "DistortionMatrix.h"
   // Invalidate constant choices on every prepare, independently of control
   // ticks. Do not reset that counter: it also clocks pitch/filter interpolation.
   uint32_t choicesGeneration=1;
@@ -448,6 +449,7 @@ class Engine : public LegacyEngine {
     eg2Policy=discrete(Eg2Sync,state[Eg2Sync]);eg2Division=discrete(Eg2Rate,state[Eg2Rate]);
     loopKind=discrete(Loop2,state[Loop2]);lfoKind=discrete(26,state[26]);randomKind=discrete(LfoRandom,state[LfoRandom]);phaseKind=discrete(LfoPhase,state[LfoPhase]);
     if(routesDirty) {
+      clearDistortionRoutes();
       routeCount=0;routeDestinations=0;lfoRateRouted=false;lfoRouteCount=0;
       for(auto&target:lfoTargets)target.count=0;
       for(int i=0;i<MatrixSlots;++i) {
@@ -455,6 +457,7 @@ class Engine : public LegacyEngine {
         float amount=float(state[id+2]*2-1);
         if(source && amount!=0) {
           int destination=effectiveRouteDestination(routeDestination(state,i),matrixTargets[i]);
+          if(distortionDestination(destination)){addDistortionRoute(source,destination,state[id+2]*2-1);continue;}
           if(arpDestination(destination))continue; // global ARP scheduling, not a voice or LFO route
           if(lfoGlobalDestination(destination)){
             auto&target=lfoTargets[lfoTargetIndex(destination)-1];
@@ -1464,7 +1467,10 @@ public:
   const std::array<uint8_t,MatrixSlots>&arpMatrixTargets()const{return matrixTargets;}
   float morphLfo(int lfo) const {return lfoValues[std::clamp(lfo,0,3)];} // MORPH source (LFO 1..4 global value)
   // ARP mod lanes (-1..1), written by the plugin when the arp emits them; matrix sources 14/15 and MORPH sources.
-  void setArpMods(float a,float b){lfoValues[4]=a;lfoValues[5]=b;}
+  void setArpMods(float a,float b){
+    if(((distortionSources&(1u<<14))&&a!=lfoValues[4])||((distortionSources&(1u<<15))&&b!=lfoValues[5]))distortionInputsDirty=true;
+    lfoValues[4]=a;lfoValues[5]=b;
+  }
   float arpMod(int lane) const {return lfoValues[4+(lane&1)];}
   // MORPH source (M2): the newest sounding note's envelope, scaled by velocity
   // sensitivity exactly as the matrix EG sources are. Shared unison groups read
@@ -1497,7 +1503,7 @@ public:
   unsigned assetOwners()const{unsigned mask=documentOwner<0?0:1u<<documentOwner;for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active)for(const auto&t:v.tables)mask|=t.owners();return mask|retireOwners()|topologyOwners();}
   void reset(double rate) {
     LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;dcPole=float(std::exp(-2*3.14159265358979*5/rate));for(int c=0;c<3;++c)outputDcX[c]=outputDcY[c]=0;
-    resetDistortion();
+    resetDistortion();distortionSources=0;distortionRouteCount=0;distortionInputsDirty=false;
     filterRoute=0;dualEverUsed=false;dualControlFrames=0;eg2Tempo=120;
     resetWidth();topologyFromLeft=topologyFromRight=0;topologyTailRemaining=topologyTailTotal=0;topologyPending=false;topologyEpoch=0;topologyIncomingWeight=1;topologyExtraRenders=0;topologyRetained.fill(-1);topologyRetainedOld.fill(-1);
     for(auto&r:retirePool)r.count=0;batchSaturated=false;steals=retireOverflows=0;
@@ -1511,11 +1517,11 @@ public:
     value=stepped(id,value);
     if(id>=LfoFeaturesFirst&&id<LfoFeaturesEnd){if(state[id]!=value){bool active=lfoFeaturesRequireExpanded;state[id]=value;updateLfoFeatures(id);if(active!=lfoFeaturesRequireExpanded)classify();}return;}
     if(lfoBase(id)==LfoPhase&&state[lfoFeature(lfoOwner(id),4)]!=0){state[lfoFeature(lfoOwner(id),4)]=0;updateLfoFeatures();classify();}
-    if(id==DriveExtension){if(state[id]!=value){state[id]=value;requestDistortion();classify();}return;}
+    if(id==DriveExtension){if(state[id]!=value){state[id]=value;requestDistortionEdit();classify();}return;}
     if(id==VoicesExtension){if(state[id]!=value){state[id]=value;changed=true;classify();}return;}
     if(id==Voices&&state[VoicesExtension]!=0){state[VoicesExtension]=0;changed=true;classify();}
-    if(id>=PreDistortionCount&&id<PreVoicesCount){if(state[id]!=value){state[id]=value;requestDistortion();if(id==DistMode)classify();}return;}
-    if(id==DistLaw||id==DistQuality||id==DistOutput){if(state[id]!=value){state[id]=value;requestDistortion();}return;}
+    if(id>=PreDistortionCount&&id<PreVoicesCount){if(state[id]!=value){state[id]=value;requestDistortionEdit();if(id==DistMode)classify();}return;}
+    if(id==DistLaw||id==DistQuality||id==DistOutput){if(state[id]!=value){state[id]=value;requestDistortionEdit();}return;}
     if(id==Sustain||id==Sostenuto){unshareNotes();setPedal(id,value);return;}
     if(morphBaseSource(id)){state[morphExtensionId(id)]=0;state[id]=value;return;}
     if(morphSourceExtension(id)){state[id]=value;return;}
@@ -1539,6 +1545,10 @@ public:
     }
     if(matrixSource(id)&&state[SourceExtensionFirst+matrixSlot(id)]!=0){state[SourceExtensionFirst+matrixSlot(id)]=0;routesDirty=true;changed=true;classify();}
     if(value==state[id])return;
+    if(distortionSources&&(id==30||id==31||id==Pressure)){
+      const int source=id==30?8:id==31?6:7;
+      if(distortionSources&(1u<<source))distortionInputsDirty=true;
+    }
     // Spread is read per sample; it does not invalidate unrelated control caches.
     if(id==Detune){LegacyEngine::set(id,value);return;}
     if((id==27||id==28)&&!forceExpanded&&!expandedLive&&continuity().active){
@@ -1620,7 +1630,7 @@ public:
       }
     }
     if(changed)prepare();
-    if(distortionControl.live())distortionControl.advance();
+    if(distortionControl.live())advanceRoutedDistortion();
     refreshLfoModifierFeedback();
     if(!freeze){lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);} if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
     selectSharedNotes();
@@ -1711,7 +1721,9 @@ public:
     if(capture||!workers||!groupLive||groupSize<4||!expandedLive||changed)return false;
     if(topologyRemaining||topologyTailRemaining||topologyPending)return false;
     if((routeDestinations&(LfoModifierMask|LfoFeedbackMask))||lfoRouteCount||lfoModifierFeedbackMayExist||lfoFeedbackMayExist)return false; // LFO2-4 target routes read every voice
-    if(!distortionSteady(distortionControl))return false;
+    // Workers read one shared distortion configuration per span. An LFO can
+    // retarget its coefficients on the next sample even with settled ramps.
+    if(!distortionSteady(distortionControl)||(distortionControl.live()&&distortionNeedsUpdate()))return false;
     for(const auto&r:retirePool)if(r.count)return false;
     job.groupCount=0;int lastGroup=-1;
     for(int i=0;i<MemberCapacity;++i)if(const auto&v=pool[i];v.active){
@@ -1853,7 +1865,7 @@ public:
       }
     }
     if(changed)prepare();
-    if(distortionControl.live())distortionControl.advance();
+    if(distortionControl.live())advanceRoutedDistortion();
     refreshLfoModifierFeedback();
     if(!freeze){lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);} if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
     selectSharedNotes();

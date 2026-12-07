@@ -109,17 +109,20 @@ int main() {
       doc.matrixTargets[1] = ArpGateDestination;
       doc.matrixTargets[2] = ArpChanceDestination;
       doc.matrixTargets[3] = ArpAccentDestination;
+      doc.matrixTargets[4] = DistMixDestination;
+      doc.matrixTargets[5] = DistOutputDestination;
+      doc.matrixTargets[6] = DistDriveDestination;
       auto bytes = encodePreset(s, doc, sample());
       State back;table::Document assets;Meta m;
       check(decodeDocument(bytes.data(),bytes.size(),back,assets)&&back==s&&assets.matrixTargets==doc.matrixTargets
-            &&assets.slots[3]&&getMeta(assets,m),"global ARP targets share preset document without scalar changes");
+            &&assets.slots[3]&&getMeta(assets,m),"global ARP and DIST targets share preset document without scalar changes");
       constexpr size_t tagSize=2+MatrixSlots;bool found=false;
       for(size_t at=32;at+8<=bytes.size();){
         const size_t len=uint32_t(bytes[at+4])|(uint32_t(bytes[at+5])<<8)|(uint32_t(bytes[at+6])<<16)|(uint32_t(bytes[at+7])<<24);
         if(std::memcmp(bytes.data()+at,"LFMX",4)==0){
           found=true;
           check(len==tagSize&&bytes[at+8]==1&&bytes[at+9]==MatrixSlots,"LFMX wire shape changed");
-          for(int invalid:{47,64,72,76,255}){
+          for(int invalid:{47,64,72,79,255}){
             auto corrupted=bytes;corrupted[at+11]=uint8_t(invalid);
             const State old=back;const auto oldTargets=assets.matrixTargets;
             check(!decodeDocument(corrupted.data(),corrupted.size(),back,assets)&&back==old&&assets.matrixTargets==oldTargets,"invalid matrix target accepted or partial restore");

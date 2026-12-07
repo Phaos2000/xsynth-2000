@@ -14,6 +14,7 @@
 #include "MutateGuard.h"
 #include "MutateMorphTarget.h"
 #include "ModuleMenus.h"
+#include "Layout.h"
 #include <atomic>
 #include <mutex>
 #include <optional>
@@ -76,7 +77,7 @@ public:
   void moduleMenu(int section, int x, int y) {
     if (section < 0 || section > 5) return;
     host.menu.close(); presets::GdiPainter p(editor.dc, editor.scale);
-    module.open(p, moduleItems(section), x, y); moduleSection = section; SetFocus(editor.window); changed();
+    module.open(p, moduleItems(section,true), x, y); moduleSection = section; SetFocus(editor.window); changed();
   }
   // The ≡ icons: accent when a sound-changing option is away from its default, white while open.
   void drawModuleIcons() {
@@ -129,7 +130,14 @@ private:
   Ui &editor;
   menu::MenuState module; int moduleSection = -1;
   static constexpr int SectionPanel[6] = {0, 2, 8, 9, 4, 5}; // context::panels index per module-menu section
-  menu::Menu moduleItems(int section) { return menu::moduleMenu(SectionPanel[section], editor.owner->read(), editor.canPaste(section)); }
+  menu::Menu moduleItems(int section,bool opening=false) {
+    const auto state=editor.owner->read();
+    // The trim has no separate face knob. Read the document only when the
+    // user opens DIST, never while painting the six module icons.
+    bool routed=opening&&SectionPanel[section]==5&&editor.owner->readAssets&&
+      modulated(state,DistOutput,editor.owner->readAssets().matrixTargets);
+    return menu::moduleMenu(SectionPanel[section],state,editor.canPaste(section),routed);
+  }
   bool moduleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT &result) {
     result = 0; presets::GdiPainter p(editor.dc, editor.scale); menu::MenuResult r;
     int x = editor.unscaled(GET_X_LPARAM(lp)), y = editor.unscaled(GET_Y_LPARAM(lp));

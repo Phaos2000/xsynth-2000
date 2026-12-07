@@ -12,14 +12,15 @@ inline bool fixtureHeld=false;
 inline SHORT WINAPI fixtureAsync(int key){return key==VK_LBUTTON&&fixtureHeld?SHORT(0x8000):0;}
 inline int popupChoice=-999,popupCalls=0;
 inline int expectedSourcePosition=-1,sourceMenuChecks=0;
-inline bool expectedArpSourceMenu=false;
+inline int expectedSourceTarget=0;
 inline int expectedLfoShape=-1,lfoShapeMenuChecks=0;
 inline int expectedDestination=-1,destinationMenuChecks=0;
 inline bool expectedDestinationOff=false;
 inline void verifyDestinationMenu(HMENU menu,int current){
   current=xs::shapePositionIdentity(current);
-  const char* roots[]={"VCO1","XMOD","VCO2","Mixer","Filter","LFO","EG1 (VCA)","EG2","Voice","ARP"};
-  check(GetMenuItemCount(menu)==11,"Destination module category count");
+  const char* roots[]={"VCO1","XMOD","VCO2","Mixer","Filter","LFO","EG1 (VCA)","EG2","Voice","ARP","DIST"};
+  constexpr int modules=int(sizeof roots/sizeof *roots);
+  check(GetMenuItemCount(menu)==modules+1,"Destination module category count");
   char offLabel[16]{};GetMenuStringA(menu,0,offLabel,sizeof offLabel,MF_BYPOSITION);
   check(std::string(offLabel)=="Off"&&GetMenuItemID(menu,0)==UINT(xs::destinationMenu::OffCommand),"Destination Off clear command");
   check(bool(GetMenuState(menu,0,MF_BYPOSITION)&MF_CHECKED)==expectedDestinationOff,"Destination Off checkmark");
@@ -32,12 +33,12 @@ inline void verifyDestinationMenu(HMENU menu,int current){
       check(std::string(label)==xs::Destinations[id],"Destination label/identity changed");
       bool selected=bool(GetMenuState(child,i,MF_BYPOSITION)&MF_CHECKED);checked+=selected;
       check(selected==(!expectedDestinationOff&&id==current),"Grouped destination checkmark mismatch");
-      std::string text=label;int category=text.rfind("VCO1 ",0)==0?0:text.rfind("XMOD ",0)==0?1:text.rfind("VCO2 ",0)==0?2:text.rfind("Mixer ",0)==0?3:text.rfind("VCF ",0)==0?4:text.rfind("LFO",0)==0?5:text.rfind("EG1 ",0)==0?6:text.rfind("EG2 ",0)==0?7:text.rfind("ARP ",0)==0?9:8;
+      std::string text=label;int category=text.rfind("VCO1 ",0)==0?0:text.rfind("XMOD ",0)==0?1:text.rfind("VCO2 ",0)==0?2:text.rfind("Mixer ",0)==0?3:text.rfind("VCF ",0)==0?4:text.rfind("LFO",0)==0?5:text.rfind("EG1 ",0)==0?6:text.rfind("EG2 ",0)==0?7:text.rfind("ARP ",0)==0?9:text.rfind("DIST ",0)==0?10:8;
       check(category==root,"Destination is in the wrong module category");
       if(root==4)check((text.rfind("VCF B ",0)==0)==filterB,"Filter A/B category mismatch");
     }
   };
-  for(int root=0;root<10;++root){char label[96]{};GetMenuStringA(menu,root+1,label,sizeof label,MF_BYPOSITION);
+  for(int root=0;root<modules;++root){char label[96]{};GetMenuStringA(menu,root+1,label,sizeof label,MF_BYPOSITION);
     check(std::string(label)==roots[root],"Destination module label/order");auto child=GetSubMenu(menu,root+1);
     if(root==4){check(child&&GetMenuItemCount(child)==2,"Filter A/B submenu count");
       for(int f=0;f<2;++f){GetMenuStringA(child,f,label,sizeof label,MF_BYPOSITION);check(std::string(label)==(f?"B":"A"),"Filter A/B submenu label");items(GetSubMenu(child,f),root,f!=0);}
@@ -112,7 +113,7 @@ inline BOOL WINAPI fixtureMenu(HMENU menu, UINT flags, int, int, int, HWND owner
         check(std::string(label)==labels[i]&&GetMenuItemID(menu,i)==UINT(i+1),"Source menu displayed order/command");
         const auto menuFlags=GetMenuState(menu,i,MF_BYPOSITION);
         check(bool(menuFlags&MF_CHECKED)==(i==expectedSourcePosition),"Source menu checked item mapping");
-        if(expectedArpSourceMenu)check(bool(menuFlags&(MF_GRAYED|MF_DISABLED))==!xs::arpMatrixSourceAllowed(xs::sourceMenu::identity(i)),"ARP target offered a voice-dependent or cycling source");}
+        check(bool(menuFlags&(MF_GRAYED|MF_DISABLED))==!xs::matrixSourceAllowed(expectedSourceTarget,xs::sourceMenu::identity(i)),"incorrect enabled state for matrix source");}
       ++sourceMenuChecks;
     }
     if(injectPointer){

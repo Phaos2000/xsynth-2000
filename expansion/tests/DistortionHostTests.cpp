@@ -9,7 +9,7 @@ int main(int argc,char**argv){try{
  require(argc==4,"current DLL,approved DLL,output directory");std::filesystem::path out=argv[3];std::filesystem::create_directories(out);
  Module current(argv[1]),approved(argv[2]);Runtime a(current),b(approved),dry(current);
  auto controller=[](Module&m){PClassInfo info{};require(m.factory->getClassInfo(1,&info)==kResultOk,"controller class");IEditController*c=nullptr;require(m.factory->createInstance(info.cid,IEditController::iid.toTUID(),reinterpret_cast<void**>(&c))==kResultOk,"controller instance");require(c->initialize(&m.host)==kResultOk,"controller initialize");return c;};
- auto*now=controller(current);auto*old=controller(approved);require(now->getParameterCount()==201&&old->getParameterCount()==196,"parameter count");
+ auto*now=controller(current);auto*old=controller(approved);require(now->getParameterCount()==xs::HostParameterCount&&old->getParameterCount()==196,"parameter count");
  for(int i=0;i<196;++i){ParameterInfo x{},y{};require(now->getParameterInfo(i,x)==kResultOk&&old->getParameterInfo(i,y)==kResultOk,"parameter info");
   bool defaults=x.id==xs::hostId(23)?(x.defaultNormalizedValue==.5&&y.defaultNormalizedValue==.25):x.defaultNormalizedValue==y.defaultNormalizedValue;
   require(x.id==y.id&&x.stepCount==y.stepCount&&defaults&&x.flags==y.flags&&!std::memcmp(x.title,y.title,sizeof x.title),"existing host parameter metadata changed outside approved AMP default");}

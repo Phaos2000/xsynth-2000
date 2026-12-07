@@ -422,7 +422,7 @@ struct Editor::Impl {
     if(id==Unison){int request=UnisonCounts[discrete(Unison,s[Unison])],limit=voiceCount(s);if(request>limit){std::snprintf(out,size,"%d (%d eff)",request,limit);return;}}
     if(morphBaseSource(id)){choiceText(morph::SourceNames,effectiveMorphSource(s,id),out,size);return;}
     if(matrixSource(id)){int slot=matrixSlot(id),source=effectiveSource(s,slot);
-      if(arpDestination(matrixRouteDestination(s,slot))&&!arpMatrixSourceAllowed(source))std::snprintf(out,size,"Inactive (%s)",sourceMenu::label(source));
+      if(!matrixSourceAllowed(matrixRouteDestination(s,slot),source))std::snprintf(out,size,"Inactive (%s)",sourceMenu::label(source));
       else std::snprintf(out,size,"%s",sourceMenu::label(source));return;}
     if(matrixDestination(id)){std::snprintf(out,size,"%s",Destinations[matrixRouteDestination(s,matrixSlot(id))]);return;}
     if(id>=ExtraLfoFirst&&id<NewMatrixFirst){State proxy=s;int l=(id-ExtraLfoFirst)/9+1;for(int f=0;f<9;++f)proxy[LfoBaseIds[f]]=s[lfoParam(l,f)];valueText(lfoBase(id),proxy,out,size);return;}
@@ -620,13 +620,13 @@ struct Editor::Impl {
     int chosen=destination?destinationMenu::step(current,direction,true):(current+direction+count)%count;
     if(isDropdown(c,state)){
       HMENU menu=destination?destinationMenu::createMenu(current):CreatePopupMenu();
-      const bool arpSourceMenu=source&&arpDestination(matrixRouteDestination(state,slot));
+      const int sourceTarget=source?matrixRouteDestination(state,slot):0;
       for(int i=0;!destination&&i<count;++i){char label[96]{};
         if(source)std::snprintf(label,sizeof label,"%s",sourceMenu::label(sourceMenu::identity(i)));
         else if(morphBaseSource(id))choiceText(morph::SourceNames,i,label,sizeof label);
         else if(destination)std::snprintf(label,sizeof label,"%s",Destinations[i]);
         else {auto candidate=state;if(wave){candidate[randomId]=i>=6?(i-5)/2.:0;if(i<6)candidate[waveId]=i/5.;}else candidate[id]=double(i)/(count-1);valueText(id,candidate,label,sizeof label);}
-        AppendMenuA(menu,MF_STRING|(i==current?MF_CHECKED:0)|(arpSourceMenu&&!arpMatrixSourceAllowed(sourceMenu::identity(i))?MF_GRAYED:0),i+1,label);
+        AppendMenuA(menu,MF_STRING|(i==current?MF_CHECKED:0)|(source&&!matrixSourceAllowed(sourceTarget,sourceMenu::identity(i))?MF_GRAYED:0),i+1,label);
       }
       POINT point{z(c.x),z(c.y+48+18)};ClientToScreen(window,&point);PopupScope modal(*this);
       UINT result=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,point.x,point.y,0,window,nullptr);DestroyMenu(menu);if(!result)return;
@@ -641,7 +641,7 @@ struct Editor::Impl {
     if(id==Voices)chooseVoices(chosen);
     else if(wave)chooseLfoShape(id,chosen);
     else if(morphBaseSource(id)){writeMorphSource(change,id,chosen);}
-    else if(source){int identity=sourceMenu::identity(chosen);if(!arpDestination(matrixRouteDestination(state,slot))||arpMatrixSourceAllowed(identity))writeSource([&](int p,double v){change(p,v);},slot,identity);}
+    else if(source){int identity=sourceMenu::identity(chosen);if(matrixSourceAllowed(matrixRouteDestination(state,slot),identity))writeSource([&](int p,double v){change(p,v);},slot,identity);}
     else if(destination){
       wheelPitchId=-1;wheelPitchDestination=-1;wheelPitchRemainder=0;
       if(documentMatrixTarget(chosen)){if(owner->setMatrixDestination)owner->setMatrixDestination(slot,chosen);return;}
@@ -1973,7 +1973,8 @@ struct Editor::Impl {
         }
         if(matrixSource(id)){
           auto state=self->shown();int slot=matrixSlot(id),position=std::clamp(sourceMenu::position(effectiveSource(state,slot))+selectorStep,0,SourceCount-1),next=sourceMenu::identity(position);
-          if(arpDestination(self->matrixRouteDestination(state,slot))){while(!arpMatrixSourceAllowed(next)){int p=position+selectorStep;if(p<0||p>=SourceCount)return 0;position=p;next=sourceMenu::identity(position);}}
+          const int target=self->matrixRouteDestination(state,slot);
+          while(!matrixSourceAllowed(target,next)){int p=position+selectorStep;if(p<0||p>=SourceCount)return 0;position=p;next=sourceMenu::identity(position);}
           auto change=[&](int p,double v){self->owner->begin(p);self->edit(p,v);self->owner->end(p);};
           writeSource([&](int p,double v){change(p,v);},slot,next);return 0;
         }

@@ -273,7 +273,7 @@ int main(int argc, char **argv) {
         }
       }
       {auto tab=lfoTabs::bounds(0);scaledClick(tab.x+tab.w/2,tab.y+48+tab.h/2);}
-      // The preceding destination menu picked its final entry (ARP Accent) for each slot.
+      // The preceding destination menu picked its final global destination for each slot.
       document.matrixTargets.fill(0);
       const int identities[]={0,1,11,12,13,2,3,4,5,6,7,8,9,10,14,15};
       static_assert(sizeof identities/sizeof *identities==SourceCount);
@@ -301,7 +301,7 @@ int main(int argc, char **argv) {
     pointerScale=1;editor.resize(xs::NativeWidth,xs::NativeHeight);
     for(int slot=0;slot<MatrixSlots;++slot){
       state=defaults();document.matrixTargets.fill(0);document.matrixTargets[slot]=ArpGateDestination;
-      auto c=matrixControls()[slot*3];expectedArpSourceMenu=true;
+      auto c=matrixControls()[slot*3];expectedSourceTarget=ArpGateDestination;
       expectedSourcePosition=sourceMenu::position(0);auto before=state;
       for(int source:{2,3,4,5,9,14,15}){
         popupChoice=sourceMenu::position(source)+1;
@@ -310,8 +310,23 @@ int main(int argc, char **argv) {
       }
       popupChoice=sourceMenu::position(6)+1;click(w,c.x+c.w/2,c.y+56);pump();
       check(effectiveSource(state,slot)==6,"allowed global ARP source was not selected");
-      expectedArpSourceMenu=false;expectedSourcePosition=-1;popupChoice=-999;
+      expectedSourceTarget=0;expectedSourcePosition=-1;popupChoice=-999;
     }
+    check(sourceMenuChecks-ordinarySourceMenus==8*MatrixSlots,"Not all ARP target source menus inspected");
+    const int beforeDistSourceMenus=sourceMenuChecks;
+    for(int target:{DistMixDestination,DistOutputDestination,DistDriveDestination})for(int slot=0;slot<MatrixSlots;++slot){
+      state=defaults();document.matrixTargets.fill(0);document.matrixTargets[slot]=uint8_t(target);
+      auto c=matrixControls()[slot*3];expectedSourceTarget=target;
+      for(int source=0;source<SourceCount;++source){
+        const auto before=state;
+        expectedSourcePosition=sourceMenu::position(effectiveSource(state,slot));
+        popupChoice=sourceMenu::position(source)+1;click(w,c.x+c.w/2,c.y+56);pump();
+        if(source==2||source==3||source==4||source==5||source==9)check(state==before,"DIST accepted a voice-specific source");
+        else check(effectiveSource(state,slot)==source,"DIST rejected a global source");
+      }
+    }
+    expectedSourceTarget=0;expectedSourcePosition=-1;popupChoice=-999;
+    check(sourceMenuChecks-beforeDistSourceMenus==3*MatrixSlots*SourceCount,"Not all DIST target source menus inspected");
     document.matrixTargets.fill(0);
     int clearChecks=0;
     for(int percent:{100,125,150,200}){double scale=percent/100.;editor.resize(xs::NativeWidth*percent/100,568*percent/100);
@@ -329,8 +344,7 @@ int main(int argc, char **argv) {
     pointerScale=1;editor.resize(xs::NativeWidth,568);
     int preservedModifierOffChecks=0;
     for(int slot=0;slot<MatrixSlots;++slot)for(int target=LfoModifierDestinationFirst;target<RouteDestinationCount;++target)if(documentMatrixTarget(target)){state=defaults();document.matrixTargets[slot]=uint8_t(target);state[matrixId(slot)]=.1;state[matrixId(slot,2)]=.91;auto before=state;auto c=matrixControls()[slot*3+1];expectedDestinationOff=false;expectedDestination=target;popupChoice=destinationMenu::OffCommand;click(w,c.x+c.w/2,c.y+48+8);pump();popupChoice=-999;expectedDestination=-1;if(!(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target))std::cerr<<"preserve-off slot="<<slot<<" target="<<target<<" source="<<effectiveSource(state,slot)<<" amount="<<state[matrixId(slot,2)]<<" saved="<<int(document.matrixTargets[slot])<<" shown="<<displayedDestination(slot)<<"\\n";check(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target,"Destination Off erased a new modifier target or amount");++preservedModifierOffChecks;}
-    std::cout<<"PASS "<<preservedModifierOffChecks<<" destination Off operations preserve all 16 modifier targets across all 12 routes\n";
-    check(sourceMenuChecks-ordinarySourceMenus==8*MatrixSlots,"Not all ARP target source menus inspected");
+    std::cout<<"PASS "<<preservedModifierOffChecks<<" destination Off operations preserve document matrix targets across all 12 routes\n";
     check(lfoShapeMenuChecks==4*8*4*4,"Not all LFO shapes/tabs/scales inspected");
     std::cout<<"PASS all 8 LFO shapes: every starting shape, forward/backward clamping, menu/wheel coherence, 4 LFOs x 4 scales; unrelated state preserved\n";
     std::cout<<"PASS exact Source menu order/checkmarks and all 16 identities on 12 slots at 4 scales; stable /10, LFO and arp extension encoding; forward/reverse wheel mapping\n";

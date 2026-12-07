@@ -2,6 +2,7 @@
 // submenus, and the ≡ "changed from default" rule. No Windows.
 #include "ThemedMenu.h"
 #include "ModuleMenus.h"
+#include "Layout.h"
 #include <iostream>
 using namespace xs::menu; 
 static int failures = 0;
@@ -80,6 +81,21 @@ int main() {
         check(paste == (canPaste && (panel == 0 || panel == 2 || panel == 8 || panel == 9) ? 2 : 0), "only offer Paste and Paste to other with a compatible copy");
       }
     } }
+  { using namespace xs;
+    auto state=defaults();std::array<uint8_t,MatrixSlots> targets{};
+    for(int i=0;i<6;++i){targets[i]=uint8_t(DistMixDestination+i%3);state[matrixId(i)]=1.;state[matrixId(i,2)]=.75;}
+    for(const auto&c:mainControls)if(c.id==DistMix||c.id==DistDrive){
+      const unsigned expected=c.id==DistMix?9u:36u;
+      for(double extension:{0.,.5,1.}){state[DriveExtension]=extension;check(modulationRoutes(state,effectiveId(c,state),targets)==expected,"face knob highlights incorrect DIST matrix rows");}
+    }
+    check(modulationRoutes(state,DriveExtension,targets)==36u&&modulationRoutes(state,DistOutput,targets)==18u,"compound Drive / menu-only Output Trim route map");
+    check(!modulated(state,0,targets),"global DIST routes leaked a stale pitch marker");
+    auto hasHeader=[](const Menu&m,const char*label){return std::any_of(m.begin(),m.end(),[&](auto&i){return i.kind==MenuItem::Kind::Header&&i.label==label;});};
+    auto trimMenu=[&]{return moduleMenu(5,state,false,modulated(state,DistOutput,targets));};
+    check(hasHeader(trimMenu(),"OUTPUT TRIM (MODULATED)"),"routed DIST output menu has no indicator");
+    state[matrixId(1)]=.3;state[matrixId(4,2)]=.5;
+    check(hasHeader(trimMenu(),"OUTPUT TRIM")&&!modulated(state,DistOutput,targets),"inactive routes mark DIST output");
+  }
   if (failures) { std::cerr << failures << " failure(s)\n"; return 1; }
   std::cout << "themed menu tests passed\n"; return 0;
 }

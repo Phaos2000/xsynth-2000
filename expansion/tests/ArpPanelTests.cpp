@@ -9,8 +9,13 @@ void check(bool ok,const char*what){++checks;if(!ok)throw std::runtime_error(wha
 struct Record:Painter {
   std::vector<std::string> textSeen;
   int fills=0,white=0;
+  struct Dot{int x,y;uint32_t color;};std::vector<Dot> dots;
+  bool marked(Bounds b,uint32_t color)const{
+    const auto r=screen(b);
+    return std::any_of(dots.begin(),dots.end(),[&](auto d){return d.x==r.r()-6&&d.y==r.y+3&&d.color==color;});
+  }
   void rect(Rect r){check(r.x>=0&&r.y>=0&&r.r()<=NativeWidth&&r.b()<=NativeHeight&&r.w>0&&r.h>0,"paint outside logical window or zero size");}
-  void fill(Rect r,uint32_t c)override{rect(r);++fills;if(c==0xffffff)++white;}
+  void fill(Rect r,uint32_t c)override{rect(r);++fills;if(c==0xffffff)++white;if(r.w==3&&r.h==3)dots.push_back({r.x,r.y,c});}
   void gradient(Rect r,uint32_t,uint32_t)override{rect(r);}
   void bevel(Rect r,bool)override{rect(r);}
   void text(int x,int y,const std::string&s,int px,bool,uint32_t,Align,int w)override{
@@ -31,6 +36,14 @@ int main(){try{
   PanelView v(values,doc,m,true,0);check(v.canEdit&&v.slot==0,"editable active slot");
   for(int t=0;t<int(theme::Count);++t){auto c=palette(theme::style(theme::Id(t)));Record r;paintPanel(r,c,v);check(r.saw("Pulse")&&r.saw("NOTE")&&r.saw("VEL")&&r.saw("TIE")&&r.saw("150%")&&r.saw("2:3"),"expanded authored labels");check(r.white==4,"confirmed playhead outline");
     for(int detail=0;detail<int(CompactDetails.size());++detail){Record compact;PanelView cv(values,doc,m,false,detail);paintPanel(compact,c,cv);check(compact.saw("STEP 3")&&compact.saw(laneName(CompactDetails[detail])),"compact status and lane");}
+  }
+  {auto marked=v;const auto c=palette(theme::style(theme::Id::Steel));
+   for(int i=0;i<3;++i){marked.assets.matrixTargets[i]=uint8_t(ArpGateDestination+i);marked.values[matrixId(i)]=1.;marked.values[matrixId(i,2)]=.75;}
+   Record active;paintPanel(active,c,marked);
+   for(const auto&f:FeelFields)check(active.marked(settings(f.row,true),c.accent)==(f.id!=ArpSwing),"global ARP route marker missing or drawn on Swing");
+   marked.values[matrixId(0,2)]=.5;marked.values[matrixId(1)]=.2;marked.values[ArpSourceFirst+2]=.5;
+   Record inactive;paintPanel(inactive,c,marked);
+   for(const auto&f:FeelFields)check(!inactive.marked(settings(f.row,true),c.accent),"neutral, voice or ARP-feedback route has a marker");
   }
   auto at=[&](PanelView&view,Bounds b){return hit(view,b.x+b.w/2,b.y+b.h/2);};
   check(at(v,done()).kind==TargetKind::Done,"done hit");

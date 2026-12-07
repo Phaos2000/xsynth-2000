@@ -196,15 +196,22 @@ struct Control {
  int mode[2]={Off,Off},active=0,pending=Off,fadeRemaining=0,fadeTotal=1;
  int law[2]={LegacyLaw,LegacyLaw},quality[2]={Raw,Raw},pendingLaw=LegacyLaw,pendingQuality=Raw;
  int place=1,requestedPlace=1,placementPhase=0,rampSamples=240,fadeSamples=96;
- unsigned generation[2]={1,1};double sr=48000,weight=0,effectiveMix=0;
+ unsigned generation[2]={1,1};double sr=48000,weight=0,effectiveMix=0,requestedOutput=.5;
  static double trimGain(double n){return n==.5?1.:std::pow(10.,(n*24-12)/20);}
  void reset(double fs,int m,double d,double wet,int location,int l=LegacyLaw,int q=Raw,double output=.5){
   sr=fs;rampSamples=std::max(1,int(fs*.005));fadeSamples=std::max(2,int(fs*.002));
   mode[0]=mode[1]=pending=m;law[0]=law[1]=pendingLaw=l;quality[0]=quality[1]=pendingQuality=q;active=0;fadeRemaining=0;fadeTotal=1;generation[0]=generation[1]=1;
-  place=requestedPlace=location;placementPhase=0;placementGain.reset(1);drive.reset(d);mix.reset(wet);trim.reset(trimGain(output));weight=0;effectiveMix=wet;
+  place=requestedPlace=location;placementPhase=0;placementGain.reset(1);drive.reset(d);mix.reset(wet);requestedOutput=output;trim.reset(trimGain(output));weight=0;effectiveMix=wet;
   for(int i=0;i<2;++i){config[i]=Configuration{};config[i].prepare(m,d,fs,l,q);}
  }
- void request(int m,double d,double wet,int location,int l=LegacyLaw,int q=Raw,double output=.5){pending=m;pendingLaw=l;pendingQuality=q;drive.set(d,rampSamples);mix.set(wet,rampSamples);trim.set(trimGain(output),rampSamples);requestedPlace=location;}
+ void requestLevels(double d,double wet,double output){
+  drive.set(d,rampSamples);mix.set(wet,rampSamples);
+  if(output!=requestedOutput){requestedOutput=output;trim.set(trimGain(output),rampSamples);}
+ }
+ void requestMode(int m,int location,int l,int q){pending=m;pendingLaw=l;pendingQuality=q;requestedPlace=location;}
+ void request(int m,double d,double wet,int location,int l=LegacyLaw,int q=Raw,double output=.5){
+  requestMode(m,location,l,q);requestLevels(d,wet,output);
+ }
  void advance(){
   double d=drive.advance();mix.advance();trim.advance();
   if(placementPhase==0&&requestedPlace!=place){placementPhase=1;placementGain.set(0,rampSamples);}

@@ -58,7 +58,7 @@ struct DrawDocument {std::array<DrawSlot,UserSlots> slots{};};
 struct Document {
   std::array<std::shared_ptr<const UserTable>,UserSlots> slots{};
   std::shared_ptr<const DrawDocument> draw;
-  std::array<uint8_t,MatrixSlots> matrixTargets{}; // LFO modifier / global ARP destination per slot (0 = parameter route)
+  std::array<uint8_t,MatrixSlots> matrixTargets{}; // LFO modifier / global ARP or DIST destination per slot (0 = parameter route)
   // Preset metadata (PresetMeta.h): UTF-8 JSON saved as the EDT "META" sub-chunk.
   // Editor-only, never read by the audio path; null when the document has none.
   std::shared_ptr<const std::string> meta;

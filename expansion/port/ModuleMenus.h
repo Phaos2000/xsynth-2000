@@ -12,7 +12,7 @@
 namespace xs::menu {
 // Panels with a module menu (context::panels indices): 0 VCO1, 2 VCO2, 8 EG1, 9 EG2, 4 VCF, 5 DIST.
 inline bool hasModuleMenu(int panel){return panel==0||panel==2||panel==4||panel==5||panel==8||panel==9;}
-template<class S>inline Menu moduleMenu(int panel,const S&s,bool canPaste){
+template<class S>inline Menu moduleMenu(int panel,const S&s,bool canPaste,bool outputModulated=false){
   Menu m;
   auto group=[&](const char*title,const char*const*labels,int count,int firstCommand,int current,int defaultIndex){
     m.push_back(MenuItem::header(title));
@@ -29,7 +29,7 @@ template<class S>inline Menu moduleMenu(int panel,const S&s,bool canPaste){
     static const char*trim[]={"-12 dB","-6 dB","-3 dB","0 dB","+3 dB","+6 dB"};static const int trimDb[]={-12,-6,-3,0,3,6};
     int currentTrim=-1;for(int i=0;i<6;++i)if(std::abs(s[DistOutput]*24-12-trimDb[i])<.05)currentTrim=i;
     group("QUALITY",quality,3,130,discrete(DistQuality,s[DistQuality]),1);
-    group("OUTPUT TRIM",trim,6,140,currentTrim,3);
+    group(outputModulated?"OUTPUT TRIM (MODULATED)":"OUTPUT TRIM",trim,6,140,currentTrim,3);
     return m;
   }
   const bool vco=panel==0||panel==2;
