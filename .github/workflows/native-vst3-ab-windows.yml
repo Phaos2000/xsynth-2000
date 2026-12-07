@@ -1,17 +1,12 @@
-name: Native VST3 A/B (Windows, MSVC)
+name: Windows replay kit for pinned native A/B
 on:
   # A new workflow can run on the validation branch without adding it to main.
   push:
-    branches: [validation/xsynth-consolidated]
+    branches: [validation/xsynth-poly32-replay-20261207]
     paths:
       - '.github/workflows/native-vst3-ab-windows.yml'
       - 'expansion/ci/native-host-ab/**'
   workflow_dispatch:
-    inputs:
-      one_helper:
-        type: boolean
-        description: Also run a separate comparison with one candidate helper
-        default: true
 permissions:
   contents: read
 concurrency:
@@ -19,11 +14,11 @@ concurrency:
   cancel-in-progress: false
 env:
   BASELINE_SHA: a4d9301eef067a014e1c955245cd5426b0217453
-  CANDIDATE_SHA: ${{ github.sha }}
+  CANDIDATE_SHA: 146efe0f72ca6a886061e0d1fe3f259b907b8721
   _CL_: /MP1
 jobs:
   compare:
-    if: github.ref == 'refs/heads/validation/xsynth-consolidated'
+    if: github.ref == 'refs/heads/validation/xsynth-poly32-replay-20261207'
     # Use one runner for both complete DLLs and both benchmark modes.
     runs-on: windows-2022
     timeout-minutes: 90
@@ -89,7 +84,7 @@ jobs:
         run: |
           (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
           $candidateSource = (Resolve-Path candidate).Path
-          cmake -S validation/expansion/ci/native-host-ab -B build-host -A x64 "-DXSYNTH_CANDIDATE_SOURCE=$candidateSource" 2>&1 | Tee-Object evidence/host-configure.log
+          cmake -S candidate/expansion/ci/native-host-ab -B build-host -A x64 "-DXSYNTH_CANDIDATE_SOURCE=$candidateSource" 2>&1 | Tee-Object evidence/host-configure.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-host --config Release --target xsynth_native_host_ab --parallel 2 -- /p:CL_MPCount=1 2>&1 | Tee-Object evidence/host-build.log
           exit $LASTEXITCODE
@@ -99,14 +94,46 @@ jobs:
           & ./build-host/Release/xsynth_native_host_ab.exe $env:BASELINE_DLL $env:CANDIDATE_DLL evidence/serial 0 2>&1 | Tee-Object evidence/serial.log
           exit $LASTEXITCODE
       - name: Compare candidate with one helper
-        if: ${{ !cancelled() && steps.host.outcome == 'success' && (github.event_name == 'push' || inputs.one_helper) }}
         run: |
           $env:XSYNTH_WORKERS = '1'
           & ./build-host/Release/xsynth_native_host_ab.exe $env:BASELINE_DLL $env:CANDIDATE_DLL evidence/candidate-one-helper 1 2>&1 | Tee-Object evidence/candidate-one-helper.log
           exit $LASTEXITCODE
+      - name: Retain the measured replay kit for the Windows rehearsal
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $payload = Join-Path $env:RUNNER_TEMP replay-payload
+          [void](New-Item -ItemType Directory $payload)
+          foreach ($arm in @('baseline','candidate')) {
+            $module = Get-Item -LiteralPath ([Environment]::GetEnvironmentVariable($arm.ToUpperInvariant() + '_DLL'))
+            $bundle = $module.Directory.Parent.Parent
+            if ($bundle.Extension -ne '.vst3' -or $module.Directory.Parent.Name -ne 'Contents') { throw "Unexpected bundle layout for $arm" }
+            $folder = New-Item -ItemType Directory (Join-Path $payload $arm)
+            Copy-Item -LiteralPath $bundle.FullName -Destination $folder.FullName -Recurse
+            $copy = Join-Path $folder.FullName "$($bundle.Name)/Contents/x86_64-win/$($module.Name)"
+            if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $module.FullName).Hash) { throw "Module differs after copy: $arm" }
+          }
+          $hostFolder = New-Item -ItemType Directory (Join-Path $payload host)
+          $hostExe = Get-Item build-host/Release/xsynth_native_host_ab.exe
+          Copy-Item -LiteralPath $hostExe.FullName -Destination $hostFolder.FullName
+          $hostCopy = Join-Path $hostFolder.FullName $hostExe.Name
+          if ((Get-FileHash -LiteralPath $hostCopy).Hash -ne (Get-FileHash -LiteralPath $hostExe.FullName).Hash) { throw 'Host differs after copy' }
+          $manifest = @(Get-ChildItem -LiteralPath $payload -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
+            [PSCustomObject]@{ path = [IO.Path]::GetRelativePath($payload,$_.FullName).Replace('\','/'); bytes = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash }
+          })
+          ConvertTo-Json -InputObject $manifest | Set-Content evidence/replay-files.json
+          $archive = Join-Path $env:RUNNER_TEMP replay.tar.gz
+          & tar.exe -czf $archive -C $payload baseline candidate host
+          if ($LASTEXITCODE -ne 0) { throw 'Archive creation failed' }
+          $encrypted = 'evidence/replay.tar.gz.cms'
+          $openssl = Join-Path $env:ProgramFiles 'Git/usr/bin/openssl.exe'
+          $certificate = 'validation/expansion/ci/native-host-ab/replay-recipient.pem'
+          & $openssl cms -encrypt -binary -aes-256-cbc -in $archive -out $encrypted -outform DER -recip $certificate -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+          if ($LASTEXITCODE -ne 0) { throw 'CMS encryption failed' }
+          [PSCustomObject]@{ run_id = $env:GITHUB_RUN_ID; attempt = $env:GITHUB_RUN_ATTEMPT; validation = $env:GITHUB_SHA; baseline = $env:BASELINE_SHA; candidate = $env:CANDIDATE_SHA; host_source = $env:CANDIDATE_SHA; archive_sha256 = (Get-FileHash -LiteralPath $archive).Hash; cms_sha256 = (Get-FileHash -LiteralPath $encrypted).Hash } | ConvertTo-Json | Set-Content evidence/replay-identity.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: xsynth-native-vst3-ab-msvc-x64
+          name: xsynth-poly32-private-replay
           path: evidence/
-          if-no-files-found: warn
+          if-no-files-found: error
+          retention-days: 5
