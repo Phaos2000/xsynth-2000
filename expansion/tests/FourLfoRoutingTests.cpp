@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Direct-depth isolation and all twelve matrix lanes.
 #define XSYNTH_TEST_EAGER_LFO_ROUTES
+#define XSYNTH_TEST_EAGER_VOICE_SUMS
 #include "Core.h"
 #include <cstring>
 #include <memory>
@@ -8,6 +9,16 @@
 #include <stdexcept>
 // Former flat slot scan, retained only in the differential and timed reference.
 namespace xs {
+void Engine::eagerVoiceSums(std::array<float,2*DestinationCount>&sums,const float*source)const{
+  std::array<float,DestinationCount> stepped{},continuous{};
+  for(int i=0;i<routeCount;++i){
+    const auto&r=activeRoutes[i];
+    auto&destination=((r.source>=1&&r.source<=3)||r.source>=11)?continuous:stepped;
+    destination[r.destination]+=source[r.source]*r.amount;
+  }
+  std::copy(stepped.begin(),stepped.end(),sums.begin());
+  std::copy(continuous.begin(),continuous.end(),sums.begin()+DestinationCount);
+}
 int Engine::eagerLfoModulation(int index,float&rate,float&phase,float&polarity) const {
   bool targeted=false;
   for(int r=0;r<lfoRouteCount;++r)targeted|=lfoTargetIndex(eagerLfoRoutes[r].destination)==index;
@@ -28,6 +39,27 @@ int Engine::eagerLfoModulation(int index,float&rate,float&phase,float&polarity) 
 }
 namespace xs {struct FourProbe {
  static void eager(Engine&e){e.useEagerLfoRoutes=true;}
+ static void eagerVoice(Engine&e){e.useEagerVoiceSums=true;}
+ static bool voiceIndices(const Engine&e,unsigned&sources,bool&highStepped,bool&highContinuous){
+   for(int i=0;i<e.routeCount;++i){const auto&r=e.activeRoutes[i];
+     const bool continuous=(r.source>=1&&r.source<=3)||r.source>=11;
+     if(r.sumIndex!=r.destination+(continuous?DestinationCount:0))return false;
+     sources|=1u<<r.source;
+     highStepped|=r.sumIndex==DestinationCount-1;highContinuous|=r.sumIndex==2*DestinationCount-1;
+   }
+   return true;
+ }
+ static int highTail(const Engine&e){return e.pool[0].stepRemaining[DestinationCount-1];}
+ static bool sameVoiceMatrix(const Engine&a,const Engine&b){
+   for(size_t i=0;i<a.pool.size();++i){const auto&x=a.pool[i];const auto&y=b.pool[i];
+     if(x.active!=y.active||x.controlDestinations!=y.controlDestinations||x.modSmoothing!=y.modSmoothing||
+        x.stepRemaining!=y.stepRemaining||std::memcmp(x.mod.data(),y.mod.data(),sizeof x.mod)||
+        std::memcmp(x.stepTarget.data(),y.stepTarget.data(),sizeof x.stepTarget)||
+        std::memcmp(x.stepValue.data(),y.stepValue.data(),sizeof x.stepValue)||
+        std::memcmp(x.stepDelta.data(),y.stepDelta.data(),sizeof x.stepDelta))return false;
+   }
+   return true;
+ }
  static int globalRouteCount(const Engine&e){return e.lfoRouteCount;}
  static bool sameSums(const Engine&e){
    for(int lfo=1;lfo<4;++lfo){
@@ -92,6 +124,50 @@ std::unique_ptr<xs::Engine> lfoFixture(bool eager,bool unison,int slots,bool spl
 
 void chord(xs::Engine&e,bool unison){
   for(int n=0;n<(unison?4:16);++n)e.note(40+n,true,.35f+.031f*n,101+n);
+}
+
+void voiceRouteDifferential(){
+  using namespace xs;
+  auto routes=[](Engine&e,int revision){
+    constexpr double levels[]={.873212,.50001,.109847,.99999,.499998,.674993,.281739,.904023,.386214,.75,.1,.500003};
+    constexpr int spread[]={8,0,8,3,8,12,12,0,8,3,12,8};
+    std::array<uint8_t,MatrixSlots> targets{};
+    for(int slot=0;slot<MatrixSlots;++slot){
+      const int source=1+(slot+4*revision)%15;
+      writeSource([&](int id,double value){e.set(id,value);},slot,source);
+      const int dest=revision?spread[slot]:8;
+      if(slot<6)e.set(ExpandedDestinationFirst+slot,(dest+1.)/EstablishedDestinationCount);
+      else e.set(matrixId(slot,1),dest/41.);
+      e.set(matrixId(slot,2),levels[slot]);
+      if(revision==1&&(slot==0||slot==8))targets[slot]=DestinationCount-1;
+    }
+    e.setMatrixTargets(targets);
+  };
+  for(bool unison:{false,true}){
+    auto current=lfoFixture(false,unison,0,false),eager=lfoFixture(false,unison,0,false);
+    FourProbe::eagerVoice(*eager);
+    unsigned sources=0;bool highStepped=false,highContinuous=false,sounding=false;
+    for(int frame=0;frame<1152;++frame){
+      for(auto*e:{current.get(),eager.get()}){
+        if(frame==0){routes(*e,0);chord(*e,unison);}
+        if(frame==283)routes(*e,1);
+        if(frame==701)for(int slot=0;slot<MatrixSlots;++slot)e->set(matrixId(slot,2),.5);
+        if(frame==719)routes(*e,2);
+        if(frame==859){e->note(42,false,0,103);e->note(67,true,.83f,901);}
+        if(frame%53==0){e->set(31,(frame%337)/337.);e->set(Pressure,(frame%509)/509.);
+          e->setArpMods(float(frame%67)/34.f-1,float(frame%73)/37.f-1);}
+      }
+      const float a[]{current->next(),current->outputLeft(),current->outputRight()};
+      const float b[]{eager->next(),eager->outputLeft(),eager->outputRight()};
+      check(std::isfinite(a[1])&&std::isfinite(a[2])&&!std::memcmp(a,b,sizeof a),"Compiled matrix sum changed stereo bits");
+      check(FourProbe::sameVoiceMatrix(*current,*eager),"Compiled matrix sum changed modulation or a step tail");
+      check(FourProbe::voiceIndices(*current,sources,highStepped,highContinuous),"Compiled matrix sum has an incorrect destination index");
+      if(frame==701)check(FourProbe::highTail(*current)>0,"Highest stepped destination missed its removal tail");
+      sounding|=std::abs(a[1])>1e-6f;
+    }
+    check(sources==(1u<<SourceCount)-2&&highStepped&&highContinuous&&sounding,"Voice matrix scenario missed a source or sum boundary");
+  }
+  std::cout<<"PASS exact voice matrix sums, per-voice ramps and stereo for 2304 frames, all 15 sources and both accumulation boundaries\n";
 }
 
 void lfoRouteDifferential(){
@@ -159,6 +235,7 @@ int lfoRouteBenchmark(){
 int cpu(){using namespace xs;std::cout<<"workload,baseline_min,baseline_median,baseline_max,modifier_min,modifier_median,modifier_max,median_delta_percent\n";for(int work=0;work<3;++work){std::array<double,9>base{},modifier{};for(int trial=0;trial<9;++trial)for(int order=0;order<2;++order){int which=order^(trial&1),target=which?LfoModifierDestinationFirst+2:26;Engine e;e.reset(48000);e.set(VoiceMode,1);e.set(Unison,work==2?1.:0.);e.set(Detune,.5);e.set(21,.1);e.set(matrixId(0),1);e.set(matrixId(0,2),.75);if(target<HistoricalDestinationCount)e.set(matrixId(0,1),target/41.);else{std::array<uint8_t,MatrixSlots>targets{};targets[0]=uint8_t(target);e.setMatrixTargets(targets);}e.transport(120,true,0,true,true);for(int note=0;note<(work==1?4:1);++note)e.note(48+note*5,true);for(int n=0;n<4096;++n)e.next();double value=timed(e,180000);(which?modifier:base)[trial]=value;}std::sort(base.begin(),base.end());std::sort(modifier.begin(),modifier.end());std::cout<<(work==0?"one-note":work==1?"four-note-chord":"U8")<<','<<base.front()<<','<<base[4]<<','<<base.back()<<','<<modifier.front()<<','<<modifier[4]<<','<<modifier.back()<<','<<(modifier[4]/base[4]-1)*100<<'\n';}return 0;}
 int main(int argc,char**argv){if(argc>1&&std::string(argv[1])=="--cpu")return cpu();try{using namespace xs;
  lfoRouteDifferential();
+ voiceRouteDifferential();
  if(argc>1&&std::string(argv[1])=="--lfo-target-check")return 0;
  if(argc>1&&std::string(argv[1])=="--lfo-target-cpu")return lfoRouteBenchmark();
  for(int slot=0;slot<12;++slot)for(int destination=0;destination<HistoricalDestinationCount;++destination){Engine e;e.set(VoiceMode,1);e.set(matrixId(slot),1);e.set(matrixId(slot,2),.6);if(destination>=46)e.set(SustainRouteFirst+slot,(destination-45)/2.);else if(destination>=44)e.set(BFilterRouteFirst+slot,(destination-43)/2.);else if(destination>=42)e.set(PositionRouteFirst+slot,(destination-41)/2.);else if(slot<6){if(destination==41)e.set(DetuneRouteFirst+slot,1);else e.set(ExpandedDestinationFirst+slot,(destination+1)/41.);}else e.set(matrixId(slot,1),destination/41.);int expected=destination==42?1:destination==43?4:destination;check(FourProbe::destination(e)==expected,"Destination inaccessible on matrix lane");e.note(60,true);for(int n=0;n<256;++n)check(std::isfinite(e.next()),"Destination render nonfinite");}

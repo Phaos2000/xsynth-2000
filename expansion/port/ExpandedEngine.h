@@ -150,8 +150,14 @@ class Engine : public LegacyEngine {
   bool reverse=false,matrixActive=false,sampleControl=false,globalXmodOnly=false,globalPositionOnly=false,sparseRenderControl=false,filterLfoActive=false;
   int lfoTick=0;
   float lfoIncrement=0,lfoIncrementStep=0,lfoFactor=1;
-  struct Route {int source=0,destination=0;float amount=0;};
-  std::array<Route,12> activeRoutes{};
+  struct Route {float amount=0;uint8_t source=0,destination=0,sumIndex=0;};
+  static_assert(sizeof(Route)==8&&2*DestinationCount<=256&&RouteDestinationCount<=256&&SourceCount<=256,
+                "compiled matrix routes use byte indices and an eight-byte stride");
+  std::array<Route,MatrixSlots> activeRoutes{};
+#ifdef XSYNTH_TEST_EAGER_VOICE_SUMS
+  bool useEagerVoiceSums=false;
+  void eagerVoiceSums(std::array<float,2*DestinationCount>&sums,const float*source)const;
+#endif
   struct BKeytrackRoute {float amount; uint8_t source;};
   std::array<BKeytrackRoute,MatrixSlots> bKeytrackRoutes{};
   int bKeytrackRouteCount=0;
@@ -482,13 +488,15 @@ class Engine : public LegacyEngine {
             auto&target=lfoTargets[lfoTargetIndex(destination)-1];
             target.route[target.count++]={amount,uint8_t(source),uint8_t(lfoTargetBase(destination))};
 #ifdef XSYNTH_TEST_EAGER_LFO_ROUTES
-            eagerLfoRoutes[lfoRouteCount]={source,destination,amount};
+            eagerLfoRoutes[lfoRouteCount]={amount,uint8_t(source),uint8_t(destination),0};
 #endif
             ++lfoRouteCount;
             continue;
           }
           destination=renderDestination(state,destination);
-          activeRoutes[routeCount++]={source,destination,amount};
+          const bool continuous=(source>=1&&source<=3)||source>=11;
+          const int sumIndex=destination+(continuous?DestinationCount:0);
+          activeRoutes[routeCount++]={amount,uint8_t(source),uint8_t(destination),uint8_t(sumIndex)};
           routeDestinations|=uint64_t(1)<<destination;
           if(destination==10)lfoRateRouted=true;
         }
@@ -794,7 +802,7 @@ class Engine : public LegacyEngine {
       for(int o=0;o<2;++o)v.mod[42+o]=std::clamp(position[o],-4.f,4.f);
       float s0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],s1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
       if(!filterLfoActive&&v.egFilter[0]==0&&v.egFilter[1]==0&&v.hz==v.targetHz&&v.cachedCutoff>=0)updateFilterSteps(v,v.cachedCutoff,0);
-      else updateFilterControl(v,lfoSample,v.mod,float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
+      else updateFilterControl(v,lfoSample,v.mod.data(),float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
       return;
     }
     // A global LFO->XMOD-only route changes a render-time scalar, not the
@@ -806,7 +814,7 @@ class Engine : public LegacyEngine {
       v.mod[6]=std::clamp(value,-4.f,4.f);
       float s0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],s1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
       if(!filterLfoActive&&v.egFilter[0]==0&&v.egFilter[1]==0&&v.hz==v.targetHz&&v.cachedCutoff>=0)updateFilterSteps(v,v.cachedCutoff,0);
-      else updateFilterControl(v,lfoSample,v.mod,float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
+      else updateFilterControl(v,lfoSample,v.mod.data(),float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
       return;
     }
     // CPU cut 2026-12-05: no matrix routes and no step tails. Between full
@@ -818,18 +826,25 @@ class Engine : public LegacyEngine {
       static const std::array<float,DestinationCount> none{};
       v.modSmoothing=false;
       float s0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0],s1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
-      updateFilterControl(v,lfoSample,none,float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
+      updateFilterControl(v,lfoSample,none.data(),float(v.eg[0].value*(1-s0+s0*v.velocity)),float(v.eg[1].value*(1-s1+s1*v.velocity)));
       return;
     }
-    std::array<float,DestinationCount> destinations{},continuous{};
+    // The lower half receives stepped sources, then the combined values.
+    // The upper half receives continuous sources. Compilation selected each
+    // slot's exact index; additions still run in the original slot order.
+    std::array<float,2*DestinationCount> destinations{};
     float sensitivity0=v.selection[15]<0?velocitySensitivity[0]:v.egVelocity[0];
     float sensitivity1=v.selection[19]<0?velocitySensitivity[1]:v.egVelocity[1];
     const float source[]={0,lfoSample,float(v.eg[0].value*(1-sensitivity0+sensitivity0*v.velocity)),
       float(v.eg[1].value*(1-sensitivity1+sensitivity1*v.velocity)),v.velocity,(v.note-60)/36.f,
       float(state[31]),float(state[Pressure]),float(state[30]*2-1),v.random,1,XS_LFOV(v,1),XS_LFOV(v,2),XS_LFOV(v,3),XS_LFOV(v,4),XS_LFOV(v,5)};
+#ifdef XSYNTH_TEST_EAGER_VOICE_SUMS
+    if(useEagerVoiceSums)eagerVoiceSums(destinations,source);
+    else
+#endif
     for(int i=0;i<routeCount;++i) {
       const auto &route=activeRoutes[i];
-      (route.source>=1&&route.source<=3||route.source>=11?continuous:destinations)[route.destination]+=source[route.source]*route.amount;
+      destinations[route.sumIndex]+=source[route.source]*route.amount;
     }
     v.modSmoothing=false;
     // Removed routes retain their original eight-sample step tails. Each
@@ -849,7 +864,7 @@ class Engine : public LegacyEngine {
       }
       if(v.stepRemaining[i]){v.stepValue[i]+=v.stepDelta[i];if(!--v.stepRemaining[i])v.stepValue[i]=v.stepTarget[i];}
       v.modSmoothing|=v.stepRemaining[i]!=0;
-      destinations[i]=std::clamp(continuous[i]+v.stepValue[i],-4.f,4.f);
+      destinations[i]=std::clamp(destinations[DestinationCount+i]+v.stepValue[i],-4.f,4.f);
       if(!controlRateMatrix)v.mod[i]=destinations[i];
       if(v.stepRemaining[i]||v.stepValue[i]!=0||v.stepTarget[i]!=0)v.controlDestinations|=bit;
     }
@@ -878,7 +893,7 @@ class Engine : public LegacyEngine {
         v.topologyWrapped[topology]=v.topology.target<0?v.masterWrapped:v.topologyWrapped[dominant];}
       v.topology.select(topology,transitionSamples);
       for(int o=0;o<2;++o){v.egPitch[o]=n(o?19:13,o?34:30);v.egFilter[o]=destinations[o?35:31]==0?p[o?20:14]:50*n(o?20:14,o?35:31);}
-      updateFilterControl(v,lfoSample,destinations,source[2],source[3]);return;
+      updateFilterControl(v,lfoSample,destinations.data(),source[2],source[3]);return;
     }
     // Destination identities/step counts are static, not per-voice controls.
     static constexpr auto choices=[] {
@@ -956,9 +971,9 @@ class Engine : public LegacyEngine {
         if(sampleControl&&!ramp){v.envelopeRate[e][j]=rate;v.envelopeStep[e][j]=0;}else v.envelopeStep[e][j]=(rate-v.envelopeRate[e][j])*.125f;
       }
     }
-    updateFilterControl(v,lfoSample,destinations,source[2],source[3]);
+    updateFilterControl(v,lfoSample,destinations.data(),source[2],source[3]);
   }
-  void updateFilterControl(Voice&v,float lfoSample,const std::array<float,DestinationCount>&destinations,float envSource1,float envSource2){
+  void updateFilterControl(Voice&v,float lfoSample,const float*destinations,float envSource1,float envSource2){
     float hz=v.hz*tuneBend*v.tune;
     float tracked=v.tracking==1?hz:v.tracking==0?440:440*std::pow(std::max(.01f,hz/440),v.tracking);
     float filterLfo=lfoSample*v.lfoFilter*std::max(0.f,1+destinations[11]);for(int l=1;l<4;++l)filterLfo+=XS_LFOV(v,l)*float(state[lfoParam(l,2)]);
