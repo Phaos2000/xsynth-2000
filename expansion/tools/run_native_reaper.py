@@ -82,6 +82,8 @@ def fetch_reaper(root, system, binary):
         }
         archive = root / f"reaper786_linux_{architecture}.tar.xz"
     else:
+        if os.environ.get("XSYNTH_REAPER_EVAL_ACCEPTED") != "1":
+            raise ValueError("macOS REAPER evaluation requires explicit owner authorization")
         archive = root / "reaper786_universal.dmg"
     url = f"https://www.reaper.fm/files/7.x/{archive.name}"
     with urllib.request.urlopen(url, timeout=60) as source, archive.open("xb") as target:
@@ -95,7 +97,7 @@ def fetch_reaper(root, system, binary):
     mount = root / "mounted"
     mount.mkdir()
     subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint",
-                    str(mount), str(archive)], check=True)
+                    str(mount), str(archive)], check=True, input="Y\n", text=True)
     try:
         source, = mount.glob("REAPER*.app")
         app = root / "REAPER.app"

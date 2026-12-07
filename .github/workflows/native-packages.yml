@@ -59,7 +59,9 @@ jobs:
           if [[ "${{ matrix.arch }}" == i686 ]]; then prefix=(linux32); fi
           "${prefix[@]}" bash expansion/tools/test_native_package.sh "${{ matrix.arch }}"
       - name: Open and recall a real REAPER project
-        if: ${{ !cancelled() && runner.os == 'Linux' && hashFiles('native-output/evidence/SHA256SUMS') != '' }}
+        if: ${{ !cancelled() && hashFiles('native-output/evidence/SHA256SUMS') != '' }}
+        env:
+          XSYNTH_REAPER_EVAL_ACCEPTED: '1'
         shell: bash
         run: |
           set -euo pipefail
