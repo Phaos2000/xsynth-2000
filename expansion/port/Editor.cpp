@@ -89,6 +89,7 @@ struct Editor::Impl {
   bool swallowLeftRelease=false;
   double startValue = 0;
   State last{};
+  std::array<uint8_t,MatrixSlots> renderedMatrixTargets{};
   factory::Browser presets;
   PresetBridge<Impl> bridge{*this}; // preset manager overlay (PresetEditorBridge.h)
   uint64_t lastBridgeRevision=0;
@@ -390,7 +391,7 @@ struct Editor::Impl {
     well(valueX,valueY,valueRect.w,valueRect.h);
     char value[64]{}; valueText(id,s,value,sizeof value);
     text(valueX,valueY,valueWidth,moduleGrid::ValueHeight,value, RGB(127, 215, 216));
-    if(modulated(s,id)) {
+    if(modulated(s,id,renderedMatrixTargets)) {
       auto bounds=markerBounds(x,y,label);
       auto brush=CreateSolidBrush(ink(RGB(66,184,208)));FillRect(dc,&bounds,brush);DeleteObject(brush);
     }
@@ -402,16 +403,17 @@ struct Editor::Impl {
     return {left,top,left+std::max(1,z(3)),top+std::max(1,z(3))};
   }
   void hoverRoutes(POINT point) {
-    unsigned mask=0;auto state=shown();
+    unsigned mask=0;auto state=shown();auto targets=matrixTargetSnapshot();
     for(const auto &c:controls)if(c.kind==ControlKind::Knob) {
-      unsigned routes=modulationRoutes(state,effectiveId(c,state));if(!routes)continue;
+      unsigned routes=modulationRoutes(state,effectiveId(c,state),targets);if(!routes)continue;
       auto bounds=markerBounds(c.x,c.y,c.label);InflateRect(&bounds,z(2),z(2));
       if(contains(bounds,point)){mask=routes;break;}
     }
     if(mask!=highlightedRoutes){highlightedRoutes=mask;InvalidateRect(window,nullptr,FALSE);}
     if(mask){TRACKMOUSEEVENT track{sizeof track,TME_LEAVE,window,0};TrackMouseEvent(&track);}
   }
-  int matrixRouteDestination(const State&s,int slot)const{auto doc=owner->readAssets?owner->readAssets():table::Document{};return effectiveRouteDestination(routeDestination(s,slot),doc.matrixTargets[slot]);}
+  std::array<uint8_t,MatrixSlots> matrixTargetSnapshot()const{return owner->readAssets?owner->readAssets().matrixTargets:std::array<uint8_t,MatrixSlots>{};}
+  int matrixRouteDestination(const State&s,int slot)const{return effectiveRouteDestination(routeDestination(s,slot),matrixTargetSnapshot()[slot]);}
   void valueText(int id,const State &s,char *out,size_t size) {
     if(id>=LfoFeaturesFirst&&id<LfoFeaturesEnd&&(id-LfoFeaturesFirst)%5<2&&s[lfoParam((id-LfoFeaturesFirst)/5,4)]>=.5){lfoTimeRatioText(s[id],out,size);return;}
     if(lfoBase(id)==LfoPhase){std::snprintf(out,size,"%s",LfoRunNames[lfoRunChoice(s,lfoOwner(id))]);return;}
@@ -1408,8 +1410,10 @@ struct Editor::Impl {
     const auto presetLabel=presets.label(s);
     const bool protecting=owner->readProtect&&owner->readProtect();
     const auto morphNow=morphKey();
+    const auto matrixNow=matrixTargetSnapshot();
     if(owner->morphPage!=2 && !background.empty() && s==last && protecting==lastProtect && presetLabel==lastPresetLabel && aboutOpen==lastAboutOpen &&
-       pressedAction==lastPressedAction && pressedParam==lastPressedParam && highlightedRoutes==lastHighlightedRoutes && bridge.revision==lastBridgeRevision && morphNow==lastMorphKey)return;
+       pressedAction==lastPressedAction && pressedParam==lastPressedParam && highlightedRoutes==lastHighlightedRoutes && bridge.revision==lastBridgeRevision && morphNow==lastMorphKey&&matrixNow==renderedMatrixTargets)return;
+    renderedMatrixTargets=matrixNow;
     GdiFlush();
     for(int o=0;o<2;++o)if(s[oscParam(o,0)]!=last[oscParam(o,0)]){if(drag>=0)finishPointer();background.clear();}
     if (background.empty()) {
@@ -1458,8 +1462,8 @@ struct Editor::Impl {
     }
     } else if(owner->morphPage==1)morphPageDraw(morphA,s,morphNowState,morphAt,morphAtY);
     morphTabs();if(owner->morphPage!=2)morphOverlays(s,morphNowState);
-    if(modulated(s,-1))fill(144,8,3,3,RGB(66,184,208));
-    if(modulated(s,-2))fill(432,8,3,3,RGB(66,184,208));
+    if(modulated(s,-1,renderedMatrixTargets))fill(144,8,3,3,RGB(66,184,208));
+    if(modulated(s,-2,renderedMatrixTargets))fill(432,8,3,3,RGB(66,184,208));
     if(pressedAction)headerButtons(true);
     presetStrip(presetLabel);morphChip(morphAt,morphAtY);
     for(int slot=0;slot<MatrixSlots;++slot)if(owner->morphPage==0&&(highlightedRoutes&(1u<<slot))) {
@@ -1892,7 +1896,7 @@ struct Editor::Impl {
             (self->draggingAmount && self->amountAxis==1 ? dx : dy) /
             ((self->draggingAmount ? 200 : 150)*self->scale*((wp & MK_SHIFT) ? 10 : 1));
         if(self->drag>=LfoFeaturesFirst&&self->drag<LfoFeaturesEnd&&(self->drag-LfoFeaturesFirst)%5<2&&self->owner->read()[lfoParam((self->drag-LfoFeaturesFirst)/5,4)]>=.5&&!(wp&MK_SHIFT))value=std::round(value*30)/30.;
-        double amountPitch=amountInput::range(self->owner->read(),self->drag);
+        double amountPitch=self->draggingAmount?amountInput::range(self->owner->read(),self->drag,self->matrixTargetSnapshot()):0.;
         if(self->draggingAmount&&amountPitch)value=amountInput::drag(self->startValue,self->amountAxis==1?dx:dy,self->scale,bool(wp&MK_SHIFT),amountPitch);
         // Manual coarse Pitch edits only: 48 semitones span normalized [0,1].
         // Imported/state/automation values and Shift fine edits remain continuous.
@@ -1992,8 +1996,8 @@ struct Editor::Impl {
         const auto*wheelControl=self->controlAt(self->unscaled(pt.x),self->unscaled(pt.y)-48);
         if(wheelControl&&(wheelControl->kind==ControlKind::Selector||wheelControl->kind==ControlKind::Toggle))direction=-direction;
         if(self->drag>=LfoFeaturesFirst&&self->drag<LfoFeaturesEnd&&(self->drag-LfoFeaturesFirst)%5<2&&self->owner->read()[lfoParam((self->drag-LfoFeaturesFirst)/5,4)]>=.5&&!(wp&MK_SHIFT))value=std::round(value*30)/30.;
-        double amountPitch=amountInput::range(self->owner->read(),id);
-        if(amountPitch){auto state=self->owner->read();int destination=routeDestination(state,matrixSlot(id));bool fine=bool(GET_KEYSTATE_WPARAM(wp)&MK_SHIFT);
+        double amountPitch=matrixSlot(id)>=0?amountInput::range(self->owner->read(),id,self->matrixTargetSnapshot()):0.;
+        if(amountPitch){auto state=self->owner->read();int destination=self->matrixRouteDestination(state,matrixSlot(id));bool fine=bool(GET_KEYSTATE_WPARAM(wp)&MK_SHIFT);
           if(self->wheelPitchId!=id||self->wheelPitchDestination!=destination||self->wheelPitchFine!=fine){self->wheelPitchId=id;self->wheelPitchDestination=destination;self->wheelPitchFine=fine;self->wheelPitchRemainder=0;}
           if(fine)value=amountInput::wheel(value,direction,true,amountPitch);
           else{self->wheelPitchRemainder+=GET_WHEEL_DELTA_WPARAM(wp);int ticks=self->wheelPitchRemainder/WHEEL_DELTA;self->wheelPitchRemainder%=WHEEL_DELTA;if(ticks)value=amountInput::wheel(value,ticks,false,amountPitch);}

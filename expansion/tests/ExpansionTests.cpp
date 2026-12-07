@@ -1,4 +1,5 @@
 // GPL-2.0-or-later. Behavioral expansion/compatibility and realtime allocation tests.
+#define XSYNTH_CLASSIFY_DIAGNOSTICS
 #include "Core.h"
 #include "HistoricalState.h"
 #include "StateExchange.h"
@@ -10,6 +11,10 @@
 #include <stdexcept>
 #include <chrono>
 #include <memory>
+#include <iomanip>
+namespace xs {struct DspValidationProbe {
+ static void referenceClassify(Engine&e){e.forceFullClassification=true;}
+};}
 std::atomic<size_t> allocations{0};
 void *operator new(size_t n) { ++allocations; if(auto p=std::malloc(n?n:1))return p;throw std::bad_alloc(); }
 void operator delete(void *p) noexcept {std::free(p);}
@@ -26,8 +31,79 @@ double alias(bool clean) {
  for(int i=0;i<8192;++i){double v=e.next(),phase=2*xs::Pi*18000*i/48000;re+=v*std::cos(phase);im+=v*std::sin(phase);}
  return std::sqrt(re*re+im*im)/8192;
 }
-int main() {
+static void equalClassificationAudio(xs::Engine&a,xs::Engine&b,int count){
+ for(int i=0;i<count;++i){
+  check(a.usingLegacy()==b.usingLegacy(),"Expansion classification changed path");
+  a.next();b.next();float al=a.outputLeft(),ar=a.outputRight(),bl=b.outputLeft(),br=b.outputRight();
+  check(std::memcmp(&al,&bl,4)==0&&std::memcmp(&ar,&br,4)==0,"Expansion classification changed audio");
+ }
+}
+static void classificationExact(){
+ using namespace xs;
+ auto a=std::make_unique<Engine>(),b=std::make_unique<Engine>();
+ DspValidationProbe::referenceClassify(*a);
+ for(auto*e:{a.get(),b.get()}){e->state=defaults();e->reset(48000);}
+ check(a->usingLegacy()&&b->usingLegacy(),"Default reset did not select legacy");
+ // Every appended field: classification stays equal before first render;
+ // reverting prior to that sample can still select the legacy engine.
+ for(int id=36;id<Count;++id){
+  if(id==AllNotesOff||id==AllSoundsOff)continue;
+  for(auto*e:{a.get(),b.get()}){e->state=defaults();e->reset(48000);e->set(id,extraDefault(id)==0?1:0);}
+  check(a->usingLegacy()==b->usingLegacy(),"First nondefault classification changed");
+  for(auto*e:{a.get(),b.get()})e->set(id,extraDefault(id));
+  check(a->usingLegacy()==b->usingLegacy(),"Parameter revert before render changed classification");
+ }
+ for(int sr:{44100,48000,96000}){
+  for(auto*e:{a.get(),b.get()}){e->state=defaults();e->reset(sr);e->note(60,true,.7f,1);}
+  check(a->usingLegacy()&&b->usingLegacy(),"Reset did not return to legacy");
+  equalClassificationAudio(*a,*b,128);
+  for(auto*e:{a.get(),b.get()})e->set(XMode,1);
+  for(auto*e:{a.get(),b.get()})e->set(XMode,extraDefault(XMode));
+  check(a->usingLegacy()&&b->usingLegacy(),"Unrendered expansion edit did not revert");
+  for(auto*e:{a.get(),b.get()})e->set(XMode,1);
+  check(!a->usingLegacy()&&!b->usingLegacy(),"Expansion did not activate");
+  equalClassificationAudio(*a,*b,128);
+  for(auto*e:{a.get(),b.get()})e->set(XMode,extraDefault(XMode));
+  check(!a->usingLegacy()&&!b->usingLegacy(),"Live expanded engine wrongly returned to legacy");
+  for(int i=0;i<4096;++i){
+   auto edits=[&](Engine&e){
+    if(i==17){e.set(MatrixFirst,1);e.set(MatrixFirst+1,.2);}
+    e.set(MatrixFirst+2,double(i%257)/256.);
+    if(i%31==0)e.set(Keytrack,double(i%51)/50.);
+    if(i%67==0)e.set(DriveExtension,double(i%29)/28.);
+    if(i==641)e.set(ArpSourceFirst,.5);
+    if(i==1301)e.set(ArpSourceFirst,0);
+    if(i==1801)e.set(VcfRoute,.5);
+    if(i==2401)e.set(VcfRoute,0);
+    if(i==2901)e.set(lfoFeature(2,2),.75);
+    if(i==3201)e.set(lfoFeature(2,2),.5);
+    if(i==3701)e.note(60,false,0,1);
+   };edits(*a);edits(*b);equalClassificationAudio(*a,*b,1);
+  }
+  for(auto*e:{a.get(),b.get()}){e->state=defaults();e->reset(sr);}
+  check(a->usingLegacy()&&b->usingLegacy(),"Live expansion latch survived reset");
+ }
+ std::cout<<"PASS full/eager vs latched classification: all appended IDs, pre-render revert, held legacy-to-expanded, live default return, reset to legacy, 13056 exact stereo frames and dense automation at 3 rates\n";
+}
+static void classificationBenchmark(){
+ using namespace xs;
+ auto run=[](bool baseline){
+  auto e=std::make_unique<Engine>();e->state=defaults();e->reset(48000);
+  if(baseline)DspValidationProbe::referenceClassify(*e);
+  e->set(XMode,1);e->set(MatrixFirst,1);e->set(MatrixFirst+1,.2);e->note(60,true,.7f,1);
+  for(int i=0;i<4096;++i)e->next();
+  uint64_t hash=1469598103934665603ull;auto begin=std::chrono::steady_clock::now();
+  for(int i=0;i<48000;++i){e->set(MatrixFirst+2,double(i%257)/256.);e->next();for(float x:{e->outputLeft(),e->outputRight()}){uint32_t bits;std::memcpy(&bits,&x,4);hash=(hash^bits)*1099511628211ull;}}
+  double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();return std::pair<double,uint64_t>{ms,hash};
+ };
+ std::cout<<"pair,old_ms,new_ms,cpu_reduction_pct,exact_stereo_hash\n";
+ for(int k=0;k<7;++k){decltype(run(true)) old{},fast{};if(k&1){fast=run(false);old=run(true);}else{old=run(true);fast=run(false);}
+  check(old.second==fast.second,"Classification benchmark changed stereo hash");std::cout<<k<<','<<std::fixed<<std::setprecision(4)<<old.first<<','<<fast.first<<','<<100*(old.first-fast.first)/old.first<<','<<old.second<<'\n';}
+}
+int main(int argc,char**argv) {
  try {
+  if(argc>1&&std::strcmp(argv[1],"--classify-bench")==0){classificationBenchmark();return 0;}
+  classificationExact();
   static_assert(sizeof(xs::Engine)<768*1024,"128 primary,128 topology-transition and16 steal members must remain below768KiB");
   auto original=xs::defaults();auto legacy=original;legacy[0]=legacy[2]=0;auto bytes=historicalState(legacy);bytes.resize(8+xs::LegacyCount*8);bytes[4]=1;bytes[2]='V';bytes[3]='3';xs::State old{};
   check(xs::decode(bytes.data(),bytes.size(),old)&&old==original,"Version-1 state migration failed");

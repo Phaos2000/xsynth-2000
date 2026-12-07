@@ -4,6 +4,7 @@
 #include "Editor.h"
 #include "InitState.h"
 #include "ArpPanel.h"
+#include "PresetGdiPainter.h"
 #include <iostream>
 #include <filesystem>
 #include <stdexcept>
@@ -13,17 +14,29 @@ static void check(bool v,const char*why){++count;if(!v)throw std::runtime_error(
 int main(){try{
   WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"ArpNativeUiTestHost";RegisterClassW(&wc);
   for(int zoom:{1,2}){
-    State state=newInstanceState();table::Document doc;arp::Patch patch;
+    State state=newInstanceState();state[ArpChordMode]=0.;table::Document doc;arp::Patch patch;
     patch.slots[0].length=12;patch.slots[0].steps[0].note=0;patch.slots[1].play.valid=true;patch.slots[1].play.stepBeats=.3f;
     doc.arp=std::make_shared<arp::Patch>(patch);
     arp::MonitorSnapshot monitor;monitor.available=true;
     uint64_t revision=0;int begins=0,ends=0,host=0,requests=0;
+    int learnCalls=0,lastLearnSlot=-1;bool acceptLearn=true;
     Editor editor(nullptr);
     editor.read=[&]{return state;};editor.readAssets=[&]{return doc;};
     editor.readAssetsRevision=[&]{return revision;};editor.readArpMonitor=[&]{return monitor;};
     editor.begin=[&](int){++begins;};editor.end=[&](int){++ends;};
     editor.change=[&](int id,double v){state[id]=v;++host;if(id==ArpSlot){monitor.slot.requested=discrete(id,v);if(monitor.slot.requested==1&&!doc.arp->keepSettings&&arp::slotRateIndex(doc.arp->slots[1].play.stepBeats)<0)monitor.slot.reason=arp::SlotReason::UnsupportedRate;}};
     editor.editArp=[&](const arp::edit::Request&r){arp::edit::Changes changes;if(!arp::edit::apply(doc,r,changes))return false;++requests;++revision;return true;};
+    // Mock just the native UI-to-controller seam. No audio-thread timing
+    // assumptions; PluginTests independently exercises real held-key capture.
+    editor.learnArpChord=[&](int slot){
+      ++learnCalls;lastLearnSlot=slot;
+      if(!acceptLearn)return false;
+      arp::edit::Request r;r.kind=arp::edit::Kind::LearnedChord;r.slot=slot;r.chord.count=3;
+      r.chord.intervals[0]=0;r.chord.intervals[1]=4;r.chord.intervals[2]=7;
+      arp::edit::Changes changes;if(!arp::edit::apply(doc,r,changes))return false;
+      if(changes.chords!=(1u<<slot)||changes.slots||changes.keep)return false;
+      ++revision;return true;
+    };
     HWND parent=CreateWindowW(wc.lpszClassName,L"t",WS_OVERLAPPEDWINDOW,0,0,NativeWidth*zoom+40,NativeHeight*zoom+60,nullptr,nullptr,wc.hInstance,nullptr);
     HWND w=editor.open(parent,NativeWidth*zoom,NativeHeight*zoom);check(w!=nullptr,"editor opens");
     auto pos=[&](Bounds b,int dy=0){return MAKELPARAM((b.x+b.w/2)*zoom,(b.y+b.h/2+48+dy)*zoom);};
@@ -59,7 +72,47 @@ int main(){try{
     click(arpUi::pattern(true));shot(L"refused-rate");key(VK_DOWN);key(VK_DOWN);key(VK_RIGHT);key(VK_RETURN);
     check(requests==5&&arp::slotRateIndex(doc.arp->slots[1].play.stepBeats)==0&&monitor.slot.active==0,"explicit conversion only");
     check(begins==ends,"balanced host gestures");
-    click(arpUi::done());paint();click(arpUi::tab(0));check(editor.morphPage==0,"DONE then MATRIX");
+    // Locate the expanded title icon using the same 100% GDI font measure
+    // and shared hit ruler as Editor (rather than guessing device pixels).
+    // Keyboard navigation follows root CHORD -> CHORD -> LEARN -> USER n.
+    presets::GdiPainter measure(nullptr,double(zoom));
+    const int titleRight=arpUi::TitleCenterQuarter/4+(measure.textWidth("ARPEGGIATOR",11,true)+1)/2;
+    const int titleY=identityHeader::y(arpUi::overlay)+identityHeader::ButtonHeight/2+48;
+    const auto icon=arpUi::chordMenuIcon(titleRight,titleY);
+    const Bounds expandedLearn{icon.x,icon.y-48,icon.w,icon.h};
+    const Bounds compactLearn{arpUi::ColX,arpUi::CompactLabelY,arpUi::ColW,12};
+    auto learnMenu=[&](Bounds entry,int user){
+      click(entry);key(VK_DOWN);key(VK_RIGHT); // root CHORD, first child MODE
+      key(VK_DOWN);key(VK_RIGHT);             // child CHORD, first choice OFF
+      key(VK_UP);key(VK_RIGHT);               // wrap from OFF to LEARN, first USER 1
+      for(int i=0;i<user;++i)key(VK_DOWN);
+    };
+    const int learnSlot=zoom==1?0:arp::UserChords-1,otherSlot=zoom==1?arp::UserChords-1:0;
+    const int hostBeforeLearn=host,editsBeforeLearn=requests,gesturesBeforeLearn=begins;
+    const auto stateBeforeLearn=state;
+    auto revBeforeLearn=revision;
+    learnMenu(expandedLearn,learnSlot);key(VK_RETURN);
+    check(learnCalls==1&&lastLearnSlot==learnSlot&&revision==revBeforeLearn+1,"expanded LEARN dispatch/wrong user slot");
+    const auto chord=doc.arp->chords[learnSlot];
+    check(chord.count==3&&chord.intervals[0]==0&&chord.intervals[1]==4&&chord.intervals[2]==7,"mock LEARN chord lost");
+    // Recall a different document after the menu is open, even if its chord
+    // values happen to match. Menu revision must prevent a stale LEARN write.
+    learnMenu(expandedLearn,otherSlot);
+    auto recalled=std::make_shared<arp::Patch>(*doc.arp);doc.arp=recalled;++revision;revBeforeLearn=revision;
+    key(VK_RETURN);
+    check(learnCalls==1&&revision==revBeforeLearn&&doc.arp==recalled&&!doc.arp->chords[otherSlot].count,"stale expanded LEARN invoked callback or edited new document");
+    // A failed capture (e.g. no held physical notes) calls the seam once, but
+    // must not learn anything or change a host parameter.
+    acceptLearn=false;learnMenu(expandedLearn,otherSlot);key(VK_RETURN);
+    check(learnCalls==2&&lastLearnSlot==otherSlot&&revision==revBeforeLearn&&!doc.arp->chords[otherSlot].count,"refused LEARN modified assets");
+    acceptLearn=true;
+    // Same action is available through the compact title, not just the
+    // measured expanded icon. Both paths run at 100% and at 200%.
+    click(arpUi::done());paint();
+    learnMenu(compactLearn,otherSlot);key(VK_RETURN);
+    check(learnCalls==3&&lastLearnSlot==otherSlot&&revision==revBeforeLearn+1&&doc.arp->chords[otherSlot].count==3,"compact LEARN dispatch");
+    check(host==hostBeforeLearn&&requests==editsBeforeLearn&&begins==gesturesBeforeLearn&&ends==gesturesBeforeLearn&&state==stateBeforeLearn,"LEARN wrote host or ordinary editor parameters");
+    click(arpUi::tab(0));check(editor.morphPage==0,"DONE then MATRIX");
     click(arpUi::tab(1));check(editor.morphPage==1,"MORPH still accessible");
     click(arpUi::tab(2));click(arpUi::settings(5,false));key(VK_ESCAPE);click(arpUi::tab(0));check(editor.morphPage==0,"Escape exits expanded edit");
     editor.close();DestroyWindow(parent);

@@ -100,7 +100,7 @@ public:
 
   // ---- Input: true when the message was consumed (the overlay is modal) ----
   bool message(UINT msg, WPARAM wp, LPARAM lp, LRESULT &result) {
-    if (msg == MutateDone) { result = 0; finishGenerate(); return true; }
+    if (msg == MutateDone) { result = 0; if (wp == generation && worker.joinable()) finishGenerate(); return true; }
     if (!active()) return false;
     if (module.isOpen()) return moduleMessage(msg, wp, lp, result);
     result = 0; presets::GdiPainter p(editor.dc, editor.scale); bool redraw = false;
@@ -160,6 +160,7 @@ private:
   // ---- MUTATE: the sheet's state lives in `mutation`; generate() runs on a worker thread ----
   std::optional<State> partnerState;
   std::thread worker; std::atomic<bool> cancel{false};
+  WPARAM generation = 0; // UI-thread owned; queued messages carry the generation they belong to
   std::mutex done; std::optional<mutate::Result> result;
   void beginMutate(presets::mutatesheet::Mode mode) {
     start(); stopWorker();
@@ -225,8 +226,9 @@ private:
       }
     }
     auto request = mutation.start(); mutate::GenerateSpec spec; presets::mutatectl::toSpec(request, spec);
-    cancel = false; std::optional<State> partner = partnerState; HWND window = editor.window;
-    worker = std::thread([this, origin=std::move(origin), base=std::move(base), spec, partner, window]() mutable {
+    cancel = false; const WPARAM ticket = generation; std::optional<State> partner = partnerState; HWND window = editor.window;
+    worker = std::thread([this, origin=std::move(origin), base=std::move(base), spec, partner, window, ticket]() mutable {
+      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
       if (partner) spec.partner = &*partner;
       spec.cancel = &cancel;
       mutate::Result r;
@@ -236,7 +238,7 @@ private:
           c.morphBReason = mutate::bConflictText(mutate::morphBTransfer(origin, c).conflict);
       } catch (...) { r = {}; r.cancelled = true; }
       { std::lock_guard<std::mutex> lock(done); result = std::move(r); }
-      if (window) PostMessageW(window, MutateDone, 0, 0);
+      if (window) PostMessageW(window, MutateDone, ticket, 0);
     });
   }
   void finishGenerate() {
@@ -251,6 +253,7 @@ private:
     changed();
   }
   void stopWorker() {
+    ++generation; // invalidate completion messages already in the UI queue
     if (worker.joinable()) { cancel = true; worker.join(); }
     std::lock_guard<std::mutex> lock(done); result.reset(); mutation.sheet.busy = false;
   }

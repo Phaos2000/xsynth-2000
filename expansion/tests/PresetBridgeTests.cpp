@@ -109,6 +109,21 @@ int main() {
   // Header name menu opens on right-click and closes with Escape.
   bridge.nameMenu(500, 30); check(bridge.active() && bridge.host.menu.isOpen(), "name menu opens");
   bridge.message(WM_KEYDOWN, VK_ESCAPE, 0, r); check(!bridge.active(), "Escape closes the name menu");
+  // Consume actual generation-tagged completion messages. A synthetic/stale
+  // message must not join the active worker or clear its busy state.
+  auto waitMutation = [&] {
+    using B = PresetBridge<FakeUi>;
+    bridge.message(B::MutateDone, 0, 0, r);
+    check(bridge.mutation.sheet.busy, "stale generation message leaves active worker busy");
+    const auto deadline = GetTickCount64() + 30000;
+    while(bridge.mutation.sheet.busy && GetTickCount64() < deadline) {
+      MSG m{};
+      while(PeekMessageW(&m, ui.window, B::MutateDone, B::MutateDone, PM_REMOVE))
+        bridge.message(m.message, m.wParam, m.lParam, r);
+      if(bridge.mutation.sheet.busy) Sleep(1);
+    }
+    check(!bridge.mutation.sheet.busy, "actual generation completed");
+  };
   // MUTATE: sheet opens on the current sound, GENERATE runs on the worker, a tile auditions,
   // CANCEL restores, KEEP plays the candidate and opens the save sheet noted "Mutated".
   { namespace L = presets::layout; namespace ms = presets::mutatesheet;
@@ -117,11 +132,11 @@ int main() {
     bridge.host.hooks.mutate();
     check(bridge.host.mode == presets::EditorHost<PresetBridge<FakeUi>::Sound>::Mode::Mutate && bridge.active(), "MUTATE opens the sheet");
     click(L::mutButton(L::MutGenerate)); check(bridge.mutation.sheet.busy, "GENERATE starts the worker");
-    bridge.message(PresetBridge<FakeUi>::MutateDone, 0, 0, r);
+    waitMutation();
     check(!bridge.mutation.sheet.busy && bridge.mutation.sheet.ran && !bridge.mutation.sheet.tiles.empty(), "candidates arrive");
     click(L::mutTile(0)); check(!factory::sameSound(ui.state, origin), "a tile auditions its candidate");
     click(L::mutButton(L::MutCancel)); check(factory::sameSound(ui.state, origin) && !bridge.active(), "CANCEL restores the source");
-    bridge.host.hooks.mutate(); click(L::mutButton(L::MutGenerate)); bridge.message(PresetBridge<FakeUi>::MutateDone, 0, 0, r);
+    bridge.host.hooks.mutate(); click(L::mutButton(L::MutGenerate)); waitMutation();
     State kept = bridge.mutation.candidate(0)->state;
     click(L::mutTile(0)); click(L::mutButton(L::MutKeepButton));
     check(factory::sameSound(ui.state, kept) && bridge.host.mode == presets::EditorHost<PresetBridge<FakeUi>::Sound>::Mode::Save && bridge.host.sheet.meta.notes.find("Mutated (MUTATE") != std::string::npos, "KEEP plays the candidate and opens the save sheet");
@@ -130,7 +145,7 @@ int main() {
     origin[MorphSwitch] = .5; ui.state = origin; ui.doc = {}; bridge.host.hooks.mutate(); click(L::mutTarget(1));
     bridge.mutation.sheet.locks = ((1u << mutate::SectionCount) - 1u) & ~(1u << mutate::Vcf);
     bridge.mutation.sheet.guards = 0;
-    click(L::mutButton(L::MutGenerate)); bridge.message(PresetBridge<FakeUi>::MutateDone, 0, 0, r);
+    click(L::mutButton(L::MutGenerate)); waitMutation();
     State cand = bridge.mutation.candidate(0)->state; click(L::mutTile(0));
     check(bridge.mutation.sheet.canKeep(0) && ui.state[21] == cand[21] && !ui.doc.morph, "compatible B previews its actual scalar endpoint");
     click(L::mutButton(L::MutKeepButton));
@@ -155,7 +170,7 @@ int main() {
       bridge.mutation.sheet.target = ms::Target::Patch; bridge.mutation.sheet.category = "Lead";
       bridge.mutation.sheet.setSeed(42); bridge.mutation.sheet.locks = (1u << mutate::SectionCount) - 1u;
       bridge.mutation.sheet.guards = 0;
-      click(L::mutButton(L::MutGenerate)); bridge.message(PresetBridge<FakeUi>::MutateDone, 0, 0, r);
+      click(L::mutButton(L::MutGenerate)); waitMutation();
     };
     auto sameAssets = [&](const table::Document &expected) {
       for (size_t i = 0; i < table::UserSlots; ++i) {

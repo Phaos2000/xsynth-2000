@@ -197,16 +197,24 @@ inline constexpr std::array<Control,36> matrixControls() {
  return result;
 }
 inline int effectiveId(const Control &c,const State &s,int lfo=0) {if(c.id>=ExtraLfoFirst&&c.id<NewMatrixFirst){int l=(c.id-ExtraLfoFirst)/9+1;return lfoBase(c.id)==4&&s[lfoParam(l,4)]>=.5?lfoParam(l,8):c.id;}int f=lfoField(c.id);if(f>=0){if(f==0&&s[lfoParam(lfo,4)]>=.5)f=8;return lfoParam(lfo,f);}if((c.id==1||c.id==3)&&s[oscParam(c.id==3,0)]>=.25)return oscParam(c.id==3,3);return c.id; }
-inline unsigned modulationRoutes(const State &s,int id) {
+inline unsigned modulationRoutes(const State &s,int id,const std::array<uint8_t,MatrixSlots>&targets={}) {
  unsigned mask=0;
  for(int slot=0;slot<MatrixSlots;++slot) {
   int k=matrixId(slot);
-  int destination=routeDestination(s,slot);
-  if(effectiveSource(s,slot) && s[k+2]!=.5 &&
-      (destination>=DestinationCount?routeTargetParam(destination)==(lfoBase(id)==Division?id-8:id):
-       DestinationParams[destination]==(id==Division?4:id) || (destination==11 && id==6)))mask|=1u<<slot;
+  if(!effectiveSource(s,slot)||s[k+2]==.5)continue;
+  int destination=renderDestination(s,effectiveRouteDestination(routeDestination(s,slot),targets[slot]));
+  bool matches=false;
+  if(destination>=0&&destination<HistoricalDestinationCount) {
+    // The oscillator level markers are distinct header controls.
+    if(destination==5)matches=id==-2;
+    else matches=DestinationParams[destination]==(id==Division?4:id)||(destination==11&&id==6);
+  }else if(destination>=LfoModifierDestinationFirst&&destination<DestinationCount)
+    matches=lfoModifierParameter(destination)==id;
+  else if(destination>=DestinationCount&&destination<DestinationCount+9)
+    matches=routeTargetParam(destination)==(lfoBase(id)==Division?id-8:id);
+  if(matches)mask|=1u<<slot;
  }
  return mask;
 }
-inline bool modulated(const State &s,int id) {return modulationRoutes(s,id)!=0;}
+inline bool modulated(const State &s,int id,const std::array<uint8_t,MatrixSlots>&targets={}) {return modulationRoutes(s,id,targets)!=0;}
 } // namespace xs

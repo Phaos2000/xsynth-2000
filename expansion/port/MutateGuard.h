@@ -142,6 +142,7 @@ struct GenerateSpec {
 inline Result generate(const State &base, const table::Document &users, const GenerateSpec &g) {
   Result out; const auto start = std::chrono::steady_clock::now();
   const auto sourceAudio = render(base, users, g.render, g.cancel);
+  if(g.cancel && g.cancel->load(std::memory_order_relaxed)) { out.cancelled = true; return out; }
   const Features source = measure(sourceAudio, g.render.rate, g.render.hold);
   for(int k = 0; k < g.maxTries && int(out.kept.size()) < g.count; ++k) {
     if(g.cancel && g.cancel->load(std::memory_order_relaxed)) { out.cancelled = true; break; }
@@ -153,7 +154,9 @@ inline Result generate(const State &base, const table::Document &users, const Ge
     // BREED preserves A's source/table/slot selectors (structural, not movable).
     // The inherited scalar settings must therefore use A's assets too.
     c.state = g.mode == Mode::Breed && g.partner ? breed(base, *g.partner, o) : mutate(base, o);
-    const auto audio = render(c.state, c.doc, g.render, g.cancel); ++out.tried;
+    const auto audio = render(c.state, c.doc, g.render, g.cancel);
+    if(g.cancel && g.cancel->load(std::memory_order_relaxed)) { out.cancelled = true; break; }
+    ++out.tried;
     c.features = measure(audio, g.render.rate, g.render.hold); c.distance = distance(c.features, source); c.thumb = thumbnail(audio);
     c.reason = judge(c.features, source, g.guard, g.mode);
     if(c.reason == Accepted) out.kept.push_back(c); else ++out.rejected[c.reason];

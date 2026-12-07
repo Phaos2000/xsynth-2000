@@ -14,7 +14,7 @@ static void target(xs::State&s,int slot,int destination){using namespace xs;
  else if(destination>=18)s[ExpandedDestinationFirst+slot]=(destination+1)/41.;
  else s[matrixId(slot,1)]=destination/17.;
 }
-int main(){try{using namespace xs;State state=defaults();Editor editor(nullptr);int edits=0;editor.read=[&]{return state;};editor.change=[&](int id,double x){state[id]=x;++edits;};editor.begin=editor.end=[](int){};
+int main(){try{using namespace xs;State state=defaults();Editor editor(nullptr);table::Document doc;int edits=0;editor.read=[&]{return state;};editor.readAssets=[&]{return doc;};editor.change=[&](int id,double x){state[id]=x;++edits;};editor.begin=editor.end=[](int){};
  HWND parent=CreateWindowW(L"STATIC",L"Pitch Amount UI regression",WS_POPUP,0,0,1984,1136,nullptr,nullptr,nullptr,nullptr);auto w=editor.open(parent);size_t checks=0,recalls=0;
  for(int percent:{100,125,150,200}){double scale=percent/100.;editor.resize(NativeWidth*percent/100,NativeHeight*percent/100);
   for(int slot=0;slot<MatrixSlots;++slot){auto c=matrixControls()[slot*3+2];int id=c.id;auto point=[&](double x,double y){return POINT{int(std::round(x*scale)),int(std::round(y*scale))};};auto center=point(c.x+c.w/2,c.y+48+9);
@@ -47,6 +47,21 @@ int main(){try{using namespace xs;State state=defaults();Editor editor(nullptr);
     state[id]=.4321;double d=drag(20,80,false,true);checkNear(state[id],.4321+d/200,"Non-pitch drag changed");
     state[id]=.4321;d=drag(20,80,true,true);checkNear(state[id],.4321+d/2000,"Non-pitch Shift drag changed");checks+=4;
    }
+   // A document-only LFO modifier overrides the stale host pitch target.
+   // The marker and editor gestures must use the same destination as the DSP.
+   target(state,slot,0);state[matrixId(slot)]=1.;state[id]=.4321;
+   doc.matrixTargets[slot]=uint8_t(LfoModifierDestinationFirst+2);
+   check((modulationRoutes(state,0,doc.matrixTargets)&(1u<<slot))==0,"Stale pitch marker under document override");
+   check((modulationRoutes(state,lfoFeature(0,2),doc.matrixTargets)&(1u<<slot))!=0,"Document-only LFO marker missing");
+   wheel(120);checkNear(state[id],.4421,"Document modifier wheel used pitch stepping");
+   state[id]=.4321;wheel(120,true);checkNear(state[id],.4331,"Document modifier Shift wheel used pitch stepping");
+   state[id]=.4321;double docDelta=drag(20,80,false,true);checkNear(state[id],.4321+docDelta/200,"Document modifier drag used pitch stepping");
+   state[id]=.4321;docDelta=drag(20,80,true,true);checkNear(state[id],.4321+docDelta/2000,"Document modifier Shift drag used pitch stepping");
+   doc.matrixTargets[slot]=0;
+   check((modulationRoutes(state,0,doc.matrixTargets)&(1u<<slot))!=0,"Pitch marker not restored");
+   check((modulationRoutes(state,lfoFeature(0,2),doc.matrixTargets)&(1u<<slot))==0,"Removed LFO marker still present");
+   state[id]=.5;wheel(120);checkNear((state[id]*2-1)*48,1.,"Pitch gesture not restored");
+   state[matrixId(slot)]=0;checks+=9;
    // Destination changes through the actual wheel path cannot reuse old
    // partial-notch history after switching away and back.
    target(state,slot,0);wheel(120,true);state[id]=.5;wheel(60);auto dst=matrixControls()[slot*3+1];auto p=point(dst.x+dst.w/2,dst.y+48+9);wheelAt(p,-120);check(routeDestination(state,slot)==1,"Switch to non-pitch");wheelAt(p,120);check(routeDestination(state,slot)==0,"Switch back to pitch");wheel(60);checkNear(state[id],.5,"Destination switch retained partial pitch tick");wheel(60);checkNear((state[id]*2-1)*48,1,"Destination switch lost new wheel tick");++checks;

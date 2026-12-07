@@ -40,6 +40,8 @@ int main(){
   {GenerateSpec n=gs;n.mode=Mode::Nearby;auto r=generate(init,users,n);std::cout<<"NEARBY: kept "<<r.kept.size()<<", "<<r.summary()<<"\n";for(auto&c:r.kept)CHECK(c.distance<=g.nearbyBand,"nearby stays inside the band");}
   {GenerateSpec l=gs;l.options.locks=1u<<Vcf;auto r=generate(init,users,l);bool vcf=true;for(auto&c:r.kept)vcf&=c.state[21]==init[21]&&c.state[22]==init[22];CHECK(vcf,"VCF lock holds through generate");}
   {auto partner=init;partner[24]=.4;partner[21]=.3;partner[22]=.5;GenerateSpec br=gs;br.mode=Mode::Breed;br.partner=&partner;auto r=generate(init,users,br);std::cout<<"BREED: kept "<<r.kept.size()<<", "<<r.summary()<<"\n";CHECK(!r.kept.empty(),"breed keeps some");}
+  {std::atomic<bool> cancel{true};GenerateSpec stopped=gs;stopped.cancel=&cancel;auto r=generate(init,users,stopped);
+   int rejected=0;for(int n:r.rejected)rejected+=n;CHECK(r.cancelled&&r.tried==0&&rejected==0&&r.kept.empty(),"cancel is not a failed candidate");}
   // Soak: 200 random candidates, nothing non-finite.
   {int bad=0;for(int k=0;k<200;++k){Options o;o.seed=1000+k;o.strength=1;o.keepVoicing=false;o.keepControls=false;auto s=xs::mutate::mutate(init,o);for(double v:s)bad+=!std::isfinite(v)||v<0||v>1;}CHECK(bad==0,"soak: states in range");}
   // Budget: 7 candidates on the default 3 s budget (cloud machine; reported, checked loosely).

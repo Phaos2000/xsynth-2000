@@ -295,15 +295,35 @@ class Engine : public LegacyEngine {
       lfoFeaturesRequireExpanded|=c.delay!=0||c.fade!=0||c.skew!=.5||c.cycles!=0||(c.start!=0&&discrete(lfoParam(l,5),state[lfoParam(l,5)])==1);
     }
   }
+#ifdef XSYNTH_CLASSIFY_DIAGNOSTICS
+  bool forceFullClassification=false; // test-only eager scan reference
+#endif
   void classify() {
+    // Once a live instance chooses the expanded engine, that choice is
+    // irreversible until reset(). Every reader checks !expandedLive first.
+    // MORPH and dense automation need not re-scan the parameter bank then.
+#ifdef XSYNTH_CLASSIFY_DIAGNOSTICS
+    if(expandedLive&&!forceFullClassification)return;
+#else
+    if(expandedLive)return;
+#endif
     expansionBits=0;
-    for(int i=36;i<PreWavetableCount;++i) if(i!=Detune && state[i]!=extraDefault(i))expansionBits=1;
-    for(int o=0;o<2;++o)if(state[oscParam(o,0)]!=0||state[RasterFirst+o]>=.5)expansionBits=1;
-    if(state[VcfRoute]!=0||(state[Eg2Sync]!=0&&state[Loop2]!=0)||state[DistMode]!=0||state[VoicesExtension]!=0)expansionBits=1;
-    for(int i=PreAuditCount;i<PreMorphCount;++i)if(i!=DistLaw&&i!=DistQuality&&i!=DistOutput&&state[i]!=extraDefault(i))expansionBits=1;
-    for(int i=PreMatrixLineCount;i<LfoFeaturesEnd;++i)if(state[i]!=extraDefault(i))expansionBits=1;
-    if(lfoFeaturesRequireExpanded)expansionBits=1;
-    for(int i=ArpSourceFirst;i<ArpFirst;++i)if(state[i]!=0)expansionBits=1;   // Arp Mod A/B routes need the expanded matrix
+    auto active=[&](){
+      expansionBits=1;
+#ifdef XSYNTH_CLASSIFY_DIAGNOSTICS
+      if(forceFullClassification)return false;
+#endif
+      expanded=true;return true;
+    };
+    // The predicates and numeric default comparisons are unchanged. They are
+    // independent and side-effect free, so the first non-default is sufficient.
+    for(int i=36;i<PreWavetableCount;++i)if(i!=Detune&&state[i]!=extraDefault(i)&&active())return;
+    for(int o=0;o<2;++o)if((state[oscParam(o,0)]!=0||state[RasterFirst+o]>=.5)&&active())return;
+    if((state[VcfRoute]!=0||(state[Eg2Sync]!=0&&state[Loop2]!=0)||state[DistMode]!=0||state[VoicesExtension]!=0)&&active())return;
+    for(int i=PreAuditCount;i<PreMorphCount;++i)if(i!=DistLaw&&i!=DistQuality&&i!=DistOutput&&state[i]!=extraDefault(i)&&active())return;
+    for(int i=PreMatrixLineCount;i<LfoFeaturesEnd;++i)if(state[i]!=extraDefault(i)&&active())return;
+    if(lfoFeaturesRequireExpanded&&active())return;
+    for(int i=ArpSourceFirst;i<ArpFirst;++i)if(state[i]!=0&&active())return; // Arp Mod A/B routes need the expanded matrix
     expanded=expansionBits!=0;
   }
   int highest() const { for(int n=96;n>=21;--n)if(held[n])return n; return 0; }
@@ -490,9 +510,6 @@ class Engine : public LegacyEngine {
       case 6:return float(state[31]);case 7:return float(state[Pressure]);case 8:return float(state[30]*2-1);case 9:return v.random;case 10:return 1;
       default:return source>=11&&source<=15?lfoValues[source-10]:0;}
   }
-#ifdef XSYNTH_LFO_CLOCK_DIAGNOSTICS
-  bool forceUnusedLfoDivision=false; // test-only A/B with the old eager clock calculation
-#endif
  float lfo(int index=0) {
  auto &runtime=extraLfos[index?index-1:0];
  auto &randomSeed=index?runtime.seed:firstLfoSeed;
@@ -511,15 +528,7 @@ class Engine : public LegacyEngine {
  float rateValue=index?extraLfoRates[index-1]:p[4];
     auto valueFor=[&](int field){return field<4?effectiveLfoFeature(index,field):state[lfoParam(index,field)];};
     float previous=lfoPos;
-    // FREE uses rateValue, never the musical division, even in host phase
-    // mode. Do not calculate an unused dotted/triplet division on every sample.
-    const double clock=valueFor(4);
-    const bool freeClock=clock<.5;
-#ifdef XSYNTH_LFO_CLOCK_DIAGNOSTICS
-    const double duration=(!freeClock||forceUnusedLfoDivision)?divisionBeats(valueFor(8)):0.;
-#else
-    const double duration=freeClock?0.:divisionBeats(valueFor(8));
-#endif
+    double duration=divisionBeats(valueFor(8));
     float rateMod=0,phaseMod=0,polarityMod=0;int count=0;
     if(!index){
       if(routeDestinations&LfoFeedbackMask){
@@ -552,11 +561,11 @@ class Engine : public LegacyEngine {
     bool phaseEdit=effectivePhase>=0&&phase!=effectivePhase;
     if(phase!=effectivePhase){effectivePhase=phase;hostAnchor=true;}
     effectivePolarity=polarity;polarityMix.select(polarity,transitionSamples);polarityMix.advance();
-    double rate=freeClock?rateValue:(tempoValid?tempo/(60*duration):0.);
+    double rate=valueFor(4)<.5?rateValue:(tempoValid?tempo/(60*duration):0.);
     bool host=phase==2&&beatValid&&tempoValid;
     if(host && hostAnchor){
       if(phaseEdit){previousLfoPhase=lfoPhaseAccumulator;phaseMix.reset(0);phaseMix.select(1,transitionSamples);}
-      double cycles=clock>=.5?beat/duration:beat*60/tempo*rateValue;
+      double cycles=valueFor(4)>=.5?beat/duration:beat*60/tempo*rateValue;
       lfoPhaseAccumulator=cycles;hostAnchor=false;
     } else if((!host||playing)&&(!lfoSettings[index].cycles||(lfoMotionState[index].fired&&lfoMotionState[index].travel<lfoSettings[index].cycles-1.e-10)))lfoPhaseAccumulator+=std::min(rate*lfoFactor,1000.)/sr;
     // Accumulate frequency, never multiply absolute song position by changing
