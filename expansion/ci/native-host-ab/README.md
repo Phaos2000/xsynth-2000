@@ -1,3 +1,6 @@
+# Matrix scratch layout isolated experiment
+
+Both DLLs read back 302 parameters, run with zero helpers, and require exact PCM across every scene. The candidate differs from cd68633 only by using split stepped/continuous scratch arrays in the voice matrix; arithmetic and route order are unchanged. The focused four_lfo_routing regression also runs. Timing conditions are unchanged. References below to the production baseline and helper phase describe the original harness, not this experiment.
 # Windows native VST3 A/B
 
 The validation workflow builds `Xsynth2000` in Release x64 from pinned
