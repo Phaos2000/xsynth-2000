@@ -21,6 +21,32 @@ struct FileHook{ULONG_PTR*slot=nullptr;ULONG_PTR previous=0;
  }
  ~FileHook(){DWORD old,ignored;VirtualProtect(slot,sizeof(*slot),PAGE_READWRITE,&old);*slot=previous;VirtualProtect(slot,sizeof(*slot),old,&ignored);}
 };
+// Verify the actual painted title against the untruncated native Tahoma glyphs.
+// No screenshot is emitted: only the ink extents and their grid placement are tested.
+static void checkProgrammerTitle(HWND window,int dpi,uint32_t colour){
+ using namespace xs::programmerGrid;
+ RECT client{};GetClientRect(window,&client);const int w=client.right,h=client.bottom;
+ auto titleBox=scaled(title(),dpi);const int right=scaled(tab(0),dpi).x,bottom=scaled(TargetY,dpi);
+ check(w>=right&&h>=bottom,"title capture size");
+ BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof bi.bmiHeader;bi.bmiHeader.biWidth=w;bi.bmiHeader.biHeight=-h;
+ bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+ HDC dc=CreateCompatibleDC(nullptr);void*data=nullptr;HBITMAP bmp=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&data,nullptr,0);
+ check(dc&&bmp&&data,"title capture allocation");HGDIOBJ old=SelectObject(dc,bmp);auto pixels=static_cast<uint32_t*>(data);
+ auto bounds=[&](uint32_t c){int x0=right,y0=bottom,x1=-1,y1=-1;for(int y=0;y<bottom;++y)for(int x=0;x<right;++x)
+   if((pixels[size_t(y)*w+x]&0xffffffu)==c){x0=std::min(x0,x);y0=std::min(y0,y);x1=std::max(x1,x);y1=std::max(y1,y);}
+   return Rect{x0,y0,x1-x0+1,y1-y0+1};};
+ SendMessageW(window,WM_PRINTCLIENT,WPARAM(dc),PRF_CLIENT);GdiFlush();
+ const auto actual=bounds(colour&0xffffffu);
+ std::fill(pixels,pixels+size_t(w)*h,0u);
+ HFONT face=CreateFontW(-scaled(TitleType,dpi),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Tahoma");
+ check(face,"title reference font");HGDIOBJ oldFont=SelectObject(dc,face);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(255,255,255));
+ RECT box{titleBox.x,titleBox.y,titleBox.right(),titleBox.bottom()};
+ DrawTextW(dc,L"WAVE PROGRAMMER",-1,&box,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_NOCLIP);GdiFlush();
+ const auto expected=bounds(0xffffffu);
+ SelectObject(dc,oldFont);DeleteObject(face);SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);
+ check(actual.w>0&&actual.h>0&&actual.x==titleBox.x&&actual.right()<=titleBox.right()&&actual.y>=titleBox.y&&actual.bottom()<=titleBox.bottom(),"title ink inside its four-column row");
+ check(actual.w==expected.w&&actual.h==expected.h&&actual.y==expected.y,"title-only 16 px native font, full untruncated ink");
+}
 int main(){try{using namespace xs;State state=defaults();table::Document assets;Editor editor(nullptr);int gestures=0;
  editor.read=[&]{return state;};editor.readAssets=[&]{return assets;};editor.begin=[&](int){++gestures;};editor.end=[&](int){--gestures;};editor.change=[&](int id,double n){state[id]=n;};editor.restoreDocument=[&](const State&s,const table::Document&d){state=s;assets=d;return true;};
  HWND parent=CreateWindowW(L"STATIC",L"Wavetable UI test",WS_POPUP,0,0,1920,1136,nullptr,nullptr,nullptr,nullptr);check(parent,"parent");HWND window=editor.open(parent);
@@ -42,7 +68,7 @@ int main(){try{using namespace xs;State state=defaults();table::Document assets;
   for(int role=0;role<3;++role){auto a=vcoGrid::renderer(0,role),b=vcoGrid::renderer(1,role);check(b.x-a.x==288&&a.y==b.y&&a.w==b.w&&a.h==b.h,"VCO translation");}
  }
  // The programmer uses its common logical ruler at representative monitor DPI.
- {HWND pgm=FindWindowW(L"Xsynth2000WaveProgrammer",L"WAVE PROGRAMMER");check(pgm,"programmer DPI HWND");for(int dpi:{96,120,144,192,96}){RECT outer{100,100,100+MulDiv(704,dpi,96),100+MulDiv(531,dpi,96)};SendMessageW(pgm,WM_DPICHANGED,MAKEWPARAM(dpi,dpi),LPARAM(&outer));const std::pair<int,programmerGrid::Rect> expected[]={{1,programmerGrid::vco(0)},{13,programmerGrid::vco(1)},{2,programmerGrid::bank()},{20,programmerGrid::tab(0)},{26,programmerGrid::tab(3)},{10,programmerGrid::cell(0,4,programmerGrid::Command2Y)}};for(auto[id,cell]:expected){RECT bounds;HWND child=GetDlgItem(pgm,id);GetWindowRect(child,&bounds);MapWindowPoints(nullptr,pgm,reinterpret_cast<POINT*>(&bounds),2);auto g=programmerGrid::scaled(cell,dpi);check(bounds.left==g.x&&bounds.top==g.y&&bounds.right-bounds.left==g.w&&(id==2||bounds.bottom-bounds.top==g.h),"programmer scaled shared grid");}}}
+ {HWND pgm=FindWindowW(L"Xsynth2000WaveProgrammer",L"WAVE PROGRAMMER");check(pgm,"programmer DPI HWND");for(int dpi:{96,120,144,192,96}){RECT outer{100,100,100+MulDiv(704,dpi,96),100+MulDiv(531,dpi,96)};SendMessageW(pgm,WM_DPICHANGED,MAKEWPARAM(dpi,dpi),LPARAM(&outer));const std::pair<int,programmerGrid::Rect> expected[]={{1,programmerGrid::vco(0)},{13,programmerGrid::vco(1)},{2,programmerGrid::bank()},{20,programmerGrid::tab(0)},{26,programmerGrid::tab(3)},{10,programmerGrid::cell(0,4,programmerGrid::Command2Y)}};for(auto[id,cell]:expected){RECT bounds;HWND child=GetDlgItem(pgm,id);GetWindowRect(child,&bounds);MapWindowPoints(nullptr,pgm,reinterpret_cast<POINT*>(&bounds),2);auto g=programmerGrid::scaled(cell,dpi);check(bounds.left==g.x&&bounds.top==g.y&&bounds.right-bounds.left==g.w&&(id==2||bounds.bottom-bounds.top==g.h),"programmer scaled shared grid");}checkProgrammerTitle(pgm,dpi,theme::style(editor.currentTheme()).headerText);}}
  // Complete real SINGLE CYCLE and WAVETABLE imports through the production UI.
  // Complete real SINGLE CYCLE and WAVETABLE imports through the production UI:
  // CHOOSE FILE, automatic detection on the worker, IMPORT. No dialogs.

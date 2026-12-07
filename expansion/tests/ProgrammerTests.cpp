@@ -22,6 +22,11 @@ int main(){try{
   for(int y:{g::TitleY,g::TargetY,g::StripY,g::CanvasY,g::ToolsY,g::Command1Y,g::Command2Y,g::StatusY})check((y-g::Margin)%g::Pitch==0,"zone off the pitch");
   for(int i=0;i<4;++i)check(g::tab(i).x==g::columnX(4+2*i)&&g::tab(i).w==g::spanW(2),"tab cell");
   check(g::title().right()+g::Gutter==g::tab(0).x&&g::table().right()+g::Gutter==g::position().x,"row packing");
+  check(g::TitleType==16&&g::ControlType==10&&g::CanvasType==12,"title-only type hierarchy");
+  check(g::title()==g::Rect{12,12,216,20},"title geometry unchanged");
+  for(int dpi:{96,120,144,168,192,240}){auto r=g::scaled(g::title(),dpi),t=g::scaled(g::tab(0),dpi);
+    check(r.right()+g::scaled(g::Gutter,dpi)==t.x&&r.y==t.y&&r.h==t.h,"scaled title and tab geometry");
+    check(r.h-g::scaled(g::TitleType,dpi)==g::scaled(g::Unit,dpi),"scaled nominal title vertical clearance");}
   // 2. Scaled rectangles never overlap or leave uneven gaps at fractional scales.
   for(int dpi:{96,120,144,168,192,240})for(int c=0;c<11;++c){auto a=g::scaled(g::cell(c,1,0),dpi),b=g::scaled(g::cell(c+1,1,0),dpi);check(b.x-a.right()==g::scaled(g::columnX(c+1),dpi)-g::scaled(g::columnX(c)+g::Column,dpi),"scaled gutter");check(a.right()<=b.x,"scaled overlap");}
   // 3. Paint and hit-test share the point mapping (periodic, whole pixels).
