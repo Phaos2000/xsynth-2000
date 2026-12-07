@@ -1,0 +1,64 @@
+name: Serial DSP region profile (Windows)
+on:
+  push:
+    branches: [validation/serial2-dsp-dec07]
+    paths:
+      - '.github/workflows/serial2-profile.yml'
+      - 'expansion/ci/native-host-ab/profile_serial.py'
+      - 'expansion/ci/native-host-ab/SerialProfile.h'
+      - 'expansion/ci/native-host-ab/SerialProfileHost.inc'
+permissions:
+  contents: read
+env:
+  AUDITED: 146efe0f72ca6a886061e0d1fe3f259b907b8721
+  _CL_: /MP1
+jobs:
+  profile:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: validation
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: profile
+          ref: ${{ env.AUDITED }}
+          persist-credentials: false
+      - name: Build the instrumented audited VST3 and diagnostic host
+        run: |
+          (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
+          New-Item -ItemType Directory evidence | Out-Null
+          $rev = git -C profile rev-parse HEAD
+          if ($rev -ne $env:AUDITED) { throw "Incorrect source $rev" }
+          $env:AUDITED, $env:GITHUB_SHA, $env:ImageVersion | Set-Content evidence/identity.txt
+          python validation/expansion/ci/native-host-ab/profile_serial.py profile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C profile diff --stat | Add-Content evidence/identity.txt
+          cmake -S profile/expansion -B build -A x64 -DXSYNTH_BUILD_PC_ONLY_TESTS=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --target Xsynth2000 --parallel 2 -- /p:CL_MPCount=1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $root = (Resolve-Path profile).Path
+          cmake -S profile/expansion/ci/native-host-ab -B host -A x64 "-DXSYNTH_CANDIDATE_SOURCE=$root"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build host --config Release --target xsynth_native_host_ab --parallel 2 -- /p:CL_MPCount=1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dll = @(Get-ChildItem build -Recurse -File -Filter '*.vst3' | Where-Object { $_.Directory.Name -eq 'x86_64-win' })
+          if ($dll.Count -ne 1) { throw 'Expected one x64 VST3 module' }
+          "PROFILE_DLL=$($dll[0].FullName)" | Add-Content $env:GITHUB_ENV
+          (Get-FileHash -LiteralPath $dll[0].FullName).Hash | Add-Content evidence/identity.txt
+      - name: Sample complete VST3 serial scenes
+        run: |
+          $env:XSYNTH_WORKERS = '0'
+          ./host/Release/xsynth_native_host_ab.exe $env:PROFILE_DLL evidence 2>&1 | Tee-Object evidence/profile.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xsynth-serial2-profile
+          path: evidence/
