@@ -95,6 +95,21 @@ static void wav(const std::string&f,const Render&r,double rate,double gain){std:
   uint32_t n=uint32_t(r.l.size());o.write("RIFF",4);w32(36+n*4);o.write("WAVEfmt ",8);w32(16);w16(1);w16(2);w32(uint32_t(rate));w32(uint32_t(rate*4));w16(4);w16(16);o.write("data",4);w32(n*4);
   for(uint32_t i=0;i<n;++i)for(float v:{r.l[i],r.r[i]}){double x=std::clamp(v*gain,-1.,1.);w16(uint16_t(int16_t(std::lround(x*32767))));}}
 static double db(double x){return 20*std::log10(std::max(x,1e-9));}
+// Preserve the true level difference within each pair; only PCM export scales it.
+static double auditionGain(const Stats&before,const Stats&after){
+  const double rms=std::max(before.rms,after.rms),peak=std::max(before.peak,after.peak);
+  return peak>0?std::min(std::pow(10,-18/20.)/std::max(rms,1e-9),
+                         std::pow(10,-1/20.)/peak):1;
+}
+static std::string timestamp(size_t frame,double rate){
+  const auto ms=std::llround(1000.*frame/rate);char b[48];
+  std::snprintf(b,sizeof b,"%02lld:%02lld.%03lld",ms/60000,(ms/1000)%60,ms%1000);
+  return b;
+}
+static void appendAudition(Render&out,const Render&clip,double gain){
+  for(float x:clip.l)out.l.push_back(float(x*gain));
+  for(float x:clip.r)out.r.push_back(float(x*gain));
+}
 
 
 static bool parseSpec(const std::string&file,std::vector<Preset>&ps){
@@ -145,10 +160,28 @@ int main(int argc,char**argv){
     auto b=table::bakePatch(p.s,gUsers,o);
     finish("nebula-index",b,"NEBULA INDEX",2,"TIMELINE: glassy PM bell, C3, 16 frames over 0 to 2.4 s, OUTPUT, DC removed (play with VCO1 Frame = STEP). Played: "+b.bakeNote);}
   // Before/after renders of the three presets with their recipe changes.
-  struct Swap{const char*name,*file;int slot;const char*frame;};
-  for(Swap w:{Swap{"Aurora Tape Loop","aurora",0,"MORPH"},Swap{"Ice Core Sample 7","ice",1,"MORPH"},Swap{"Nebula Index Pad","nebula",2,"STEP"}}){
+  struct Swap{const char*name;int slot;const char*frame;};
+  Render listening;std::ostringstream index;int ordinal=0;
+  for(Swap w:{Swap{"Aurora Tape Loop",0,"MORPH"},Swap{"Ice Core Sample 7",1,"MORPH"},Swap{"Nebula Index Pad",2,"STEP"}}){
     Preset before=find(ps,w.name),after=before;setText(after,"VCO1 Source","USER");setText(after,"VCO1 Slot",std::to_string(w.slot));setText(after,"VCO1 Frame",w.frame);
-    for(int k=0;k<2;++k){auto&p=k?after:before;ctxState=p.s;auto r=render(p,48,rate,16,false);auto st=stats(r,rate);
-      double g=st.rms>0?std::min(std::pow(10,-18/20.)/st.rms,std::pow(10,-1/20.)/std::max(st.peak,1e-9)):1;wav(out+"/"+w.file+(k?"-after.wav":"-before.wav"),r,rate,g);
-      rep<<w.name<<(k?" AFTER ":" BEFORE")<<"  rms "<<db(st.rms)<<" dB  peak "<<db(st.peak)<<" dB  bright "<<int(st.centroid)<<" Hz"<<(st.nan?" NaN":"")<<"\n";}}
+    ctxState=before.s;const auto b=render(before,48,rate,16,false);
+    ctxState=after.s;const auto a=render(after,48,rate,16,false);
+    const auto bs=stats(b,rate),as=stats(a,rate);
+    if(bs.nan||as.nan){std::cerr<<"Nonfinite audition render: "<<w.name<<"\n";return 5;}
+    const double g=auditionGain(bs,as);
+    for(int k=0;k<2;++k){
+      const auto&clip=k?a:b;const auto&st=k?as:bs;const char*label=k?" AFTER":" BEFORE";
+      if(!listening.l.empty()){
+        const size_t gap=size_t(rate*.5);
+        listening.l.resize(listening.l.size()+gap,0);listening.r.resize(listening.r.size()+gap,0);
+      }
+      index<<++ordinal<<". "<<timestamp(listening.l.size(),rate)<<" "<<w.name<<label<<"\n";
+      appendAudition(listening,clip,g);
+      rep<<w.name<<label<<"  raw mid rms "<<db(st.rms)<<" dBFS  raw peak "<<db(st.peak)<<" dBFS  bright "<<int(st.centroid)<<" Hz\n";
+    }
+    rep<<"RMS delta (after - before): "<<db(as.rms)-db(bs.rms)
+      <<" dB; shared listening gain: "<<db(g)<<" dB\n\n";
+  }
+  wav(out+"/listening.wav",listening,rate,1);
+  rep<<"Listening file index (before/after pairs, identical gain within each pair):\n"<<index.str();
   return 0;}
