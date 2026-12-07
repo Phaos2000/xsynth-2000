@@ -40,4 +40,11 @@ int main(){
   // Errors.
   bool threw=false;o.note=10;try{bakePatch(s,users,o);}catch(const std::runtime_error&){threw=true;}CHECK(threw,"note range");
   std::atomic<bool>cancel{true};ResynthControl ctl;ctl.cancel=&cancel;o.note=48;threw=false;try{bakePatch(s,users,o,ctl);}catch(const std::runtime_error&e){threw=std::string(e.what())=="Cancelled";}CHECK(threw,"cancel");
+  for(bool freeze:{false,true}){
+    BakeOptions q=o;q.freeze=freeze;cancel=true;threw=false;
+    try{bakePatch(s,users,q,ctl);}catch(const std::runtime_error&e){threw=std::string(e.what())=="Cancelled";}
+    CHECK(threw,"pre-cancelled bake, freeze="<<freeze);
+    cancel=false;q.automate=[&](Engine&,double t){if(t>=.01)cancel=true;};threw=false;
+    try{bakePatch(s,users,q,ctl);}catch(const std::runtime_error&e){threw=std::string(e.what())=="Cancelled";}
+    CHECK(threw,"mid-render cancelled bake, freeze="<<freeze);}
   std::cout<<passes<<" passed, "<<fails<<" failed\n";return fails?1:0;}

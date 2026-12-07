@@ -109,6 +109,7 @@ inline State interpolate(const State&a,const State&b,double t,int&held){
 } // namespace keyframe
 
 inline KeyframeResult bakeKeyframes(const State&a,const State&b,const Document&users,const KeyframeOptions&o,const ResynthControl&control={}){
+  resynth::checkCancel(control);
   using namespace resynth;
   const int F=std::clamp(o.frames,2,analyze::MaxFrames),M=o.length,H=M/2-1;
   if(F<5)throw std::runtime_error("A to B needs at least 5 frames");
@@ -116,7 +117,7 @@ inline KeyframeResult bakeKeyframes(const State&a,const State&b,const Document&u
   if(o.method==MorphMethod::Wave){
     auto A=keyframe::peakCycle(a,users,o,control),B=keyframe::peakCycle(b,users,o,control);
     rotate(B,M,H,alignment(B,A,M,H));
-    for(int f=0;f<F;++f)spectra[size_t(f)]=morphSpectrum(A,B,double(f)/(F-1));
+    for(int f=0;f<F;++f){checkCancel(control);spectra[size_t(f)]=morphSpectrum(A,B,double(f)/(F-1));}
     r.summary="Waveform morph from A to B at their amp-envelope peaks";
   }else{
     int held=0;
@@ -127,7 +128,7 @@ inline KeyframeResult bakeKeyframes(const State&a,const State&b,const Document&u
     if(held)r.summary+="; "+std::to_string(held)+(held==1?" control differs and stays at A":" controls differ and stay at A");
   }
   std::vector<float>out;out.reserve(size_t(F)*size_t(M));float peak=0;
-  for(auto&X:spectra){X[size_t(M/2)]=0;X[0]=X[0].real();for(int k=1;k<M/2;++k)X[size_t(M-k)]=std::conj(X[size_t(k)]);convert::fft(X,true);
+  for(auto&X:spectra){checkCancel(control);X[size_t(M/2)]=0;X[0]=X[0].real();for(int k=1;k<M/2;++k)X[size_t(M-k)]=std::conj(X[size_t(k)]);convert::fft(X,true);
     for(int i=0;i<M;++i){float v=float(X[size_t(i)].real());out.push_back(v);peak=std::max(peak,std::abs(v));}}
   if(!(peak>0))throw std::runtime_error("Keyframes are silent");
   if(peak>1){r.gain=1/peak;r.peakFitted=true;for(auto&v:out)v*=r.gain;}
@@ -146,6 +147,7 @@ inline KeyframeResult bakeKeyframes(const State&a,const State&b,const Document&u
 // waveform morph. Fewer than 5 frames per segment is refused, under 9 noted.
 struct KeySource {bool panel=true;State state{};std::vector<float>mono;double rate=48000;};
 inline KeyframeResult bakeKeySources(const std::vector<KeySource>&keys,const Document&users,const KeyframeOptions&o,const ResynthControl&control={}){
+  resynth::checkCancel(control);
   using namespace resynth;
   const int K=int(keys.size()),F=std::clamp(o.frames,2,analyze::MaxFrames),M=o.length,H=M/2-1;
   if(K<2)throw std::runtime_error("Add at least two keyframes");
@@ -165,7 +167,7 @@ inline KeyframeResult bakeKeySources(const std::vector<KeySource>&keys,const Doc
     if(!(target>0))target=p;double g=std::sqrt(target/p);for(auto&z:cycles[size_t(i)])z*=g;}
   for(int i=1;i<K;++i)rotate(cycles[size_t(i)],M,H,alignment(cycles[size_t(i)],cycles[size_t(i-1)],M,H));
   std::vector<float>out(size_t(F)*size_t(M));float peak=0;
-  for(int f=0;f<F;++f){int seg=0;while(seg<K-2&&f>at[size_t(seg+1)])++seg;
+  for(int f=0;f<F;++f){checkCancel(control);int seg=0;while(seg<K-2&&f>at[size_t(seg+1)])++seg;
     double t=double(f-at[size_t(seg)])/std::max(1,at[size_t(seg+1)]-at[size_t(seg)]);auto X=morphSpectrum(cycles[size_t(seg)],cycles[size_t(seg+1)],t);
     X[size_t(M/2)]=0;X[0]=0;for(int k=1;k<M/2;++k)X[size_t(M-k)]=std::conj(X[size_t(k)]);convert::fft(X,true);
     for(int i=0;i<M;++i){float v=float(X[size_t(i)].real());out[size_t(f)*M+size_t(i)]=v;peak=std::max(peak,std::abs(v));}}
@@ -180,6 +182,7 @@ inline KeyframeResult bakeKeySources(const std::vector<KeySource>&keys,const Doc
   return r;
 }
 inline KeyframeResult bakeKeyframeList(const std::vector<State>&keys,const Document&users,const KeyframeOptions&o,const ResynthControl&control={}){
+  resynth::checkCancel(control);
   std::vector<KeySource>k;for(const auto&s:keys){KeySource x;x.state=s;k.push_back(std::move(x));}return bakeKeySources(k,users,o,control);
 }
 }} // namespace xs::table

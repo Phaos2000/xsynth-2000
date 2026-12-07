@@ -79,4 +79,8 @@ int main(){
   // The live patch and the morph set are untouched; an empty morph is refused.
   CHECK(s[21]==newInstanceState()[21]&&m.overlays[0].count==1,"inputs untouched");
   bool threw=false;try{morph::bakeMorph(s,users,morph::Set{},o);}catch(const std::runtime_error&){threw=true;}CHECK(threw,"empty morph refused");
+  {std::atomic<bool> cancel{true};ResynthControl ctl;ctl.cancel=&cancel;
+   for(bool freeze:{false,true}){BakeOptions q=o;q.freeze=freeze;bool stopped=false;
+     try{morph::bakeMorph(s,users,m,q,{},ctl);}catch(const std::runtime_error&e){stopped=std::string(e.what())=="Cancelled";}
+     CHECK(stopped,"pre-cancelled morph sweep, freeze="<<freeze);}}
   std::cout<<passes<<" passed, "<<fails<<" failed\n";return fails?1:0;}

@@ -447,7 +447,7 @@ private:
     SelectObject(dc,wavePen);plotLine(dc,pts.data(),int(pts.size()));SelectObject(dc,old);}
   // --------------------------------------------------------------- bake
   struct BakeResult{table::Converted converted;std::string played,details;double peakDb=-120,start=0,end=0,meanDiff=0,worstDiff=0;std::vector<double>diff;int rough=0,point=0,worstFrame=0;bool keyframes=false,waveMorph=false;bool ready=false;std::string error;} baked;
-  std::future<BakeResult> baking;bool bakeDc=true,bakeCompare=false,bakeFreeze=false;std::optional<table::keyframe::CapturedPanel>keyA,keyB;struct UiKey{bool panel=true;table::keyframe::CapturedPanel capture;std::filesystem::path file;};std::vector<UiKey>keyList;
+  std::future<BakeResult> baking;std::shared_ptr<std::atomic<bool>> bakeCancel;bool bakeDc=true,bakeCompare=false,bakeFreeze=false;std::optional<table::keyframe::CapturedPanel>keyA,keyB;struct UiKey{bool panel=true;table::keyframe::CapturedPanel capture;std::filesystem::path file;};std::vector<UiKey>keyList;
   int bakeModeIndex()const{return std::clamp(int(SendMessageW(bakeMode,CB_GETCURSEL,0,0)),0,XS_MORPH_SWEEP?4:3);}
   bool listMode()const{return bakeModeIndex()==3;}
   bool abMode()const{int m=bakeModeIndex();return m==1||m==2;}
@@ -465,8 +465,10 @@ private:
   void rejectKeyUsers(const char*message){
     baked={};bakeCompare=false;describeBake(false);setStatus(upper(wide(message)),true); // disable STORE: no stale result
   }
+  void stopBake(){if(bakeCancel)bakeCancel->store(true,std::memory_order_relaxed);}
   void startBake(){
     if(preparing()||baking.valid()){setStatus(L"BUSY | ANOTHER JOB IS RUNNING",true);return;}
+    auto cancel=std::make_shared<std::atomic<bool>>(false);
     auto pick=[](HWND c){return std::clamp(int(SendMessageW(c,CB_GETCURSEL,0,0)),0,5);};
     table::BakeOptions o;o.note=BakeNotes[size_t(pick(bakeNote))];o.seconds=BakeTimes[size_t(pick(bakeTime))];{int f=std::clamp(int(SendMessageW(bakeFrames,CB_GETCURSEL,0,0)),0,6);o.frames=FrameCounts[size_t(f)];o.adaptive=adaptiveChoice(f);}
     o.level=SendMessageW(bakeLevel,CB_GETCURSEL,0,0)==1?table::LevelMode::Flatten:table::LevelMode::Source;o.removeDC=bakeDc;
@@ -479,12 +481,19 @@ private:
         if(u.panel&&!table::keyframe::matchesPanelUsers(u.capture,users,cache)){
           rejectKeyUsers("KEYFRAMES: USER TABLE CHANGED; CLEAR LIST AND RE-TAKE PANELS");return;}}
       catch(const std::exception&e){rejectKeyUsers(e.what());return;}
-      baking=worker.submit([list,users,k]{BakeResult r;try{std::vector<table::KeySource>sources;
-          for(const auto&u:list){table::KeySource x;x.panel=u.panel;x.state=u.capture.state;
-            if(!u.panel){std::ifstream in(u.file,std::ios::binary);std::vector<uint8_t>bytes{std::istreambuf_iterator<char>(in),{}};if(bytes.empty())throw std::runtime_error("Cannot read "+u.file.filename().string());
+      bakeCancel=cancel;
+      baking=worker.submit([list,users,k,cancel]{BakeResult r;try{table::ResynthControl control;control.cancel=cancel.get();std::vector<table::KeySource>sources;
+          for(const auto&u:list){table::resynth::checkCancel(control);table::KeySource x;x.panel=u.panel;x.state=u.capture.state;
+            if(!u.panel){std::ifstream in(u.file,std::ios::binary|std::ios::ate);
+              std::streamoff size=in?std::streamoff(in.tellg()):-1;if(size<=0)throw std::runtime_error("Cannot read "+u.file.filename().string());
+              if(size>32*1024*1024)throw std::runtime_error("Key recording exceeds 32 MiB");
+              std::vector<uint8_t>bytes(static_cast<size_t>(size));in.seekg(0);
+              for(size_t at=0;at<bytes.size();){table::resynth::checkCancel(control);
+                size_t n=std::min<size_t>(1024*1024,bytes.size()-at);
+                if(!in.read(reinterpret_cast<char*>(bytes.data()+at),std::streamsize(n)))throw std::runtime_error("Incomplete key recording read");at+=n;}
               std::vector<std::string>notes;auto w=table::decodeWave(bytes,0,&notes);x.mono=std::move(w.mono);x.rate=w.rate;}
             sources.push_back(std::move(x));}
-          auto x=table::bakeKeySources(sources,users,k);r.played=std::to_string(list.size())+" KEYFRAMES AT "+table::resynth::noteName(440*std::exp2((k.note-69)/12.));r.details=x.details;r.point=int(k.capture);r.keyframes=true;r.waveMorph=true;
+          auto x=table::bakeKeySources(sources,users,k,control);r.played=std::to_string(list.size())+" KEYFRAMES AT "+table::resynth::noteName(440*std::exp2((k.note-69)/12.));r.details=x.details;r.point=int(k.capture);r.keyframes=true;r.waveMorph=true;
           r.converted=std::move(static_cast<table::Converted&>(x));r.ready=true;}catch(const std::exception&e){r.error=e.what();}return r;});
       baked={};describeBake(false);setStatus(L"RENDERING THE KEYFRAMES OFFLINE (PRIVATE ENGINE, LIVE SOUND UNTOUCHED)...");SetTimer(window,1,40,nullptr);return;}
     if((mode==1||mode==2)&&(!keyA||!keyB)){setStatus(L"A TO B: PRESS A AND B TO TAKE THEM FROM THE PANEL FIRST",true);return;}o.capture=table::CapturePoint(std::clamp(int(SendMessageW(bakeCapture,CB_GETCURSEL,0,0)),0,3));State patch=owner.read();auto users=owner.readAssets?owner.readAssets():table::Document{};
@@ -494,20 +503,25 @@ private:
           rejectKeyUsers("A TO B: USER TABLE CHANGED; RE-TAKE A AND B");return;}}
       catch(const std::exception&e){rejectKeyUsers(e.what());return;}
       auto a=keyA->state,b=keyB->state;
-      baking=worker.submit([a,b,users,k]{BakeResult r;try{auto x=table::bakeKeyframes(a,b,users,k);r.played="A TO B AT "+table::resynth::noteName(440*std::exp2((k.note-69)/12.));r.details=x.details;r.point=int(k.capture);r.keyframes=true;r.waveMorph=k.method==table::MorphMethod::Wave;r.rough=x.held;
+      bakeCancel=cancel;
+      baking=worker.submit([a,b,users,k,cancel]{BakeResult r;try{table::ResynthControl control;control.cancel=cancel.get();auto x=table::bakeKeyframes(a,b,users,k,control);r.played="A TO B AT "+table::resynth::noteName(440*std::exp2((k.note-69)/12.));r.details=x.details;r.point=int(k.capture);r.keyframes=true;r.waveMorph=k.method==table::MorphMethod::Wave;r.rough=x.held;
           r.converted=std::move(static_cast<table::Converted&>(x));r.ready=true;}catch(const std::exception&e){r.error=e.what();}return r;});
       baked={};describeBake(false);setStatus(L"RENDERING A AND B OFFLINE (PRIVATE ENGINE, LIVE SOUND UNTOUCHED)...");SetTimer(window,1,40,nullptr);return;}
 #if XS_MORPH_SWEEP
     const bool sweep=mode==4;
     if(sweep&&!(users.morph&&!users.morph->empty())){setStatus(L"MORPH SWEEP: THE PANEL HAS NO MORPH",true);return;}
-    baking=worker.submit([patch,users,o,sweep]{BakeResult r;try{auto b=sweep?morph::bakeMorph(patch,users,*users.morph,o):table::bakePatch(patch,users,o);
+    bakeCancel=cancel;
+    baking=worker.submit([patch,users,o,sweep,cancel]{BakeResult r;try{table::ResynthControl control;control.cancel=cancel.get();auto b=sweep?morph::bakeMorph(patch,users,*users.morph,o,{},control):table::bakePatch(patch,users,o,control);
 #else
-    baking=worker.submit([patch,users,o]{BakeResult r;try{auto b=table::bakePatch(patch,users,o);
+    bakeCancel=cancel;
+    baking=worker.submit([patch,users,o,cancel]{BakeResult r;try{table::ResynthControl control;control.cancel=cancel.get();auto b=table::bakePatch(patch,users,o,control);
 #endif
         r.played=b.bakeNote;r.details=b.details;r.peakDb=b.outputPeakDb;r.rough=b.roughFrames;r.start=b.regionStart;r.end=b.regionEnd;r.diff=b.differenceDb;r.meanDiff=b.meanDifferenceDb;r.worstDiff=b.worstDifferenceDb;r.worstFrame=b.worstFrame;r.point=int(o.capture);
         r.converted=std::move(static_cast<table::Converted&>(b));r.ready=true;}catch(const std::exception&e){r.error=e.what();}return r;});
     baked={};describeBake(false);setStatus(L"BUSY  |  PLAYING ONE NOTE OF THE PANEL ON A PRIVATE ENGINE (LIVE SOUND UNTOUCHED)");SetTimer(window,1,40,nullptr);}
-  void bakeFinished(){if(!baking.valid()||baking.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;baked=baking.get();describeBake();}
+  void bakeFinished(){if(!baking.valid()||baking.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;baked=baking.get();
+    // A cancellation requested even just before completion must never publish a stale table.
+    if(bakeCancel&&bakeCancel->load(std::memory_order_relaxed)){baked={};baked.error="Cancelled";}bakeCancel.reset();describeBake();}
   void storeBake(){
     if(!bakeReady())return;importRevision=owner.readAssetsRevision?owner.readAssetsRevision():0;importSlot=importTarget();importVco=vco;
     auto c=baked.converted;std::string name=limitName(baked.keyframes?baked.played:"BAKE "+baked.played.substr(0,baked.played.find(' ')));
@@ -520,11 +534,14 @@ private:
     bool list=listMode();
     for(int id:{IdBakeSetA,IdBakeSetB}){HWND h=GetDlgItem(window,id);EnableWindow(h,!busy&&(ab||(list&&keyList.size()<16)));bool set=id==IdBakeSetA?keyA.has_value():keyB.has_value();
       if(list)SetWindowTextW(h,id==IdBakeSetA?L"ADD PANEL":L"ADD FILE...");else SetWindowTextW(h,id==IdBakeSetA?L"TAKE A":L"TAKE B");(void)set;InvalidateRect(h,nullptr,FALSE);}EnableWindow(bakeCapture,!busy&&table::bake::tapAvailable);EnableWindow(GetDlgItem(window,IdBakeDc),!busy);EnableWindow(GetDlgItem(window,IdBakeFreeze),!busy&&freezeMode(bakeModeIndex()));EnableWindow(GetDlgItem(window,IdBake),!busy);
-    EnableWindow(GetDlgItem(window,IdBakeCancel),!busy&&(baked.ready||!baked.error.empty()||(list&&!keyList.empty())));EnableWindow(GetDlgItem(window,IdBakeCompare),!busy&&baked.ready&&!baked.diff.empty());
+    HWND clear=GetDlgItem(window,IdBakeCancel);bool rendering=baking.valid();
+    SetWindowTextW(clear,rendering?L"CANCEL":L"CLEAR");
+    EnableWindow(clear,rendering?(bakeCancel&&!bakeCancel->load(std::memory_order_relaxed)):(!busy&&(baked.ready||!baked.error.empty()||(list&&!keyList.empty()))));EnableWindow(GetDlgItem(window,IdBakeCompare),!busy&&baked.ready&&!baked.diff.empty());
     HWND go=GetDlgItem(window,IdBakeStore);SetWindowTextW(go,L"STORE");EnableWindow(go,bakeReady());
     for(int id:{IdBakeDc,IdBakeFreeze,IdBake,IdBakeCancel,IdBakeCompare,IdBakeStore})InvalidateRect(GetDlgItem(window,id),nullptr,FALSE);
     if(status){auto users=owner.readAssets?owner.readAssets():table::Document{};
-      if(!baked.error.empty())setStatus(upper(wide(baked.error)),true);
+      if(rendering)setStatus(bakeCancel&&bakeCancel->load(std::memory_order_relaxed)?L"CANCELLING...":L"RENDERING OFFLINE...");
+      else if(!baked.error.empty())setStatus(upper(wide(baked.error)),true);
       else if(baked.ready)setStatus(L"BAKED  |  PRESS STORE");
       else setStatus(L"READY  |  PRESS BAKE");}
     InvalidateRect(window,nullptr,FALSE);}
@@ -695,7 +712,7 @@ private:
         s.layoutChoice=(recordingRow&&i==2?1:i)+1;startAnalysis(std::move(s));}return;
       case IdCancel:session={};describeImport();return;
       case IdImport:startImport();return;case IdImportNoise:startNoiseImport();return;
-      case IdBake:startBake();return;case IdBakeStore:storeBake();return;case IdBakeCancel:if(listMode()&&!baked.ready&&baked.error.empty())keyList.clear();baked={};bakeCompare=false;describeBake();InvalidateRect(window,nullptr,FALSE);return;case IdBakeCompare:bakeCompare=!bakeCompare;describeBake();InvalidateRect(window,nullptr,FALSE);return;
+      case IdBake:startBake();return;case IdBakeStore:storeBake();return;case IdBakeCancel:if(baking.valid()){stopBake();describeBake();return;}if(listMode()&&!baked.ready&&baked.error.empty())keyList.clear();baked={};bakeCompare=false;describeBake();InvalidateRect(window,nullptr,FALSE);return;case IdBakeCompare:bakeCompare=!bakeCompare;describeBake();InvalidateRect(window,nullptr,FALSE);return;
       case IdBakeDc:bakeDc=!bakeDc;InvalidateRect(from,nullptr,FALSE);return;
       case IdBakeFreeze:bakeFreeze=!bakeFreeze;describeBake(false);InvalidateRect(from,nullptr,FALSE);return;
       case IdBakeMode:if(code==CBN_SELCHANGE){describeBake();InvalidateRect(window,nullptr,FALSE);}return;
@@ -744,7 +761,7 @@ private:
   ProgrammerWorker worker;
 public:
   explicit WaveProgrammer(Editor&o):owner(o){}
-  ~WaveProgrammer(){if(window)DestroyWindow(window);if(instance)UnregisterClassW(L"Xsynth2000WaveProgrammer",instance);if(font)DeleteObject(font);if(canvasFont)DeleteObject(canvasFont);if(titleFont)DeleteObject(titleFont);releasePens();}
+  ~WaveProgrammer(){stopBake();if(window)DestroyWindow(window);if(instance)UnregisterClassW(L"Xsynth2000WaveProgrammer",instance);if(font)DeleteObject(font);if(canvasFont)DeleteObject(canvasFont);if(titleFont)DeleteObject(titleFont);releasePens();}
   void refreshTheme(){cacheKey=0;if(window){InvalidateRect(window,nullptr,FALSE);for(auto&c:children)InvalidateRect(c.window,nullptr,FALSE);}}
   Tab currentTab()const{return tab;}
 #if XS_MORPH_SWEEP

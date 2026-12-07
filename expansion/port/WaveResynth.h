@@ -60,20 +60,24 @@ using convert::Complex;using convert::Tau;
 constexpr double Pi=Tau/2;
 constexpr double Threshold=.15,VoicedClarity=.7;
 
-inline void check(const ResynthControl&c,float at){
+inline void checkCancel(const ResynthControl&c){
   if(c.cancel&&c.cancel->load(std::memory_order_relaxed))throw std::runtime_error("Cancelled");
+}
+inline void check(const ResynthControl&c,float at){
+  checkCancel(c);
   if(c.progress)c.progress->store(at,std::memory_order_relaxed);
 }
 inline size_t nextPow2(size_t n){size_t m=1;while(m<n)m<<=1;return m;}
 
 // Anti-aliased decimation for analysis only (Blackman-windowed sinc).
-inline std::vector<float> decimate(const std::vector<float>&x,int D){
+inline std::vector<float> decimate(const std::vector<float>&x,int D,const ResynthControl&control={}){
+  checkCancel(control);
   if(D<=1)return x;
   const int half=16*D;std::vector<double>h(static_cast<size_t>(2*half+1));double fc=.45/D,sum=0;
   for(int i=-half;i<=half;++i){double s=i==0?2*fc:std::sin(Tau*fc*i)/(Pi*i);double w=.42+.5*std::cos(Pi*i/half)+.08*std::cos(2*Pi*i/half);h[size_t(i+half)]=s*w;sum+=h[size_t(i+half)];}
   for(auto&v:h)v/=sum;
   std::vector<float>y(x.size()/size_t(D));
-  for(size_t k=0;k<y.size();++k){ptrdiff_t c=ptrdiff_t(k*size_t(D));double acc=0;
+  for(size_t k=0;k<y.size();++k){if((k&4095)==0)checkCancel(control);ptrdiff_t c=ptrdiff_t(k*size_t(D));double acc=0;
     ptrdiff_t lo=std::max<ptrdiff_t>(-half,-c),hi=std::min<ptrdiff_t>(half,ptrdiff_t(x.size())-1-c);
     for(ptrdiff_t i=lo;i<=hi;++i)acc+=h[size_t(i+half)]*x[size_t(c+i)];y[k]=float(acc);}
   return y;
@@ -137,11 +141,12 @@ inline std::string noteName(double hz){
 }
 
 inline PitchTrack track(const std::vector<float>&x,double rate,const ResynthOptions&o,const ResynthControl&control){
+  checkCancel(control);
   if(!(rate>0))throw std::runtime_error("Sample rate is missing");
   const int D=std::max(1,int(rate/22050));const double ar=rate/D;
   const double floorHz=std::clamp(o.floorHz,20.,1000.),ceilingHz=std::clamp(o.ceilingHz,floorHz*2,ar/4);
   const int maxLag=int(std::ceil(ar/floorHz))+2,minLag=std::max(2,int(ar/ceilingHz)),W=maxLag;
-  auto y=decimate(x,D);
+  auto y=decimate(x,D,control);
   if(y.size()<size_t(W+maxLag+2))throw std::runtime_error("Recording is too short for pitch detection (needs at least "+std::to_string(int(std::ceil(2*(W+maxLag+2)*D*1000/rate)))+" ms)");
   const int hop=std::max(32,int(std::lround(ar*.005)));  // ~5 ms
   PitchTrack t;t.hopSeconds=hop/ar;
@@ -149,9 +154,9 @@ inline PitchTrack track(const std::vector<float>&x,double rate,const ResynthOpti
   Yin yin(W,minLag,maxLag);
   size_t hops=(y.size()-size_t(W+maxLag+2))/size_t(hop)+1;
   std::vector<double>energy(hops);double loudest=0;
-  for(size_t h=0;h<hops;++h){double e=0;size_t s=h*size_t(hop);for(int j=0;j<W;++j)e+=double(y[s+size_t(j)])*y[s+size_t(j)];energy[h]=e/W;loudest=std::max(loudest,energy[h]);}
+  for(size_t h=0;h<hops;++h){if((h&63)==0)checkCancel(control);double e=0;size_t s=h*size_t(hop);for(int j=0;j<W;++j)e+=double(y[s+size_t(j)])*y[s+size_t(j)];energy[h]=e/W;loudest=std::max(loudest,energy[h]);}
   std::vector<Coarse>coarse(hops);
-  for(size_t h=0;h<hops;++h){if((h&63)==0)check(control,.4f*float(h)/float(hops));coarse[h]=yin.run(y,h*size_t(hop));}
+  for(size_t h=0;h<hops;++h){if((h&7)==0)checkCancel(control);if((h&63)==0)check(control,.4f*float(h)/float(hops));coarse[h]=yin.run(y,h*size_t(hop));}
   t.times.resize(hops);t.hz.assign(hops,0);t.clarity.resize(hops);t.voiced.assign(hops,0);
   for(size_t h=0;h<hops;++h){
     t.times[h]=(double(h*size_t(hop))+.5*(W+coarse[h].lag))/ar;t.clarity[h]=coarse[h].clarity;
@@ -170,7 +175,7 @@ inline PitchTrack track(const std::vector<float>&x,double rate,const ResynthOpti
   if(!any)throw std::runtime_error("No clear pitch found: the recording may be unpitched (noise, drums) or too quiet");
   // Full-rate refinement on a short window (two periods) so vibrato and
   // glides are followed closely; the octave buttons scale the result.
-  for(size_t h=0;h<hops;++h){if(!t.voiced[h])continue;if((h&255)==0)check(control,.45f+.15f*float(h)/float(hops));
+  for(size_t h=0;h<hops;++h){if((h&7)==0)checkCancel(control);if(!t.voiced[h])continue;if((h&255)==0)check(control,.45f+.15f*float(h)/float(hops));
     double lag=rate/t.hz[h];int Wr=std::max(64,int(2*lag));double c=t.times[h]*rate;
     double fine=refineLag(x,c,Wr,int(lag)-D-1,int(lag)+D+2);if(fine>0&&std::abs(fine-lag)<D+2)t.hz[h]=rate/fine;}
   for(auto&v:t.hz)v*=o.octave;
@@ -183,8 +188,8 @@ inline PitchTrack track(const std::vector<float>&x,double rate,const ResynthOpti
 }
 
 // Lock: one frequency, fine-tuned within ±30 cents per hop.
-inline void lockTrack(PitchTrack&t,const std::vector<float>&x,double rate,double lockHz){
-  for(size_t h=0;h<t.hz.size();++h){
+inline void lockTrack(PitchTrack&t,const std::vector<float>&x,double rate,double lockHz,const ResynthControl&control={}){
+  for(size_t h=0;h<t.hz.size();++h){if((h&7)==0)checkCancel(control);
     double lag=rate/lockHz;int lo=int(std::floor(lag*std::exp2(-30/1200.))),hi=int(std::ceil(lag*std::exp2(30/1200.)));
     double fine=t.voiced[h]?refineLag(x,t.times[h]*rate,std::max(64,int(2*lag)),lo,hi):0;
     t.hz[h]=fine>0?rate/fine:lockHz;}
@@ -260,8 +265,9 @@ inline void rotate(std::vector<Complex>&X,int M,int H,double d){for(int k=1;k<=H
 
 // Recording -> wavetable. Throws std::runtime_error with a user-facing reason.
 inline Resynthesized resynthesize(const std::vector<float>&x,double rate,const ResynthOptions&o,const ResynthControl&control={}){
+  resynth::checkCancel(control);
   if(o.adaptive){ResynthOptions dense=o;dense.adaptive=false;dense.frames=analyze::MaxFrames;auto r=resynthesize(x,rate,dense,control);
-    auto keep=adaptFrames(r,o.frames,o.toleranceDb);std::vector<int>still;
+    resynth::checkCancel(control);auto keep=adaptFrames(r,o.frames,o.toleranceDb);resynth::checkCancel(control);std::vector<int>still;
     for(int f:r.interpolated){auto i=std::find(keep.begin(),keep.end(),f);if(i!=keep.end())still.push_back(int(i-keep.begin()));}r.interpolated=std::move(still);return r;}
   using namespace resynth;
   if(!convert::powerOfTwo(o.length)||o.length<analyze::MinLength||o.length>analyze::MaxLength)throw std::runtime_error("Cycle length must be a power of two, 16-4096");
@@ -272,7 +278,7 @@ inline Resynthesized resynthesize(const std::vector<float>&x,double rate,const R
     r.medianHz=median(v);std::vector<double>cents;for(double f:v)cents.push_back(centsBetween(r.medianHz,f));
     r.spreadCents=percentile(cents,.95)-percentile(cents,.05);
     size_t n=std::max<size_t>(1,v.size()/10);r.startHz=median(std::vector<double>(v.begin(),v.begin()+ptrdiff_t(n)));r.endHz=median(std::vector<double>(v.end()-ptrdiff_t(n),v.end()));}
-  if(o.pitch==PitchMode::Lock)lockTrack(t,x,rate,o.lockHz>0?o.lockHz:r.medianHz);
+  if(o.pitch==PitchMode::Lock)lockTrack(t,x,rate,o.lockHz>0?o.lockHz:r.medianHz,control);
   // Region: the voiced part unless given.
   size_t firstV=0,lastV=t.voiced.size()-1;while(!t.voiced[firstV])++firstV;while(!t.voiced[lastV])--lastV;
   double duration=double(x.size())/rate;
@@ -301,7 +307,7 @@ inline Resynthesized resynthesize(const std::vector<float>&x,double rate,const R
     double first=start;if(start+K+1>phase.at(double(x.size())-1-margin))first=start-1;
     const double pivot=phase.sampleOf(start+.5*K);double stretch=1;
     std::vector<std::vector<Complex>>cycles(static_cast<size_t>(K+1),std::vector<Complex>(static_cast<size_t>(Mw)));
-    auto warp=[&]{for(int c=0;c<=K;++c){auto&cy=cycles[size_t(c)];
+    auto warp=[&]{for(int c=0;c<=K;++c){checkCancel(control);auto&cy=cycles[size_t(c)];
         for(int i=0;i<Mw;++i){double n=pivot+stretch*(phase.sampleOf(first+c+double(i)/Mw)-pivot);cy[size_t(i)]=interp(x,n);}
         convert::fft(cy,false);}};
     for(int pass=0;pass<3;++pass){warp();if(pass==2)break;

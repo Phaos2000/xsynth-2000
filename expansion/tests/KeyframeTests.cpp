@@ -86,4 +86,10 @@ int main(){
    CHECK(!matches(rootKey,frames),"same PCM and map but different root rejected");
   }
   bool threw=false;o.frames=3;try{bakeKeyframes(a,b,users,o);}catch(const std::runtime_error&){threw=true;}CHECK(threw,"too few frames");
+  {std::atomic<bool> cancel{true};ResynthControl ctl;ctl.cancel=&cancel;KeyframeOptions q;q.frames=17;
+   for(auto method:{MorphMethod::Wave,MorphMethod::Param}){q.method=method;bool stopped=false;
+     try{bakeKeyframes(a,b,users,q,ctl);}catch(const std::runtime_error&e){stopped=std::string(e.what())=="Cancelled";}
+     CHECK(stopped,"pre-cancelled A/B");}
+   bool stopped=false;try{bakeKeyframeList({a,b},users,q,ctl);}catch(const std::runtime_error&e){stopped=std::string(e.what())=="Cancelled";}
+   CHECK(stopped,"pre-cancelled key list");}
   std::cout<<passes<<" passed, "<<fails<<" failed\n";return fails;}
