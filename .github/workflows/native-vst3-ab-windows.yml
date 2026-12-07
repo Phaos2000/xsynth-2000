@@ -2,7 +2,7 @@ name: Native VST3 A/B (Windows, MSVC)
 on:
   # A new workflow can run on the validation branch without adding it to main.
   push:
-    branches: [validation/xsynth-consolidated]
+    branches: [validation/xsynth-poly32-tail-20261207]
     paths:
       - '.github/workflows/native-vst3-ab-windows.yml'
       - 'expansion/ci/native-host-ab/**'
@@ -19,11 +19,11 @@ concurrency:
   cancel-in-progress: false
 env:
   BASELINE_SHA: a4d9301eef067a014e1c955245cd5426b0217453
-  CANDIDATE_SHA: ${{ github.sha }}
+  CANDIDATE_SHA: 146efe0f72ca6a886061e0d1fe3f259b907b8721
   _CL_: /MP1
 jobs:
   compare:
-    if: github.ref == 'refs/heads/validation/xsynth-consolidated'
+    if: github.ref == 'refs/heads/validation/xsynth-poly32-tail-20261207'
     # Use one runner for both complete DLLs and both benchmark modes.
     runs-on: windows-2022
     timeout-minutes: 90
@@ -89,7 +89,7 @@ jobs:
         run: |
           (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
           $candidateSource = (Resolve-Path candidate).Path
-          cmake -S validation/expansion/ci/native-host-ab -B build-host -A x64 "-DXSYNTH_CANDIDATE_SOURCE=$candidateSource" 2>&1 | Tee-Object evidence/host-configure.log
+          cmake -S candidate/expansion/ci/native-host-ab -B build-host -A x64 "-DXSYNTH_CANDIDATE_SOURCE=$candidateSource" 2>&1 | Tee-Object evidence/host-configure.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-host --config Release --target xsynth_native_host_ab --parallel 2 -- /p:CL_MPCount=1 2>&1 | Tee-Object evidence/host-build.log
           exit $LASTEXITCODE
@@ -104,9 +104,69 @@ jobs:
           $env:XSYNTH_WORKERS = '1'
           & ./build-host/Release/xsynth_native_host_ab.exe $env:BASELINE_DLL $env:CANDIDATE_DLL evidence/candidate-one-helper 1 2>&1 | Tee-Object evidence/candidate-one-helper.log
           exit $LASTEXITCODE
+      - name: Build the clock-instrumented host and scheduler observer
+        run: |
+          (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
+          $source = (Resolve-Path candidate).Path
+          cmake -S validation/expansion/ci/native-host-ab -B build-diagnostic -A x64 "-DXSYNTH_CANDIDATE_SOURCE=$source" -DXSYNTH_CALLBACK_DIAGNOSTICS=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-diagnostic --config Release --target xsynth_native_host_ab xsynth_scheduler_trace --parallel 2 -- /p:CL_MPCount=1
+          exit $LASTEXITCODE
+      - name: Repeat clean acceptance with the same two modules
+        run: |
+          foreach ($rep in 2,3) {
+            $modes = if ($rep -eq 2) { @(1,0) } else { @(0,1) }
+            foreach ($mode in $modes) {
+              $env:XSYNTH_WORKERS = "$mode"
+              $arm = @('serial','candidate-one-helper')[$mode]
+              $out = "evidence/repeat-$rep/$arm"
+              New-Item -ItemType Directory -Force $out | Out-Null
+              & ./build-host/Release/xsynth_native_host_ab.exe $env:BASELINE_DLL $env:CANDIDATE_DLL $out $mode 2>&1 | Tee-Object "$out/host.log"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+      - name: Observe callback thread scheduling in separate diagnostic passes
+        run: |
+          $hostExe = (Resolve-Path build-diagnostic/Release/xsynth_native_host_ab.exe).Path
+          $observer = (Resolve-Path build-diagnostic/Release/xsynth_scheduler_trace.exe).Path
+          foreach ($pass in 1..8) {
+            $mode = if ($pass -eq 2 -or $pass -eq 7) { 0 } else { 1 }
+            $env:XSYNTH_WORKERS = "$mode"
+            $out = (New-Item -ItemType Directory -Force "evidence/diagnostic-$pass-mode-$mode").FullName
+            $etl = Join-Path $env:RUNNER_TEMP "xsynth-scheduler-$pass.etl"
+            & $observer capture $etl $hostExe $env:BASELINE_DLL $env:CANDIDATE_DLL $out $mode 2>&1 | Tee-Object "$out/capture.log"
+            $capture = $LASTEXITCODE
+            if ($capture -eq 0) {
+              & $observer correlate $etl "$out/diagnostics.csv" "$out/scheduler.csv" 2>&1 | Tee-Object "$out/correlation.log"
+              $correlation = $LASTEXITCODE
+              "capture=$capture correlation=$correlation" | Set-Content "$out/trace-status.txt"
+            } elseif (-not (Test-Path "$out/diagnostics.csv")) {
+              # Keep counter-only output separate and identify the missing trace explicitly.
+              $fallback = (New-Item -ItemType Directory -Force "$out/counters-only").FullName
+              & $hostExe $env:BASELINE_DLL $env:CANDIDATE_DLL $fallback $mode 2>&1 | Tee-Object "$fallback/host.log"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              "ETW capture exit=$capture; independent counter-only fallback" | Set-Content "$out/trace-status.txt"
+            } else {
+              throw "Diagnostic child or trace stop failed with exit $capture"
+            }
+            if (Test-Path $etl) { Remove-Item -LiteralPath $etl }
+          }
+          exit 0
+      - name: Build existing native worker and lifecycle gates
+        run: |
+          (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
+          cmake --build build-candidate --config Release --target xsynth_plugin_tests cpu_cut_golden cpu_cut_golden_threads xsynth_worker_pool_lifecycle_tests xsynth_arp_worker_tests --parallel 2 -- /p:CL_MPCount=1 2>&1 | Tee-Object evidence/gates-build.log
+          exit $LASTEXITCODE
+      - name: Run the six native gates sequentially
+        run: |
+          ctest --test-dir build-candidate -C Release -j1 -R '^(plugin|worker_threads_exact|worker_threads_exact_drive6|worker_pool_lifecycle|arp_worker_exact|arp_worker_host_exact)$' --no-tests=error --output-on-failure --timeout 300 2>&1 | Tee-Object evidence/worker-gates.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Quiet -Path evidence/worker-gates.log -SimpleMatch '0 tests failed out of 6')) { throw 'Expected all six CTests' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: xsynth-native-vst3-ab-msvc-x64
-          path: evidence/
-          if-no-files-found: warn
+          name: xsynth-poly32-evidence
+          path: |
+            evidence/
+            !evidence/diagnostic-*/**/*.f32le
+          if-no-files-found: error
