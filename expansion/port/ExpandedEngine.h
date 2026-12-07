@@ -487,6 +487,9 @@ class Engine : public LegacyEngine {
       case 6:return float(state[31]);case 7:return float(state[Pressure]);case 8:return float(state[30]*2-1);case 9:return v.random;case 10:return 1;
       default:return source>=11&&source<=15?lfoValues[source-10]:0;}
   }
+#ifdef XSYNTH_LFO_CLOCK_DIAGNOSTICS
+  bool forceUnusedLfoDivision=false; // test-only A/B with the old eager clock calculation
+#endif
  float lfo(int index=0) {
  auto &runtime=extraLfos[index?index-1:0];
  auto &randomSeed=index?runtime.seed:firstLfoSeed;
@@ -505,7 +508,15 @@ class Engine : public LegacyEngine {
  float rateValue=index?extraLfoRates[index-1]:p[4];
     auto valueFor=[&](int field){return field<4?effectiveLfoFeature(index,field):state[lfoParam(index,field)];};
     float previous=lfoPos;
-    double duration=divisionBeats(valueFor(8));
+    // FREE uses rateValue, never the musical division, even in host phase
+    // mode. Do not calculate an unused dotted/triplet division on every sample.
+    const double clock=valueFor(4);
+    const bool freeClock=clock<.5;
+#ifdef XSYNTH_LFO_CLOCK_DIAGNOSTICS
+    const double duration=(!freeClock||forceUnusedLfoDivision)?divisionBeats(valueFor(8)):0.;
+#else
+    const double duration=freeClock?0.:divisionBeats(valueFor(8));
+#endif
     float rateMod=0,phaseMod=0,polarityMod=0;int count=0;
     if(!index){
       if(routeDestinations&LfoFeedbackMask){
@@ -538,11 +549,11 @@ class Engine : public LegacyEngine {
     bool phaseEdit=effectivePhase>=0&&phase!=effectivePhase;
     if(phase!=effectivePhase){effectivePhase=phase;hostAnchor=true;}
     effectivePolarity=polarity;polarityMix.select(polarity,transitionSamples);polarityMix.advance();
-    double rate=valueFor(4)<.5?rateValue:(tempoValid?tempo/(60*duration):0.);
+    double rate=freeClock?rateValue:(tempoValid?tempo/(60*duration):0.);
     bool host=phase==2&&beatValid&&tempoValid;
     if(host && hostAnchor){
       if(phaseEdit){previousLfoPhase=lfoPhaseAccumulator;phaseMix.reset(0);phaseMix.select(1,transitionSamples);}
-      double cycles=valueFor(4)>=.5?beat/duration:beat*60/tempo*rateValue;
+      double cycles=clock>=.5?beat/duration:beat*60/tempo*rateValue;
       lfoPhaseAccumulator=cycles;hostAnchor=false;
     } else if((!host||playing)&&(!lfoSettings[index].cycles||(lfoMotionState[index].fired&&lfoMotionState[index].travel<lfoSettings[index].cycles-1.e-10)))lfoPhaseAccumulator+=std::min(rate*lfoFactor,1000.)/sr;
     // Accumulate frequency, never multiply absolute song position by changing
