@@ -1,7 +1,7 @@
 name: Native Wave Programmer visual proofs (Windows, MSVC)
 on:
   push:
-    branches: [ 'validation/xsynth-combined-audit' ]
+    branches: [ 'validation/xsynth-consolidated' ]
 permissions:
   contents: read
 concurrency:

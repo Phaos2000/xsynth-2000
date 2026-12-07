@@ -1,7 +1,7 @@
 name: GUI tests (Windows, MSVC)
 on:
   push:
-    branches: [ 'claude/project-thread-0i2fwr', 'integration/xsynth2000', 'validation/xsynth-combined-audit' ]
+    branches: [ 'claude/project-thread-0i2fwr', 'integration/xsynth2000', 'validation/xsynth-consolidated' ]
     paths: [ 'expansion/port/**', 'expansion/tests/**', 'expansion/ci/gui/**', 'expansion/assets/**', '.github/workflows/gui-windows.yml' ]
   workflow_dispatch:
 concurrency:
@@ -32,7 +32,7 @@ jobs:
           $cdb = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe' -ErrorAction SilentlyContinue
           if ($cdb) { & $cdb.FullName -g -G -lines -c ".ecxr;kp 30;q" ..\build-gui\Release\xsynth_interaction_tests.exe "$env:RUNNER_TEMP\iout" } else { Write-Output 'cdb not found'; ..\build-gui\Release\xsynth_interaction_tests.exe "$env:RUNNER_TEMP\iout" }
       - name: Upload native ARP screenshots
-        if: github.ref == 'refs/heads/validation/xsynth-combined-audit'
+        if: github.ref == 'refs/heads/validation/xsynth-consolidated'
         uses: actions/upload-artifact@v4
         with:
           name: native-arp-ui-proofs

@@ -1,7 +1,7 @@
 name: Fold approximation validation (Windows, MSVC)
 on:
   push:
-    branches: [validation/xsynth-combined-audit]
+    branches: [validation/xsynth-consolidated]
     paths:
       - '.github/workflows/fold-approximation-validation-windows.yml'
       - 'expansion/CMakeLists.txt'

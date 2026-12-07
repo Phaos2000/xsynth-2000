@@ -2,7 +2,7 @@ name: Native VST3 A/B (Windows, MSVC)
 on:
   # A new workflow can run on the validation branch without adding it to main.
   push:
-    branches: [validation/xsynth-combined-audit]
+    branches: [validation/xsynth-consolidated]
     paths:
       - '.github/workflows/native-vst3-ab-windows.yml'
       - 'expansion/ci/native-host-ab/**'
@@ -19,11 +19,11 @@ concurrency:
   cancel-in-progress: false
 env:
   BASELINE_SHA: a4d9301eef067a014e1c955245cd5426b0217453
-  CANDIDATE_SHA: 182d7fefc4e3b004be4815fd6d689381020cdeb5
+  CANDIDATE_SHA: ${{ github.sha }}
   _CL_: /MP1
 jobs:
   compare:
-    if: github.ref == 'refs/heads/validation/xsynth-combined-audit'
+    if: github.ref == 'refs/heads/validation/xsynth-consolidated'
     # Use one runner for both complete DLLs and both benchmark modes.
     runs-on: windows-2022
     timeout-minutes: 90

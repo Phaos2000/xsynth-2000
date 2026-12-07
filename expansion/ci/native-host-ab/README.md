@@ -1,3 +1,6 @@
+# Consolidated validation
+
+The authoritative validation branch is validation/xsynth-consolidated. The benchmark builds the exact workflow revision and the pinned production baseline a4d9301 on the same Windows runner. In addition to the original eight scenes, idle-16 configures the same polyphonic patch but sends no note events; both binaries must produce exactly zero PCM and stereo silence flags. This measures callbacks delivered to idle instances, not DAW suspension policy. The prior eight scenes, trial counts, audio tolerances, runner, timing and scheduling conditions remain unchanged.
 # Windows native VST3 A/B
 
 The validation workflow builds `Xsynth2000` in Release x64 from pinned
