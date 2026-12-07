@@ -1,8 +1,8 @@
-name: Reconciled native CPU A/B (Windows, MSVC)
+name: Worker-enabled versus serial-only build (Windows)
 on:
   # A new workflow can run on the validation branch without adding it to main.
   push:
-    branches: [validation/native-cpu-reconciled]
+    branches: [validation/worker-build-ab]
     paths:
       - '.github/workflows/native-vst3-ab-windows.yml'
       - 'expansion/ci/native-host-ab/**'
@@ -18,12 +18,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 env:
-  BASELINE_SHA: a4d9301eef067a014e1c955245cd5426b0217453
+  BASELINE_SHA: cd68633f45444475670ac65fa9236b69eb4f527a
   CANDIDATE_SHA: cd68633f45444475670ac65fa9236b69eb4f527a
   _CL_: /MP1
 jobs:
   compare:
-    if: github.ref == 'refs/heads/validation/native-cpu-reconciled'
+    if: github.ref == 'refs/heads/validation/worker-build-ab'
     # Use one runner for both complete DLLs and both benchmark modes.
     runs-on: windows-2022
     timeout-minutes: 90
@@ -72,7 +72,8 @@ jobs:
           (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
           foreach ($ref in @('baseline', 'candidate')) {
             $build = "build-$ref"
-            cmake -S "$ref/expansion" -B $build -A x64 -DXSYNTH_BUILD_PC_ONLY_TESTS=OFF -DSMTG_RUN_VST_VALIDATOR=OFF 2>&1 | Tee-Object "evidence/$ref-configure.log"
+            $workers = if ($ref -eq "baseline") { "ON" } else { "OFF" }
+            cmake -S "$ref/expansion" -B $build -A x64 -DXSYNTH_BUILD_PC_ONLY_TESTS=OFF -DSMTG_RUN_VST_VALIDATOR=OFF "-DXSYNTH_WORKER_THREADS=$workers" 2>&1 | Tee-Object "evidence/$ref-configure.log"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             cmake --build $build --config Release --target Xsynth2000 --parallel 2 -- /p:CL_MPCount=1 2>&1 | Tee-Object "evidence/$ref-build.log"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -99,7 +100,7 @@ jobs:
           & ./build-host/Release/xsynth_native_host_ab.exe $env:BASELINE_DLL $env:CANDIDATE_DLL evidence/serial 0 2>&1 | Tee-Object evidence/serial.log
           exit $LASTEXITCODE
       - name: Compare candidate with one helper
-        if: ${{ !cancelled() && steps.host.outcome == 'success' && (github.event_name == 'push' || inputs.one_helper) }}
+        if: false
         run: |
           $env:XSYNTH_WORKERS = '1'
           & ./build-host/Release/xsynth_native_host_ab.exe $env:BASELINE_DLL $env:CANDIDATE_DLL evidence/candidate-one-helper 1 2>&1 | Tee-Object evidence/candidate-one-helper.log

@@ -1,3 +1,6 @@
+# Same-source worker-build diagnostic
+
+Both DLLs are built from cd68633, with the baseline compiled with XSYNTH_WORKER_THREADS=ON and the candidate with XSYNTH_WORKER_THREADS=OFF. Both run with XSYNTH_WORKERS=0, using the same 266-value input and 302-value readback. Exact PCM is required, including fold. The added idle-16 scene configures a 16-voice patch but sends no note events, requires zero PCM and stereo silence flags, and measures callback cycles without skipping the engine clock. The other eight scenes, timing method, and scheduling settings are unchanged. The helper phase is disabled. References below to the production baseline and helper phase describe the original harness rather than this diagnostic.
 # Windows native VST3 A/B
 
 The validation workflow builds `Xsynth2000` in Release x64 from pinned

@@ -47,11 +47,11 @@ constexpr int pairs = 8;
 constexpr int sharedCount = xs::LfoFeaturesEnd;
 constexpr int cutoffParam = 21;
 constexpr double tempo = 123.;
-constexpr double foldTolerance = 1.e-7;
+constexpr double foldTolerance = 0.;
 static_assert(sharedCount == 266 && xs::MatrixSlots == 12);
 static_assert(sizeof(float) == sizeof(uint32_t) && std::numeric_limits<float>::is_iec559);
 
-enum class Workload { Static, Matrix, LfoTargets, CutoffRamp, SineFold, FeedbackFold };
+enum class Workload { Static, Matrix, LfoTargets, CutoffRamp, SineFold, FeedbackFold, Idle };
 struct Scene {
     const char* name;
     int notes;
@@ -60,6 +60,7 @@ struct Scene {
     double tolerance = 0.;
 };
 constexpr Scene scenes[] = {
+    {"idle-16", 16, 1, Workload::Idle},
     {"poly-16", 16, 1, Workload::Static},
     {"poly-32", 32, 1, Workload::Static},
     {"unison-4x8", 4, 8, Workload::Static},
@@ -249,7 +250,7 @@ struct Input {
     bool automate;
 
     explicit Input(const Scene& scene) : automate(scene.workload == Workload::CutoffRamp) {
-        for (int note = 0; note < scene.notes; ++note) {
+        for (int note = 0; scene.workload != Workload::Idle && note < scene.notes; ++note) {
             Event event{};
             event.type = Event::kNoteOnEvent;
             event.noteOn.pitch = int16(48 + note);
@@ -322,6 +323,7 @@ Pcm capture(const Module& module, HostApplication& host, const Scene& scene, Inp
     for (int block = 0; block < warmBlocks + timedBlocks; ++block) {
         input.prepare(runtime, block);
         require(runtime.processor->process(runtime.data) == kResultOk, "PCM replay callback failed");
+        if (scene.workload == Workload::Idle) require((runtime.bus.silenceFlags & 3u) == 3u, "idle silence flag missing");
         for (int sample = 0; sample < blockSize; ++sample) {
             pcm.push_back(runtime.left[sample]);
             pcm.push_back(runtime.right[sample]);
@@ -356,7 +358,8 @@ bool comparePcm(const Scene& scene, const Pcm& baseline, const Pcm& candidate, s
             maxError = std::max(maxError, error);
             errorSquares += error * error;
         }
-        require(basePeak > 1.e-8 && candidatePeak > 1.e-8, "silent benchmark output channel");
+        if (scene.workload == Workload::Idle) require(basePeak == 0. && candidatePeak == 0., "idle output was not silent");
+        else require(basePeak > 1.e-8 && candidatePeak > 1.e-8, "silent benchmark output channel");
         const bool channelPass = scene.tolerance == 0. ? mismatches == 0 : maxError <= scene.tolerance;
         pass &= channelPass;
         csv << scene.name << ',' << (channel == 0 ? "left" : "right") << ',' << baseline.size() / 2
@@ -476,7 +479,7 @@ int main(int argc, char** argv) {
         for (const auto& scene : scenes) {
             auto state = sharedState(scene);
             Input input(scene);
-            const auto baseline = capture(*modules[0], host, scene, input, state, sharedCount);
+            const auto baseline = capture(*modules[0], host, scene, input, state, xs::Count);
             const auto candidate = capture(*modules[1], host, scene, input, state, xs::Count);
             const bool pcmPassed = comparePcm(scene, baseline, candidate, audio);
             allPcmPassed &= pcmPassed;
@@ -486,7 +489,7 @@ int main(int argc, char** argv) {
                 for (int order = 0; order < 2; ++order) {
                     const int version = (pair + order) % 2;
                     const auto timing = timeScene(*modules[version], host, input, state,
-                                                  version == 0 ? sharedCount : xs::Count,
+                                                  xs::Count,
                                                   version == 0 ? 0 : candidateHelpers);
                     reportTiming(scene, pair + 1, order + 1, versions[version], timing, trials, callbacks);
                 }
