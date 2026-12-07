@@ -21,6 +21,7 @@ public:
   std::function<arp::MonitorSnapshot()> readArpMonitor;
   std::function<bool(int)> learnArpChord;
   std::function<bool(const arp::edit::Request&)> editArp; // slot-specific, no preset recall
+  std::function<bool(int,const arp::Pattern*)> previewArp; // null ends a transient browser audition
   int selectedFilter=0,lastEg2Cycle=0; // Editor recall only, never audio parameters.
   std::function<table::Document()> readAssets;
   std::function<uint64_t()> readAssetsRevision;

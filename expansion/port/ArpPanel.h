@@ -1,5 +1,5 @@
 // GPL-2.0-or-later. ARP rev-7 panel paint and hit model, shared with native UI.
-// No factory/WIP pattern library. Compact is status; expanded edits authored slots.
+// Compact shows status; expanded edits authored slots.
 #pragma once
 #include "Core.h"
 #include "ArpChordMenu.h"
@@ -36,7 +36,7 @@ inline std::string laneText(arp::Lane lane,const arp::Step&s){
 struct PanelView {
   State values{};table::Document assets;arp::MonitorSnapshot monitor;
   std::string learnStatus;
-  arp::Pattern authored;int slot=0,detail=0;bool editing=false,canEdit=false,connected=false;
+  arp::Pattern authored;int slot=0,detail=0;bool editing=false,canEdit=false,connected=false,libraryArrows=false;
   PanelView(const State&s,const table::Document&doc,arp::MonitorSnapshot m,bool expanded,int detailLane,bool connected=true)
     :values(s),assets(doc),monitor(m),slot(m.available?m.slot.active:discrete(ArpSlot,s[ArpSlot])),
     detail(std::clamp(detailLane,0,int(CompactDetails.size())-1)),editing(expanded),connected(connected){
@@ -165,9 +165,8 @@ inline void paintPanel(Painter&p,const Palette&c,const PanelView&v){
   // in the status text, never an optimistically lit button.
   for(int i=0;i<4;++i)button(p,c,slot(i,v.editing),std::string(1,char('A'+i)),v.monitor.available&&v.slot==i);
   auto pb=pattern(v.editing);selector(p,c,pb,table::arpSlotLabel(v.assets.arpNames,v.slot));
-  // The previous/next pattern library isn't approved. The exact rev7 arrow
-  // positions are preserved but unavailable, never pretend to load templates.
-  arrowButton(p,c,arrow(0,v.editing),true,false);arrowButton(p,c,arrow(1,v.editing),false,false);
+  arrowButton(p,c,arrow(0,v.editing),true,v.libraryArrows);
+  arrowButton(p,c,arrow(1,v.editing),false,v.libraryArrows);
   if(v.editing){
     groupLabel(p,c,{ColX,editRow(4)+3,ColW,12},v.patternHeading(),true);
     button(p,c,keep(),"KEEP",v.assets.arp&&v.assets.arp->keepSettings);
@@ -214,7 +213,7 @@ inline void paintPanel(Painter&p,const Palette&c,const PanelView&v){
 }
 // Pointer locations share exact paint rulers. All ghost/long/stale cell
 // mutations are refused by the model and again by the processor command.
-enum class TargetKind{None,Blocked,Tab,Done,Edit,Host,Slot,Keep,PatternMenu,TitleMenu,Detail,Length,LaneMenu,Cell};
+enum class TargetKind{None,Blocked,Tab,Done,Edit,Host,Slot,Keep,LibraryArrow,PatternMenu,TitleMenu,Detail,Length,LaneMenu,Cell};
 struct Target{TargetKind kind=TargetKind::None;int id=-1,step=-1;};
 inline Target hit(const PanelView&v,int x,int y,int titleRight=0,int titleCenterY=0){
   if(v.editing){if(inside(done(),x,y))return{TargetKind::Done};
@@ -227,6 +226,7 @@ inline Target hit(const PanelView&v,int x,int y,int titleRight=0,int titleCenter
   }
   for(auto f:MainFields)if(inside(settings(f.row,v.editing),x,y))return{TargetKind::Host,f.id};
   for(int k=0;k<4;++k)if(inside(slot(k,v.editing),x,y))return{TargetKind::Slot,k};
+  for(int k=0;k<2;++k)if(inside(arrow(k,v.editing),x,y))return{v.libraryArrows?TargetKind::LibraryArrow:TargetKind::Blocked,k};
   auto pb=pattern(v.editing);
   if(inside(pb,x,y)||inside({pb.x,v.editing?editRow(4)+3:CompactLabelY,pb.w,12},x,y))return{TargetKind::PatternMenu};
   if(v.editing){

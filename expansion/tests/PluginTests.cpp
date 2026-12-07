@@ -1348,15 +1348,40 @@ int main(int argc, char **argv) {
       auto fixture=xs::defaults();fixture[27]=1.;fixture[xs::ArpState]=.5;fixture[xs::ArpRate]=7./11;fixture[xs::ArpRestart]=1.;
       auto patch=std::make_shared<ar::Patch>();patch->slots[0].length=4;patch->slots[1].length=32;xs::table::Document doc;doc.arp=patch;
       auto sendEdit=[&](const ed::Request&r){auto bytes=ed::encode(r);HostMessage message;message.setMessageID("XsynthArpEdit");check(message.getAttributes()->setBinary("edit",bytes.data(),uint32(bytes.size()))==kResultOk,"edit packet");return processorLink->notify(&message);};
+      auto preview=[&](const ar::Pattern* pattern){
+        HostMessage message;message.setMessageID("XsynthArpPreview");
+        message.getAttributes()->setInt("slot",pattern?0:-1);
+        if(pattern){ar::Patch p;p.slots[0]=*pattern;auto raw=ar::state::encode(p);
+          check(message.getAttributes()->setBinary("pattern",raw.data(),uint32(raw.size()))==kResultOk,"browser preview packet");}
+        return processorLink->notify(&message);
+      };
       auto renderEdit=[&](int mode){
         auto bytes=xs::protect::encodeHost(fixture,doc,false);MemoryStream input(bytes.data(),bytes.size());
         check(component->setState(&input)==kResultOk&&component->setActive(true)==kResultOk&&processor->setProcessing(true)==kResultOk,"restore edit test");
-        constexpr int block=127,total=18000;std::vector<float>audio;audio.reserve(total);
+        constexpr int block=127,total=28000;std::vector<float>audio;audio.reserve(total);
         for(int start=0;start<total;start+=block){
           int n=std::min(block,total-start);float left[block]{},right[block]{};float*channels[]={left,right};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
           EventList events;ParameterChanges changes;int32 index=0;
           if(start==0){Event note{};note.type=Event::kNoteOnEvent;note.noteOn.pitch=60;note.noteOn.noteId=500;note.noteOn.velocity=.8f;events.addEvent(note);}
-          if(start==8*block&&mode){
+          if((start==8*block||start==110*block)&&mode>=3){
+            const bool begin=start==8*block;
+            ar::Pattern candidate=patch->slots[0];candidate.length=32;
+            for(auto& step:candidate.steps)step.note=12;
+            if(mode==4){
+              ed::Request load{ed::Kind::LoadPattern,0};load.pattern=begin?candidate:patch->slots[0];
+              check(load.name.set(begin?"BROWSER 32":"HOME")&&sendEdit(load)==kResultOk,"VST3 browser load transaction");
+            }else{
+              check(preview(begin?&candidate:nullptr)==kResultOk,"VST3 transient browser message");
+              if(begin&&mode==5)check(preview(nullptr)==kResultOk,"coalesced browser cancellation");
+            }
+          }
+          if(start==13*block&&mode>=3){
+            MemoryStream mid;xs::State values;xs::table::Document assets;
+            check(component->getState(&mid)==kResultOk&&xs::decodeDocument(reinterpret_cast<const uint8_t*>(mid.getData()),mid.getSize(),values,assets)
+              &&assets.arp&&assets.arp->slots[0].length==(mode==4?32:4)&&assets.arpNames[0].text()==(mode==4?"BROWSER 32":"")
+              &&values[xs::ArpSlot]==0,"host saved hovered pattern or missed explicit library load");
+          }
+          if(start==8*block&&mode>0&&mode<3){
             ed::Request invalid{ed::Kind::Pattern,1};invalid.pattern.length=16;check(sendEdit(invalid)!=kResultOk,"forged extended slot edit");
             ed::Request edit{ed::Kind::Pattern,0};edit.pattern=patch->slots[0];if(mode==2)for(int i=0;i<4;++i)edit.pattern.steps[i].note=12;
             check(sendEdit(edit)==kResultOk,"live step edit");
@@ -1377,6 +1402,11 @@ int main(int argc, char **argv) {
       check(baseline==unchanged,"no-op pattern/name edit altered sound or reset held keys");
       check(std::equal(baseline.begin(),baseline.begin()+11025,edited.begin()),"active edit changed old scheduled step or gate before next safe boundary");
       check(!std::equal(baseline.begin()+11025,baseline.end(),edited.begin()+11025),"new active pattern did not sound without a second host note-on");
+      auto heard=renderEdit(3),loaded=renderEdit(4),cancelledBeforePlayback=renderEdit(5);
+      check(heard==loaded,"browser audition/cancel differs from loading and restoring the same two patterns on the host timeline");
+      check(cancelledBeforePlayback==baseline,"cancel before callback changed PCM");
+      check(!std::equal(heard.begin()+12000,heard.begin()+13970,baseline.begin()+12000),"audition produced no sound change on held key");
+      std::cout<<"PASS VST3 browser held-key PCM, transient save, 32-step bulk load, cancellation and sample-exact control\n";
       prior.seek(0,IBStream::kIBSeekSet,nullptr);check(component->setState(&prior)==kResultOk,"restore after edit fixture");
       std::cout<<"PASS live ARP edit, exact old audio and held-note continuity, metadata and same-host-state persistence\n";
     }

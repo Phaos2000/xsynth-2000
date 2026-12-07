@@ -21,6 +21,7 @@
 #include "PresetEditorBridge.h"
 #include "MorphUi.h"
 #include "ArpPanel.h"
+#include "ArpBrowserWin.h"
 #include "PresetGdiPainter.h"
 #include <commdlg.h>
 #include <cstdio>
@@ -1164,6 +1165,7 @@ struct Editor::Impl {
   }
   // ARP transactions use the dedicated slot edit channel, never a full patch
   // recall. Pointer edits are previewed locally and commit once on release.
+  arpBrowser::Bridge<Impl> patternBrowser{*this};
   bool arpExpanded=false,arpPressed=false,arpAmount=false;
   int arpDetail=0,arpDragSlot=-1,arpDragY=0,arpAmountId=-1,arpPressSlot=-1;
   uint64_t arpDragRevision=0,arpPressRevision=0;
@@ -1182,6 +1184,7 @@ struct Editor::Impl {
   arpUi::PanelView arpView()const{
     auto doc=owner->readAssets?owner->readAssets():table::Document{};
     arpUi::PanelView v(owner->read(),doc,arpMonitor(),arpExpanded,arpDetail,bool(owner->editArp)&&bool(owner->readAssetsRevision));
+    v.libraryArrows=v.connected&&!patternBrowser.view.filtered.empty();
     if(arpDragSlot==v.slot&&arpDragChanged&&v.canEdit)v.authored=arpDragPreview;
     if(GetTickCount64()<arpLearnUntil)v.learnStatus=arpLearnStatus;
     return v;
@@ -1194,7 +1197,7 @@ struct Editor::Impl {
   }
   void arpPage(int page){
     finishPointer();arpExpanded=false;
-    if(page==2)exitMorphEdit();
+    if(page==2){exitMorphEdit();patternBrowser.refresh(module());SetFocus(window);}
     owner->morphPage=page;hoveredRouteControl=nullptr;
     InvalidateRect(window,nullptr,FALSE);
   }
@@ -1218,6 +1221,7 @@ struct Editor::Impl {
     }
     auto v=arpView();arpUi::paintPanel(p,c,v);lastArpMonitor=v.monitor.pack()&0x3ffffu;
     if(arpMenu.isOpen())menu::drawMenu(p,c,arpMenu);
+    if(patternBrowser.view.opened)patternBrowser.view.draw(p,c);
   }
   arpUi::Target arpHit(const arpUi::PanelView&v,int x,int y){
     if(!arpExpanded)return arpUi::hit(v,x,y);
@@ -1236,7 +1240,7 @@ struct Editor::Impl {
   }
   static constexpr int ArpHostCommand=10000,ArpDetailCommand=20000,ArpLenCommand=20100,ArpDirCommand=20200,
     ArpConvertCommand=20300,ArpKeepCommand=20400,ArpResetCommand=20401,ArpTieCommand=20402,
-    ArpAccentCommand=20403,ArpSlideCommand=20404,ArpCondCommand=20500,ArpRatioCommand=20600;
+    ArpAccentCommand=20403,ArpSlideCommand=20404,ArpBrowseCommand=20405,ArpCondCommand=20500,ArpRatioCommand=20600;
   menu::Menu arpParameterMenu(int id,const State&s){
     menu::Menu rows;
     for(int k=0;k<=stepsFor(id);++k)rows.push_back(menu::MenuItem::radio(arpUi::paramText(id,double(k)/stepsFor(id)),ArpHostCommand+(id-ArpState)*128+k,k==discrete(id,s[id])));
@@ -1295,6 +1299,7 @@ struct Editor::Impl {
           }
         }
       }
+      rows.push_back(menu::MenuItem::action("BROWSE PATTERNS (F4)",ArpBrowseCommand));
     }else if((t.kind==K::Length||t.kind==K::LaneMenu)&&v.canEdit)rows=arpLaneMenu(v,t.id);
     else if(t.kind==K::Cell&&v.canEdit)rows=arpCellMenu(v,t);
     if(rows.empty())return;
@@ -1306,6 +1311,7 @@ struct Editor::Impl {
     InvalidateRect(window,nullptr,FALSE);
     const int cmd=result.command;int id;double value;
     auto v=arpView();
+    if(cmd==ArpBrowseCommand){patternBrowser.open(v,module());return;}
     if(cmd>=arpUi::LearnCommandBase&&cmd<arpUi::LearnCommandBase+arp::UserChords){
       const int slot=cmd-arpUi::LearnCommandBase;
       const bool ok=arpRevision()==arpMenuRevision&&owner->learnArpChord&&owner->learnArpChord(slot);
@@ -1377,7 +1383,9 @@ struct Editor::Impl {
     if(arpAmount){arpAmount=false;owner->end(arpAmountId);}
     else if(arpDragSlot>=0){int slot=arpDragSlot;bool changed=arpDragChanged;auto pattern=arpDragPreview;arpDragSlot=-1;arpDragChanged=false;if(changed&&v.canEdit&&slot==v.slot&&arpRevision()==arpDragRevision)arpPattern(v,pattern);}
     else if(t.kind==old.kind&&t.id==old.id&&t.step==old.step){
-      if(t.kind==K::Slot)arpHost(ArpSlot,t.id/3.);
+      if(t.kind==K::LibraryArrow)patternBrowser.step(v,module(),t.id?1:-1);
+      else if(t.kind==K::PatternMenu&&v.monitor.slot.reason!=arp::SlotReason::UnsupportedRate)patternBrowser.open(v,module());
+      else if(t.kind==K::Slot)arpHost(ArpSlot,t.id/3.);
       else if(t.kind==K::Keep){arp::edit::Request r;r.kind=arp::edit::Kind::KeepSettings;r.keep=!(v.assets.arp&&v.assets.arp->keepSettings);arpSend(r);}
       else if(t.kind==K::Host&&t.id==ArpFill)arpHost(ArpFill,v.values[ArpFill]>=.5?0.:1.);
       else if(t.kind==K::Cell&&t.id==arp::Trig&&v.slot==arpPressSlot&&arpRevision()==arpPressRevision){auto p=v.authored;if(arpUi::editValue(p,arp::Trig,t.step,0))arpPattern(v,p);}
@@ -1400,6 +1408,9 @@ struct Editor::Impl {
       menu::MenuKey k;
       switch(key){case VK_UP:k=menu::MenuKey::Up;break;case VK_DOWN:k=menu::MenuKey::Down;break;case VK_LEFT:k=menu::MenuKey::Left;break;case VK_RIGHT:k=menu::MenuKey::Right;break;case VK_RETURN:k=menu::MenuKey::Enter;break;case VK_ESCAPE:k=menu::MenuKey::Escape;break;default:return true;}
       presets::GdiPainter p(dc,scale);arpMenuResult(arpMenu.key(p,k));return true;
+    }
+    if(owner->morphPage==2&&!aboutOpen&&(key==VK_F4||(key=='B'&&GetKeyState(VK_CONTROL)<0))){
+      patternBrowser.open(arpView(),module());return true;
     }
     if(key==VK_ESCAPE&&arpExpanded){finishPointer();arpExpanded=false;InvalidateRect(window,nullptr,FALSE);return true;}
     return false;
@@ -1727,8 +1738,13 @@ struct Editor::Impl {
     if(self->swallowLeftRelease&&(msg==WM_LBUTTONDOWN||msg==WM_LBUTTONDBLCLK||msg==WM_LBUTTONUP)){
       if(msg==WM_LBUTTONUP){self->swallowLeftRelease=false;self->finishPointer();}return 0;
     }
+    {LRESULT handled=0;if(self->patternBrowser.message(msg,wp,lp,handled))return handled;}
     {LRESULT handled=0;if(!self->modalActive&&self->bridge.message(msg,wp,lp,handled))return handled;} // preset overlay is modal
     switch (msg) {
+    case WM_GETDLGCODE:
+      if(self->owner->morphPage==2&&!self->aboutOpen&&
+         (wp==VK_F4||(wp=='B'&&GetKeyState(VK_CONTROL)<0)))return DLGC_WANTMESSAGE;
+      break;
     case WM_DPICHANGED:
     case WM_DPICHANGED_AFTERPARENT:
       if (self->owner->dpiChanged)
@@ -2077,6 +2093,7 @@ HWND Editor::open(HWND parent, int w, int h) {
   return hwnd;
 }
 void Editor::close() {
+  if(impl->patternBrowser.view.opened)impl->patternBrowser.close();
   impl->arpCancel();impl->arpExpanded=false;
   impl->flushMorph();
   if((morphEdit>0||impl->morphHold>=0)&&auditionMorph)auditionMorph(-1);

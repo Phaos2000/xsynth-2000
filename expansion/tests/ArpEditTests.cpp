@@ -67,6 +67,54 @@ static void engineEdits(int block){
   expect(h4.selection.requested==0&&h4.selection.reason==ar::SlotReason::None&&h4.arp.queued()==-1,"resolved refusal leaves misleading requested state");
   h4.selection.request(h4.arp,1);expect(h4.arp.queued()==1,"converted slot must be explicitly selected again");
 }
+static void browserGrid(int block,bool keep){
+  Host h;ar::Patch original;original.keepSettings=keep;
+  original.slots[0].length=4;
+  auto candidate=original.slots[0];candidate.length=32;
+  candidate.play.valid=true;candidate.play.stepBeats=float(1./3);candidate.play.gate=.5f;
+  for(auto& step:candidate.steps)step.note=12;
+  h.arp.restorePatch(original,0);
+  ar::Input down{0,60,true,.8f,123};
+  h.run(3100,block,&down);
+  h.arp.previewSlot(0,&candidate);
+  h.run(17000,block);
+  expect(h.arp.patch().slots[0].length==4&&h.arp.heldCount()==1&&h.arp.settings.stepBeats==.25,
+         "hover entered saved slot, changed host rate or lost key");
+  h.arp.previewSlot(0,nullptr);
+  h.run(24000,block);
+  // A continuous PPQ clock across a 120 -> 90 BPM tempo change.
+  while(h.sample<41000){
+    int n=std::min(block,41000-h.sample);h.clock.bpm=90;h.clock.ppq=1+(h.sample-24000)/32000.;
+    int count=h.arp.process(h.clock,n,nullptr,0,h.out.data(),int(h.out.size()));
+    for(int i=0;i<count;++i){h.out[i].offset+=h.sample;h.events.push_back(h.out[i]);}
+    h.sample+=n;
+  }
+  std::vector<std::pair<int,int>> actual;
+  for(const auto&e:h.events)if(e.kind==ar::Out::NoteOn)actual.emplace_back(e.offset,e.pitch);
+  const std::vector<std::pair<int,int>> expected={{0,60},{keep?6000:8000,72},{keep?12000:16000,72},
+      {18000,60},{24000,60},{32000,60},{40000,60}};
+  expect(actual==expected,"audition/cancel dropped, duplicated or moved a note across the host grid");
+}
+static void pendingLibraryLoad(){
+  DocumentExchange exchange;auto values=defaults();values[ArpRate]=7./11;
+  table::Document doc;expect(exchange.restore(values,doc),"initial library fixture restore");
+  ed::Request first{ed::Kind::LoadPattern,0};
+  first.name.set("FIRST");first.pattern.length=32;first.pattern.play.valid=true;first.pattern.play.stepBeats=.125f;
+  expect(exchange.restoreArpEdit(first),"first bulk load");
+  ed::Request keep{ed::Kind::KeepSettings,0};keep.keep=true;
+  expect(exchange.restoreArpEdit(keep),"coalesced KEEP");
+  ed::Request second=first;second.name.set("SECOND");second.pattern.play.stepBeats=.5f;
+  auto bytes=ed::encode(second);ed::Request parsed;
+  expect(ed::decode(bytes.data(),bytes.size(),parsed)&&exchange.restoreArpEdit(parsed),"named bulk load wire");
+  auto immediate=exchange.snapshot();
+  expect(immediate.first[ArpRate]==9./11&&immediate.second.arpNames[0].text()=="SECOND"&&
+    immediate.second.arp->slots[0].play.stepBeats==.5f&&immediate.second.arp->slots[0].length==32,"pending KEEP/load immediate recall");
+  StateMessage message;const table::Document* assets=nullptr;int owner=-1;
+  expect(exchange.audioRestore(message,assets,owner),"missing coalesced browser state");
+  auto received=values;
+  ed::loadedPlay(exchange.loadedPlayValues(owner),message.arpLoadPlay,0,[&](int id,double n){received[id]=n;});
+  expect(received[ArpRate]==9./11&&assets->arpNames[0].text()=="SECOND","callback reapplied play from KEEP load");
+}
 static void learnChords(){
   Host h;h.arp.settings.state=ar::State::Off;
   ar::Input c{0,60,true,.8f,41},e{0,64,true,.8f,42},g{0,67,true,.8f,43},dup{0,64,true,.8f,44};
@@ -113,7 +161,8 @@ static void learnChords(){
   expect(!allocations&&!frees,"LEARN allocated on audio thread");
 }
 int main(){try{
-  learnChords();
+  learnChords();pendingLibraryLoad();
+  for(int block:{17,33,64,127,511})for(bool keep:{false,true})browserGrid(block,keep);
   for(int block:{1,17,64,127,511})engineEdits(block);
   table::Document doc;auto patch=std::make_shared<ar::Patch>();patch->slots[0].steps[31].note=17;patch->slots[0].play.valid=true;patch->slots[0].play.stepBeats=.3f;patch->slots[2].length=32;doc.arp=patch;
   ed::Request r;r.kind=ed::Kind::Pattern;r.slot=0;r.pattern=patch->slots[0];r.pattern.steps[0].note=5;r.pattern.steps[31].note=0;r.pattern.play.stepBeats=.5f;

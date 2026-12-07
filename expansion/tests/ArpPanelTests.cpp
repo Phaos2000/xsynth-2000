@@ -54,6 +54,18 @@ int main(){try{
    for(const auto&f:FeelFields)check(!inactive.marked(settings(f.row,true),c.accent),"neutral, voice or ARP-feedback route has a marker");
   }
   auto at=[&](PanelView&view,Bounds b){return hit(view,b.x+b.w/2,b.y+b.h/2);};
+  for(bool expanded:{false,true}){
+    auto browser=v;browser.editing=expanded;
+    check(at(browser,pattern(expanded)).kind==TargetKind::PatternMenu,"pattern field opens library or status");
+    for(int i=0;i<2;++i){
+      const auto b=arrow(i,expanded);
+      browser.libraryArrows=false;
+      check(at(browser,b).kind==TargetKind::Blocked,"empty category disables library arrows");
+      browser.libraryArrows=true;
+      const auto available=at(browser,b);
+      check(available.kind==TargetKind::LibraryArrow&&available.id==i,"library arrow matches category direction");
+    }
+  }
   check(at(v,done()).kind==TargetKind::Done,"done hit");
   for(int k=0;k<int(Lanes.size());++k)for(int i=0;i<Steps;++i){auto x=at(v,editCell(k,i));
     if(i<v.authored.len(Lanes[k]))check(x.kind==TargetKind::Cell&&x.id==Lanes[k]&&x.step==i,"paint/hit lane match");

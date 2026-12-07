@@ -38,7 +38,17 @@ public:
   unsigned slotExplicitWrites=0;
   xs::arp::SustainRouter sustainRouter;
 
-  PerformanceRenderer() { arp.setSlotHook({this,onArpSlot}); }
+  PerformanceRenderer() {
+    arp.setSlotHook({this,onArpSlot});
+    arp.setPreviewSettingsHook(this,[](void* context,const arp::Pattern::Play& play,arp::Settings& settings){
+      auto& self=*static_cast<PerformanceRenderer*>(context);
+      arp::SlotTransition temporary;
+      auto before=settings;
+      temporary.prepare(0,self.arp.slot(),&play,0,before,settings,[&](int id,double base){
+        return self.arpMatrixValues.effective(id,self.morph.previewBaseWrite(id,base));
+      });
+    });
+  }
   PerformanceRenderer(const PerformanceRenderer &)=delete;
   PerformanceRenderer &operator=(const PerformanceRenderer &)=delete;
 

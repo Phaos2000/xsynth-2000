@@ -4,22 +4,24 @@
 #include <atomic>
 #include <mutex>
 namespace xs {
-struct StateMessage { State value=defaults(); uint64_t generation=0; bool preservePerformance=false,applyParameters=true; unsigned arpEditSlots=0; bool arpEditKeep=false; unsigned arpEditChords=0; };
-class StateMailbox {
-  std::array<StateMessage,3> buffers{};
+struct StateMessage { State value=defaults(); uint64_t generation=0; bool preservePerformance=false,applyParameters=true; unsigned arpEditSlots=0; bool arpEditKeep=false; unsigned arpEditChords=0,arpLoadPlay=0,arpLibrarySlots=0; };
+template<class Message> class TripleMailbox {
+  std::array<Message,3> buffers{};
   std::atomic<unsigned> middle{1};
   unsigned producer=2, consumer=0;
 public:
-  void publish(const StateMessage &message) {
+  void publish(const Message &message) {
     buffers[producer]=message;
     producer=middle.exchange(producer|4,std::memory_order_acq_rel)&3;
   }
-  bool consume(StateMessage &message) {
-    if(!(middle.load(std::memory_order_acquire)&4))return false;
+  bool ready() const {return (middle.load(std::memory_order_acquire)&4)!=0;}
+  bool consume(Message &message) {
+    if(!ready())return false;
     consumer=middle.exchange(consumer,std::memory_order_acq_rel)&3;
     message=buffers[consumer]; return true;
   }
 };
+using StateMailbox=TripleMailbox<StateMessage>;
 class StateExchange {
   StateMailbox incoming,outgoing;
   std::mutex uiOnly;

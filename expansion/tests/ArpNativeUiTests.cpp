@@ -1,6 +1,11 @@
 // GPL-2.0-or-later. Native ARP page opens on the real Editor at both scales.
 // No processor/audio timing assumptions: processor continuity is independently
 // tested by PluginTests; this fixture verifies actual UI requests and hit paths.
+#include "ArpBrowserView.h"
+#include "ArpPatternLibrary.h"
+#include <fstream>
+#include <iterator>
+#include <optional>
 #include "Editor.h"
 #include "InitState.h"
 #include "ArpPanel.h"
@@ -11,9 +16,183 @@
 using namespace xs;
 static int count=0;
 static void check(bool v,const char*why){++count;if(!v)throw std::runtime_error(why);}
+// A real editor window drives the production catalog against synthetic inputs.
+// The controller callback captures the live preview separately from its document.
+static void browserWorkflow(const WNDCLASSW& wc, int zoom) {
+  namespace fs = std::filesystem;
+  namespace lib = xs::arp::library;
+  namespace view = xs::arpBrowser;
+  const auto base = fs::absolute(fs::path("arp-native-ui-review") /
+      ("browser-" + std::to_string(zoom * 100) + "-" + std::to_string(GetCurrentProcessId())
+       + "-" + std::to_string(GetTickCount64())));
+  const auto factory = base / "factory.json";
+  const auto users = base / "user";
+  fs::create_directories(users);
+
+  lib::Entry alpha, beta;
+  alpha.category = "TEST"; alpha.author = "QA"; alpha.name = "ALPHA";
+  alpha.pattern.steps[0].note = 2;
+  beta = alpha; beta.name = "BETA"; beta.pattern.steps[0].note = 7;
+  beta.pattern.steps[1].vel = 62; beta.pattern.steps[3].on = false;
+  beta.pattern.laneLen[arp::Note] = 5;
+  beta.pattern.play.valid = true; beta.pattern.play.stepBeats = .5f;
+  auto gamma = alpha; gamma.name = "GAMMA"; gamma.category = "OTHER";
+  std::vector<lib::Entry> fixtures{alpha, beta, gamma};
+  for (int i = 0; i < view::VisibleRows; ++i) {
+    auto extra = gamma; extra.name = "ROW " + std::to_string(i + 1);
+    extra.pattern.steps[0].note = int8_t(i);
+    fixtures.push_back(extra);
+  }
+  fixtures.back().name = "DOWN-UP INCLUSIVE 1/16 A";
+  const auto factoryText = lib::factoryJson(fixtures);
+  { std::ofstream out(factory, std::ios::binary); out << factoryText; check(bool(out), "write synthetic pattern set"); }
+  struct Env {
+    std::wstring key, previous;
+    Env(const wchar_t* name, const fs::path& value) : key(name) {
+      auto n = GetEnvironmentVariableW(name, nullptr, 0);
+      if (n) {
+        previous.resize(n);
+        previous.resize(GetEnvironmentVariableW(name, previous.data(), n));
+      }
+      check(SetEnvironmentVariableW(name, value.c_str()) != FALSE, "set isolated browser path");
+    }
+    ~Env() { SetEnvironmentVariableW(key.c_str(), previous.empty() ? nullptr : previous.c_str()); }
+  } factoryEnv(L"XSYNTH_ARP_FACTORY_FILE", factory), userEnv(L"XSYNTH_ARP_USER_DIR", users);
+
+  auto state = newInstanceState();
+  auto original = arp::Patch{};
+  original.keepSettings = true;
+  original.slots[2].steps[0].note = -7;
+  original.slots[1].steps[0].note = -3;
+  original.chords[0].count = 2; original.chords[0].intervals[1] = 4;
+  table::Document doc;
+  doc.arp = std::make_shared<const arp::Patch>(original);
+  doc.arpNames[2].set("ORIGINAL");
+  const auto untouchedName = doc.arpNames[1].text();
+  const auto originalState = state;
+  arp::MonitorSnapshot monitor;
+  monitor.available = true; monitor.slot.active = 2;
+  monitor.slot.requested = monitor.slot.queued = 1;
+  int begins = 0, writes = 0, ends = 0, edits = 0, previewStarts = 0, previewStops = 0;
+  uint64_t revision = 0;
+  std::optional<arp::Pattern> livePreview;
+  int previewSlot = -1;
+  Editor editor(nullptr);
+  editor.read = [&] { return state; };
+  editor.begin = [&](int) { ++begins; };
+  editor.change = [&](int id, double v) { ++writes; state[id] = v; };
+  editor.end = [&](int) { ++ends; };
+  editor.readAssets = [&] { return doc; };
+  editor.readAssetsRevision = [&] { return revision; };
+  editor.readArpMonitor = [&] { return monitor; };
+  editor.previewArp = [&](int slot, const arp::Pattern* preview) {
+    if (preview) { ++previewStarts; previewSlot = slot; livePreview = *preview; }
+    else { ++previewStops; livePreview.reset(); }
+    return true;
+  };
+  editor.editArp = [&](const arp::edit::Request& request) {
+    arp::edit::Changes changes;
+    if (!arp::edit::apply(doc, request, changes)) return false;
+    ++edits; ++revision; livePreview.reset(); return true;
+  };
+  auto window = CreateWindowW(wc.lpszClassName, L"ARP browser", WS_OVERLAPPEDWINDOW,
+      0, 0, NativeWidth * zoom + 40, NativeHeight * zoom + 60, nullptr, nullptr, wc.hInstance, nullptr);
+  auto child = editor.open(window, NativeWidth * zoom, NativeHeight * zoom);
+  check(child != nullptr, "native browser test editor opens");
+  auto point = [&](int x, int y) { return MAKELPARAM(x * zoom, y * zoom); };
+  auto mouseClick = [&](LPARAM xy) {
+    SendMessageW(child, WM_LBUTTONDOWN, MK_LBUTTON, xy);
+    SendMessageW(child, WM_LBUTTONUP, 0, xy);
+  };
+  auto centre = [&](auto r) { return point(r.x + r.w / 2, r.y + r.h / 2); };
+  auto click = [&](auto r) { mouseClick(centre(r)); };
+  auto panelClick = [&](Bounds b) { b.y += faceGrid::HeaderHeight; click(b); };
+  auto key = [&](WPARAM vk) { SendMessageW(child, WM_KEYDOWN, vk, 0); };
+  auto type = [&](const wchar_t* p) { for (; *p; ++p) SendMessageW(child, WM_CHAR, *p, 0); };
+  auto open = [&] { panelClick(arpUi::pattern(false)); };
+  auto samePattern = [](const arp::Pattern& a, const arp::Pattern& b) {
+    arp::Patch l, r; l.slots[0] = a; r.slots[0] = b;
+    return arp::state::encode(l) == arp::state::encode(r);
+  };
+  auto scan = [&] { lib::Catalog c; c.scan(factory, users); return c; };
+  auto userEntries = [&] {
+    std::vector<lib::Entry> result;
+    for (const auto& e : scan().entries) if (e.user) result.push_back(e);
+    return result;
+  };
+  auto snapshot = [&](const wchar_t* name) {
+    auto target = base / (std::wstring(name) + L".png");
+    check(editor.snapshot(target.c_str(), zoom * 100), "browser native snapshot");
+  };
+
+  panelClick(arpUi::tab(2)); open();
+  check((SendMessageW(child, WM_GETDLGCODE, 0, 0) & DLGC_WANTALLKEYS) != 0,
+        "browser requests keyboard navigation from the host");
+  check(!livePreview && edits == 0, "opening must not audition or load");
+  SendMessageW(child, WM_MOUSEMOVE, 0, centre(view::patternRow(0)));
+  check(previewSlot == 2 && livePreview && samePattern(*livePreview, alpha.pattern),
+        "mouse hover auditions selected row on audible slot");
+  key(VK_DOWN);
+  check(previewStarts >= 2 && livePreview && samePattern(*livePreview, beta.pattern),
+        "keyboard navigation auditions next row");
+  snapshot(L"audition");
+  key(VK_END);
+  check(livePreview && samePattern(*livePreview, fixtures.back().pattern),
+        "End reaches and auditions a row below the first viewport");
+  snapshot(L"end-of-list");
+  key(VK_ESCAPE);
+  check(!livePreview && previewStops && edits == 0 && revision == 0 &&
+        arp::state::encode(*doc.arp) == arp::state::encode(original) && doc.arpNames[2].text() == "ORIGINAL",
+        "Escape restores original and leaves document clean");
+  key(VK_F4); click(view::categoryRow(2)); // ALL, OTHER, TEST, USER
+  SendMessageW(child, WM_MOUSEMOVE, 0, centre(view::patternRow(1)));
+  key(VK_RETURN);
+  const auto loaded = arp::state::encode(*doc.arp);
+  auto expected = original; expected.slots[2] = beta.pattern;
+  check(edits == 1 && revision == 1 && loaded == arp::state::encode(expected)
+        && doc.arpNames[2].text() == beta.name && doc.arpNames[1].text() == untouchedName,
+        "load commits named template once to audible slot and preserves all other assets");
+  check(monitor.slot.queued == 1 && state == originalState && !begins && !writes && !ends,
+        "browse, preview, cancel and load with KEEP preserve all host controls and queued request");
+
+  open(); SendMessageW(child, WM_MOUSEMOVE, 0, centre(view::patternRow(0)));
+  click(view::SaveAs); snapshot(L"save-as"); type(L"MY TEST COPY"); key(VK_RETURN);
+  auto saved = userEntries();
+  check(saved.size() == 1 && saved[0].name == "MY TEST COPY" && samePattern(saved[0].pattern, beta.pattern),
+        "Save As writes one playable user copy");
+  click(view::categoryRow(3)); click(view::patternRow(0)); click(view::Rename);
+  type(L"MY RENAMED COPY"); key(VK_RETURN);
+  auto renamed = userEntries();
+  check(renamed.size() == 1 && renamed[0].name == "MY RENAMED COPY"
+        && samePattern(renamed[0].pattern, beta.pattern), "Rename persists with exact pattern payload");
+  snapshot(L"renamed");
+  key(VK_ESCAPE);
+  check(edits == 1 && revision == 1 && loaded == arp::state::encode(*doc.arp)
+        && doc.arpNames[2].text() == beta.name, "file-only actions preserve recalled slot and name");
+  key(VK_F4); click(view::categoryRow(2)); click(view::Cancel);
+  panelClick(arpUi::arrow(1, false));
+  check(edits == 2 && doc.arpNames[2].text() == "ALPHA", "next arrow wraps inside TEST category");
+  panelClick(arpUi::arrow(0, false));
+  check(edits == 3 && doc.arpNames[2].text() == "BETA", "previous arrow wraps inside TEST category");
+  key(VK_F4); SendMessageW(child, WM_MOUSEMOVE, 0, centre(view::patternRow(0)));
+  monitor.available = false; key(VK_RETURN);
+  check(edits == 3 && !livePreview, "stale telemetry prevents browser load");
+  key(VK_ESCAPE); monitor.available = true;
+  auto field = arpUi::pattern(false); field.y += faceGrid::HeaderHeight;
+  SendMessageW(child, WM_RBUTTONDOWN, MK_RBUTTON, centre(field));
+  SendMessageW(child, WM_RBUTTONUP, 0, centre(field));
+  key(VK_DOWN); key(VK_RETURN);
+  check(!doc.arp->keepSettings && edits == 4, "right-click pattern menu changes KEEP");
+  std::ifstream in(factory, std::ios::binary);
+  check(std::string(std::istreambuf_iterator<char>(in), {}) == factoryText,
+        "factory file remains byte-identical after native user actions");
+  editor.close(); DestroyWindow(window);
+}
+
 int main(){try{
   WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"ArpNativeUiTestHost";RegisterClassW(&wc);
   for(int zoom:{1,2}){
+    browserWorkflow(wc, zoom);
     State state=newInstanceState();state[ArpChordMode]=0.;table::Document doc;arp::Patch patch;
     patch.slots[0].length=12;patch.slots[0].steps[0].note=0;patch.slots[1].play.valid=true;patch.slots[1].play.stepBeats=.3f;
     doc.arp=std::make_shared<arp::Patch>(patch);

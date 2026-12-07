@@ -203,9 +203,31 @@ class Engine {
   // Load a pattern (browser): applies its play settings unless keepSettings.
   void load(const Pattern &p) { pattern = p; applyPlay(); }
 
+  // The browser borrows only the sounding slot. The durable pattern stays in
+  // slots[] and a queued host switch retains ownership of its destination.
+  void previewSlot(int target,const Pattern* candidate) {
+    if(candidate) {
+      if(target!=curSlot)return;
+      if(!previewWanted&&!previewPlaying&&!patternEditPending&&!browserChange)slots[curSlot]=pattern;
+      previewPattern=*candidate;previewWanted=true;
+    } else {
+      if(!previewWanted&&!previewPlaying)return;
+      previewWanted=false;
+    }
+    browserChange=true;
+  }
+  void loadSlot(int target,const Pattern& value){
+    if(target<0||target>=int(slots.size()))return;
+    slots[target]=value;
+    if(target==curSlot){previewWanted=false;browserChange=true;}
+  }
+  using PreviewSettingsHook=void(*)(void*,const Pattern::Play&,Settings&);
+  void setPreviewSettingsHook(void* context,PreviewSettingsHook fn){previewContext=context;previewHook=fn;}
+
   // Preset restore runs on audio with validated immutable data. No allocations.
   // The host's PARM settings are authoritative; do not apply the pattern's play settings here.
   void restorePatch(const Patch &saved, int activeSlot) {
+    previewWanted=previewPlaying=browserChange=false;
     slots = saved.slots; curSlot = std::clamp(activeSlot, 0, int(slots.size()) - 1);
     pattern = slots[curSlot]; queuedSlot = -1; slotNow = false; patternEditPending=false; keepSettings = saved.keepSettings;
     for(int k = 0; k < UserChords; ++k)
@@ -218,13 +240,16 @@ class Engine {
   void editSlot(int slot,const Pattern&edited){
     if(slot<0||slot>=int(slots.size()))return;
     slots[slot]=edited;
-    if(slot==curSlot){patternEditPending=true;if(!run)commitPatternEdit();}
+    if(slot==curSlot){
+      if(previewWanted||previewPlaying){previewWanted=false;browserChange=true;}
+      patternEditPending=true;if(!run&&!browserChange)commitPatternEdit();
+    }
   }
-  const Pattern&authoredPattern(int slot)const {return slot==curSlot&&!patternEditPending?pattern:slots[slot];}
+  const Pattern&authoredPattern(int slot)const {return slot==curSlot&&!patternEditPending&&!previewPlaying&&!browserChange?pattern:slots[slot];}
   bool editPending()const{return patternEditPending;}
   // A snapshot includes accepted but not yet played active edits.
   Patch patch() const {
-    Patch result; result.slots = slots; if(!patternEditPending)result.slots[curSlot] = pattern; result.keepSettings = keepSettings;
+    Patch result; result.slots = slots; if(!patternEditPending&&!previewPlaying&&!browserChange)result.slots[curSlot] = pattern; result.keepSettings = keepSettings;
     for(int k = 0; k < UserChords; ++k) {
       result.chords[k].count = uint8_t(user[k].n);
       std::copy_n(user[k].iv, user[k].n, result.chords[k].intervals.begin());
@@ -287,6 +312,22 @@ class Engine {
     if(c.valid&&c.sigValid&&c.sigDen>0&&c.sigNum>0)beatsPerBar=c.sigNum*4.0/c.sigDen;
     if(c.barValid && std::isfinite(c.barPpq)) { barPpq = c.barPpq; barKnown = true; }
     if(n > 0 && c.valid) clock(c);
+    const bool changed=browserChange;
+    if(changed){
+      pattern=previewWanted?previewPattern:slots[curSlot];
+      previewPlaying=previewWanted;patternEditPending=false;browserChange=false;
+      dirty=true;
+    }
+    if(previewPlaying&&!keepSettings&&pattern.play.valid){
+      hostPlay=settings;temporaryPlay=true;
+      if(previewHook)previewHook(previewContext,pattern.play,settings);
+      else{
+        applyPlay(pattern.play);
+        const int division=slotRateIndex(pattern.play.stepBeats);
+        if(division>=0)settings.stepBeats=ArpRateBeats[division];
+      }
+    }
+    if(changed&&run&&settings.state!=State::Off)alignBrowserGrid();
     stateChange();
     if(!run)commitPatternEdit();
     if(queuedSlot >= 0 && (!run || slotNow)) switchSlot(0);
@@ -338,6 +379,11 @@ class Engine {
   int64_t nextG = 0, gBegin = 0, notePos = 0, walk = 0;
   bool run = false, wasHost = false, prevCond = true, panicRequest = false, slideCarry = false, slotNow = false;
   int curSlot = 0, queuedSlot = -1; bool patternEditPending=false;
+  Pattern previewPattern{};
+  bool previewWanted=false,previewPlaying=false,temporaryPlay=false,browserChange=false;
+  void* previewContext=nullptr;
+  PreviewSettingsHook previewHook=nullptr;
+  Settings hostPlay{};
   State prevState = State::Off;
   int lastTrig = -1, lastPitch = -1, droppedEvents = 0; float lastModA = 0, lastModB = 0; bool modSent = false;
   // chord-spread collect window after the first step
@@ -370,6 +416,7 @@ class Engine {
     o[oc++] = {off, k, p, v, id, flags, channel}; return true;
   }
   void finish() {
+    endPreviewPlay();
     // insertion sort: offsets ascending, note-offs first at equal offsets, otherwise stable
     for(int i = 1; i < oc; ++i) {
       Out x = o[i]; int j = i - 1;
@@ -384,9 +431,36 @@ class Engine {
     for(int p = 0; p < 128; ++p) while(sound[p]) { if(!emit(off, Out::NoteOff, uint8_t(p), 0)) break; --sound[p]; --soundTotal; }
     nPend = 0; nTied = 0; tieCarry = false; slideCarry = false; collectUntil = -1;
   }
-  void applyPlay() {
-    if(keepSettings || !pattern.play.valid) return;
-    const auto &p = pattern.play;
+  // A library replacement takes effect at a callback boundary. Preserve notes
+  // and already scheduled ratchets, and choose the next legal onset on the
+  // new grid. A SONG/BAR change never replays a step already in the past.
+  void alignBrowserGrid(){
+    const auto oldNext=nextG;
+    bool reanchored=false;
+    if(!pairClock){
+      const double newRate=std::clamp(settings.stepBeats,1./64,4.);
+      const double newSwing=std::clamp(settings.swing,.5,.75);
+      if(settings.restart==Restart::Key){
+        anchor+=nextG*(L-newRate);
+      }else if(newRate!=L||newSwing!=committedSwing){
+        anchor=settings.restart==Restart::Bar?barStart(pos):0.;
+        reanchored=true;
+        nextG=std::max<int64_t>(0,int64_t(std::floor((pos-anchor)/newRate))-1);
+        override=-1;
+      }
+      L=newRate;committedSwing=newSwing;
+    }
+    while(stepTime(nextG)<pos-tol()){++nextG;override=-1;}
+    if(reanchored)gBegin+=nextG-oldNext;
+  }
+  void endPreviewPlay() {
+    if(!temporaryPlay)return;
+    settings.order=hostPlay.order;settings.octaves=hostPlay.octaves;settings.octOrder=hostPlay.octOrder;
+    settings.stepBeats=hostPlay.stepBeats;settings.gate=hostPlay.gate;settings.swing=hostPlay.swing;settings.velocity=hostPlay.velocity;
+    temporaryPlay=false;
+  }
+  void applyPlay() {if(!keepSettings&&pattern.play.valid)applyPlay(pattern.play);}
+  void applyPlay(const Pattern::Play& p) {
     settings.order = p.order; settings.octaves = std::clamp<int>(p.octaves, 1, 4); settings.octOrder = p.octOrder;
     settings.stepBeats = p.stepBeats; settings.gate = p.gate; settings.swing = p.swing; settings.velocity = p.velocity;
   }
@@ -403,8 +477,11 @@ class Engine {
     patternEditPending=false;
   }
   void switchSlot(int off) {
+    endPreviewPlay();
     const auto before=settings;
-    if(!patternEditPending)slots[curSlot] = pattern; curSlot = queuedSlot; queuedSlot = -1; slotNow = false;patternEditPending=false;
+    if(!patternEditPending&&!previewPlaying)slots[curSlot]=pattern;
+    previewWanted=previewPlaying=browserChange=false;
+    curSlot = queuedSlot; queuedSlot = -1; slotNow = false;patternEditPending=false;
     pattern = slots[curSlot]; applyPlay();
     if(slotHook.resolve)slotHook.resolve(slotHook.context,off,curSlot,!keepSettings&&pattern.play.valid?&pattern.play:nullptr,before,settings);
     dirty = true;
