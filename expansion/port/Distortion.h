@@ -15,8 +15,8 @@ inline double blend(double a,double b,double m){return m==0?a:m==1?b:a+(b-a)*m;}
 inline bool foldUsesCrtSine(){
 #if defined(_MSC_VER) && defined(_WIN32)
  // UCRT's directed rounding can depart from its nearest sine by over 1e-10.
- // Match the original shaper when a Windows host selects one of those modes.
- return (_mm_getcsr()&_MM_ROUND_MASK)!=_MM_ROUND_NEAREST;
+ // Use the original shaper in every mode for this Windows CPU experiment.
+ return true; // Native A/B candidate: use original UCRT in every host rounding mode.
 #else
  return false;
 #endif
