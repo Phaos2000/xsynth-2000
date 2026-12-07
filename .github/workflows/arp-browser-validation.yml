@@ -1,0 +1,85 @@
+name: ARP browser native validation
+on:
+  push:
+    branches: ['validation/chat7-arp-browser', 'validation/chat7-arp-browser-*']
+permissions:
+  contents: read
+concurrency:
+  group: arp-browser-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native Windows build
+        run: cmake -S expansion -B build -A x64 -DXSYNTH_BUILD_PC_ONLY_TESTS=OFF -DXSYNTH_WORKER_THREADS=ON
+      - name: Verify registrations and build the actual VST3 and tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tests = @('arp', 'arp_edit', 'arp_names', 'arp_state', 'arp_scheduler', 'arp_slot_host', 'arp_panel', 'arp_ui_geometry', 'arp_pattern_library', 'arp_native_ui', 'plugin', 'arp_worker_host_exact')
+          $json = ctest --test-dir build -C Release --show-only=json-v1 | Out-String | ConvertFrom-Json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($test in $tests) {
+            if ($test -cnotin $json.tests.name) { throw "Missing registration for $test" }
+          }
+          $tests | Set-Content -Encoding ascii -LiteralPath tests-selected.txt
+          $targets = @('xsynth_plugin_tests') + @($tests | Where-Object { $_ -notin @('plugin','arp_worker_host_exact') } | ForEach-Object { "xsynth_${_}_tests" })
+          $env:_CL_ = '/MP1'
+          cmake --build build --config Release --parallel 1 --target @targets -- /p:CL_MPCount=1 2>&1 | Tee-Object -FilePath arp-build.log
+          exit $LASTEXITCODE
+      - name: Identify generated plug-in
+        run: |
+          $dll = @(Get-ChildItem -LiteralPath build/VST3/Release -Recurse -File -Filter *.vst3)
+          if ($dll.Count -ne 1) { throw "Expected one native plug-in, found $($dll.Count)" }
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $dll[0].FullName).Hash
+          "source=$env:GITHUB_SHA`ndll=$($dll[0].Name)`nsha256=$sha" | Tee-Object -FilePath arp-revision.txt
+      - name: Stage the tested VST3 bundle and focused native host
+        run: |
+          $bundle = @(Get-ChildItem -LiteralPath build/VST3/Release -Directory -Filter '*.vst3')
+          $hostExe = @(Get-ChildItem -Path build -Recurse -File -Filter xsynth_plugin_tests.exe)
+          if ($bundle.Count -ne 1 -or $hostExe.Count -ne 1) { throw 'Missing staged bundle or native test host' }
+          New-Item -ItemType Directory -Path candidate | Out-Null
+          Copy-Item -LiteralPath $bundle[0].FullName -Destination candidate -Recurse
+          Copy-Item -LiteralPath $hostExe[0].FullName -Destination candidate
+          Compress-Archive -Path candidate/* -DestinationPath native-browser-binaries.zip
+      - name: Exercise native browser, timing and host state
+        run: |
+          $selected = @(Get-Content -LiteralPath tests-selected.txt)
+          $regex = '^(' + ($selected -join '|') + ')$'
+          $junit = Join-Path (Resolve-Path build) arp-results.xml
+          ctest --test-dir build -C Release -R $regex --no-tests=error --output-on-failure --output-junit $junit --timeout 600 2>&1 | Tee-Object -FilePath arp-tests.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [xml]$results = Get-Content -Raw -LiteralPath build/arp-results.xml
+          foreach ($name in $selected) {
+            $case = @($results.testsuite.testcase | Where-Object { $_.name -eq $name })
+            if ($case.Count -ne 1 -or $case[0].status -ne 'run' -or $case[0].failure -or $case[0].skipped) {
+              throw "Missing, failed or skipped: $name"
+            }
+          }
+          foreach ($zoom in @(100,200)) {
+            $fixture = @(Get-ChildItem build/arp-native-ui-review -Directory -Filter "browser-$zoom-*")
+            if ($fixture.Count -ne 1) { throw "Expected browser screenshots at $zoom%" }
+            foreach ($shot in @('audition','save-as','renamed')) {
+              if (!(Test-Path -PathType Leaf -LiteralPath (Join-Path $fixture[0].FullName "$shot.png"))) { throw "Missing $shot at $zoom%" }
+            }
+          }
+      - name: Retain build, test and interaction evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arp-browser-native-${{ github.run_id }}
+          if-no-files-found: error
+          path: |
+            arp-build.log
+            arp-tests.log
+            tests-selected.txt
+            native-browser-binaries.zip
+            arp-revision.txt
+            build/arp-results.xml
+            build/arp-native-ui-review/browser-100-*/*.png
+            build/arp-native-ui-review/browser-200-*/*.png
