@@ -123,10 +123,14 @@ public:
 #ifdef XSYNTH_WORKER_THREADS
       // Host note events are already consumed by runArp. Bound the render by
       // its pending outputs AND the independent slot writeback marker.
-      const int nextOut=arpOutNext<arpOutCount?arpChunkStart+arpOut[arpOutNext].offset:-1;
-      const int nextSlot=slotTransition.offset>=0?arpChunkStart+slotTransition.offset:-1;
-      const int untilMorph=morph.isActive()?morphTick.untilTick():64;
-      span=xs::arp::renderSpan(lanes,active,i,frames-i,arpChunkEnd,nextOut,nextSlot,untilMorph);
+      // Serial-only frames cannot use an event-free worker span. Avoid the
+      // lane scan and worker boundary arithmetic without skipping any event.
+      if(engine.canAttemptWorkerBlock()){
+        const int nextOut=arpOutNext<arpOutCount?arpChunkStart+arpOut[arpOutNext].offset:-1;
+        const int nextSlot=slotTransition.offset>=0?arpChunkStart+slotTransition.offset:-1;
+        const int untilMorph=morph.isActive()?morphTick.untilTick():64;
+        span=xs::arp::renderSpan(lanes,active,i,frames-i,arpChunkEnd,nextOut,nextSlot,untilMorph);
+      }
 #endif
       const int rendered=engine.nextBlock(blockLeft,blockRight,span);
       if(morph.isActive())morphTick.advance(rendered);else morphTick.reset();

@@ -1831,7 +1831,7 @@ public:
     return false;
 #endif
     // A capture tap is a single global accumulator, so keep offline capture serial.
-    if(capture||!workers||!groupLive||groupSize<4||!expandedLive||changed)return false;
+    if(!canAttemptWorkerBlock())return false;
     if(topologyRemaining||topologyTailRemaining||topologyPending)return false;
     if((routeDestinations&(LfoModifierMask|LfoFeedbackMask))||lfoRouteCount||lfoModifierFeedbackMayExist||lfoFeedbackMayExist)return false; // LFO2-4 target routes read every voice
     // Workers read one shared distortion configuration per span. An LFO can
@@ -1927,9 +1927,16 @@ public:
   unsigned long long blockHazardCount()const{unsigned long long count=0;for(auto n:blockHazards)count+=n;return count;}
   // Renders up to n (<=64) samples that contain no host event and returns how
   // many it rendered: all n on the parallel path, otherwise 1 through next().
+  // Cheap necessary condition, evaluated after the current frame's events.
+  // False implies blockEligible() would reject every multi-sample span.
+  bool canAttemptWorkerBlock() const {
+    return !capture&&workers&&groupLive&&groupSize>=4&&expandedLive&&!changed;
+  }
   int nextBlock(float*left,float*right,int n){
+    auto serial=[&]{next();left[0]=outputLeftValue;right[0]=outputRightValue;++serialSamples;return 1;};
+    if(n<2||!canAttemptWorkerBlock())return serial();
     BlockJob job;job.engine=this;
-    if(n<2||!blockEligible(job)){next();left[0]=outputLeftValue;right[0]=outputRightValue;++serialSamples;return 1;}
+    if(!blockEligible(job))return serial();
     n=std::min(n,MaxBlock);job.count=n;job.shares=std::min(job.groupCount,workers->shares());
     for(int q=0;q<job.groupCount;++q){int g=job.group[q],p=q;while(p>0&&groupCost[job.order[p-1]]<groupCost[g]){job.order[p]=job.order[p-1];--p;}job.order[p]=g;}
     for(int k=0;k<n;++k){   // serial prefix of next(), minus selectSharedNotes (per group, in step 2)
