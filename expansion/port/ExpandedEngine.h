@@ -270,10 +270,7 @@ class Engine : public LegacyEngine {
     // CLEAN under XMOD PM (approved 12-06): the BLEP width follows the actual
     // phase step, including the change of the PM offset since the last sample.
     float step=delta;if(noteState&&path==noteState->topology.target){step=delta+(phaseMod-v.lastPm[o]);v.lastPm[o]=phaseMod;}
-    const float unwrapped=v.phase[o]+delta;
-    wrapped=unwrapped>=1 || unwrapped<0;
-    v.phase[o]=wrap(unwrapped);
-    float phase=wrap(v.phase[o]+phaseMod);
+    const float phase=phaseWrap::advanceScalar(v.phase[o]+delta,phaseMod,v.phase[o],wrapped);
     if(v.waves[o].target<0)v.waves[o].reset(waveKind[o]);
     if(v.engines[o].target<0)v.engines[o].reset(engineKind[o]);
     const auto&controls=noteState?*noteState:v;
@@ -1158,9 +1155,11 @@ class Engine : public LegacyEngine {
         std::copy_n(v.phase,2,v.topologyPhase[t].data());v.topologyWrapped[t]=v.masterWrapped;
         o1+=weight*a;o2+=weight*b;
       };
-      if(note.topology.remaining){for(int t=0;t<4;++t)if(note.topology.weights[t]!=0)path(t,note.topology.weights[t]);}
-      else path(note.topology.target,1);
-      std::copy_n(v.topologyPhase[note.topology.target].data(),2,v.phase);v.masterWrapped=v.topologyWrapped[note.topology.target];
+      if(note.topology.remaining){
+        for(int t=0;t<4;++t)if(note.topology.weights[t]!=0)path(t,note.topology.weights[t]);
+        std::copy_n(v.topologyPhase[note.topology.target].data(),2,v.phase);
+        v.masterWrapped=v.topologyWrapped[note.topology.target];
+      }else path(note.topology.target,1); // The target already left its phase and wrap flag in v.
       for(auto&t:v.tables)t.advance();v.firstSample=false;
       o1*=std::clamp(1+note.mod[2],0.f,2.f);o2*=std::clamp(1+note.mod[5],0.f,2.f);
       float b=std::clamp(p[7]+note.mod[7],0.f,1.f), input=0;
