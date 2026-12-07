@@ -201,6 +201,31 @@ int main(int argc, char **argv) {
     }
     check(energy > 1, "render energy");
     check(controller->getParameterCount()==xs::Count,"Expanded host parameter count");
+    // The host's displayed values must be editable in the same physical units.
+    // Text is rounded for display; plain values must be exact inverse mappings.
+    {
+      const std::array<int,8> ids{xs::lfoParam(0,0),xs::lfoParam(1,0),xs::lfoParam(2,0),xs::lfoParam(3,0),
+                                 xs::MorphPosition,xs::MorphYPosition,xs::MorphDepth,xs::MorphGlide};
+      int cases=0;
+      for(int id:ids){
+        const ParamID hostId=xs::hostId(id);
+        const bool rate=xs::lfoBase(id)==4;
+        for(int k=0;k<=1000;++k){
+          const double n=k/1000.;
+          const double expected=rate?.01*std::pow(10.,4*n):id==xs::MorphDepth?200*n-100:id==xs::MorphGlide?500*n*n:100*n;
+          const double plain=controller->normalizedParamToPlain(hostId,n);
+          check(std::abs(plain-expected)<1e-10,"Host physical unit mapping");
+          check(std::abs(controller->plainParamToNormalized(hostId,plain)-n)<1e-12,"Host physical unit inverse");
+          String128 label{};ParamValue parsed=-1;
+          check(controller->getParamStringByValue(hostId,n,label)==kResultOk,"Host physical text format");
+          check(controller->getParamValueByString(hostId,label,parsed)==kResultOk,"Host physical text parse");
+          check(std::abs(controller->normalizedParamToPlain(hostId,parsed)-expected)<(rate?.005000001:.050000001),"Host text exceeds display precision");
+          if(rate&&k==0)check(parsed==0,"Host minimum LFO frequency");
+          ++cases;
+        }
+      }
+      std::cout<<"PASS "<<cases<<" LFO/MORPH host text and plain unit roundtrips\n";
+    }
     // Editor stepping must never quantize processor queues, host controller
     // values or recalled state for pitch Amount parameters.
     {

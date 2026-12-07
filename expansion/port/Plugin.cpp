@@ -537,7 +537,7 @@ public:
     char b[128]{};
     UString(text, 128).toAscii(b, 128);
     auto context=textContext();
-    if(id<24||id==xs::VcfBCutoff){double n=0;if(!xs::text::parse(id,b,context,n))return kResultFalse;value=xs::stepped(id,n);return kResultOk;}
+    if(xs::text::owns(id)){double n=0;if(!xs::text::parse(id,b,context,n))return kResultFalse;value=xs::stepped(id,n);return kResultOk;}
     if((id==xs::Curve1||id==xs::Curve2)&&!std::strcmp(b,"LOG")){value=1;return kResultOk;} // pre-rename host text
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst&&xs::lfoBase(id)==6&&context.hzLaw){double n=0;if(!xs::text::parse(6,b,context,n))return kResultFalse;value=n;return kResultOk;}
     if(id==xs::VcfBResonance||id==xs::VcfBKeytrack){char*e=nullptr;double v=std::strtod(b,&e);if(e==b||!std::isfinite(v)||!xs::text::unit(e,{"%"}))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
@@ -567,7 +567,6 @@ public:
     if(id>=xs::LfoFeaturesFirst){int f=(id-xs::LfoFeaturesFirst)%5;if(end==b||!std::isfinite(v))return kResultFalse;if(f<2){double milliseconds=v;if(*end){if(!std::strcmp(end,"s")||!std::strcmp(end," s"))milliseconds=v*1000.;else if(std::strcmp(end," ms"))return kResultFalse;}value=std::clamp(std::log1p(std::clamp(milliseconds,0.,f?10000.:5000.))/std::log(f?10001.:5001.),0.,1.);}else{const char*unit=f==2?"%":" deg";if(*end&&std::strcmp(end,unit))return kResultFalse;value=f==2?std::clamp(v/200+.5,0.,1.):std::clamp(v/360,0.,1.);}return kResultOk;}
     if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst&&!xs::stepsFor(id)){
       int base=xs::lfoBase(id);if(end==b||!std::isfinite(v))return kResultFalse;
-      if(base==4&&std::strcmp(end," Hz")==0){value=xs::normalized(4,std::max(.1,v));return kResultOk;}
       if((base==5||base==6)&&std::strcmp(end,"%")==0){value=std::clamp(v/100,0.,1.);return kResultOk;}
       return kResultFalse;
     }
@@ -585,10 +584,10 @@ public:
   }
   ParamValue PLUGIN_API normalizedParamToPlain(ParamID hostId, ParamValue v) override {
     int id=xs::parameterIndex(hostId);if(id<0)return 0;
-    if(id<24||id==xs::VcfBCutoff)return xs::text::plain(id,v,textContext());
+    if(xs::text::owns(id))return xs::text::plain(id,v,textContext());
     if(id==xs::DistOutput)return v*24-12;
     if(id>=34 && xs::stepsFor(id))return xs::discrete(id,v);
-    if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return xs::lfoBase(id)==4?xs::physical(4,v):v*100;
+    if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return v*100;
     if(id>=xs::LfoFeaturesFirst){int f=(id-xs::LfoFeaturesFirst)%5;if(f<2)return xs::lfoTime(v,f)*1000;if(f==2)return (v*2-1)*100;if(f==3)return v*360;}
     if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return v*100;
     if(id==xs::Detune)return v*50;
@@ -601,10 +600,10 @@ public:
   }
   ParamValue PLUGIN_API plainParamToNormalized(ParamID hostId, ParamValue v) override {
     int id=xs::parameterIndex(hostId);if(id<0)return 0;
-    if(id<24||id==xs::VcfBCutoff)return xs::text::fromPlain(id,v,textContext());
+    if(xs::text::owns(id))return xs::text::fromPlain(id,v,textContext());
     if(id==xs::DistOutput)return std::clamp((v+12)/24,0.,1.);
     if(id>=34 && xs::stepsFor(id))return std::round(std::clamp(v,0.,double(xs::stepsFor(id))))/xs::stepsFor(id);
-    if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return xs::lfoBase(id)==4?xs::normalized(4,std::max(.1,v)):std::clamp(v/100,0.,1.);
+    if(id>=xs::ExtraLfoFirst&&id<xs::NewMatrixFirst)return std::clamp(v/100,0.,1.);
     if(id>=xs::LfoFeaturesFirst){int f=(id-xs::LfoFeaturesFirst)%5;if(f<2)return std::log1p(std::clamp(v,0.,f?10000.:5000.))/std::log(f?10001.:5001.);if(f==2)return std::clamp(v/200+.5,0.,1.);if(f==3)return std::clamp(v/360,0.,1.);}
     if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3))return std::clamp(v/100,0.,1.);
     if(id==xs::Detune)return std::clamp(v/50,0.,1.);
