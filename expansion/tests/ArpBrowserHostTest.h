@@ -3,6 +3,8 @@
 #pragma once
 #include "ArpBrowserView.h"
 #include "ArpUi.h"
+#include "ThemePreference.h"
+#include "PresetLibrary.h"
 namespace arp_browser_host {
 namespace lib=xs::arp::library;
 namespace browser=xs::arpBrowser;
@@ -17,6 +19,41 @@ struct EnvironmentPath {
     check(SetEnvironmentVariableW(key,p.empty()?nullptr:p.c_str())!=FALSE,"set isolated host catalog path");
   }
   ~EnvironmentPath(){SetEnvironmentVariableW(key,previous.empty()?nullptr:previous.c_str());}
+};
+
+// The real editor seeds a synth WIP bank on first open. Give this host
+// process a volatile HKCU and an isolated on-disk preset folder.
+struct TestProfile {
+  HKEY root{};
+  std::wstring key;
+  bool redirected=false;
+  TestProfile(){
+    key=L"Software\\XsynthArpBrowserTest-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
+    DWORD disposition=0;
+    check(RegCreateKeyExW(HKEY_CURRENT_USER,key.c_str(),0,nullptr,REG_OPTION_VOLATILE,KEY_ALL_ACCESS,nullptr,
+                         &root,&disposition)==ERROR_SUCCESS&&disposition==REG_CREATED_NEW_KEY,"create unique volatile test profile");
+    try{
+      HKEY settings{};
+      check(RegCreateKeyExW(root,xs::theme::PreferenceKey,0,nullptr,REG_OPTION_VOLATILE,KEY_ALL_ACCESS,nullptr,
+                           &settings,nullptr)==ERROR_SUCCESS,"create test editor settings");
+      xs::presets::Library lib;
+      lib.folder=(fs::current_path()/("arp-host-presets-"+std::to_string(GetCurrentProcessId()))).u8string();
+      const auto utf8=lib.saveSettings();
+      const int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,utf8.data(),int(utf8.size()),nullptr,0);
+      check(count>0,"encode test library path");
+      std::wstring json(size_t(count),L'\0');
+      MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,utf8.data(),int(utf8.size()),json.data(),count);
+      LONG status=RegSetValueExW(settings,L"PresetLibrary",0,REG_SZ,reinterpret_cast<const BYTE*>(json.c_str()),DWORD((json.size()+1)*sizeof(wchar_t)));
+      RegCloseKey(settings);
+      check(status==ERROR_SUCCESS&&RegOverridePredefKey(HKEY_CURRENT_USER,root)==ERROR_SUCCESS,"redirect only test process settings");
+      redirected=true;
+    }catch(...){cleanup();throw;}
+  }
+  void cleanup(){
+    if(redirected)RegOverridePredefKey(HKEY_CURRENT_USER,nullptr);
+    if(root){RegDeleteTreeW(root,nullptr);RegCloseKey(root);RegDeleteKeyW(HKEY_CURRENT_USER,key.c_str());root=nullptr;}
+  }
+  ~TestProfile(){cleanup();}
 };
 
 struct Session {
@@ -188,6 +225,7 @@ inline void suppliedCatalog(IPluginFactory& factory,HostApplication& host,HWND p
   std::cout<<(bundled?"PASS bundle-relative catalog entries=":"PASS supplied catalog entries=")<<count<<", native first/middle/last slot bytes and fresh recall\n";
 }
 inline void focused(IPluginFactory& factory,HostApplication& host,const fs::path& module,const char* supplied){
+  TestProfile isolated;
   auto parent=CreateWindowW(L"STATIC",L"ARP host",WS_POPUP,0,0,1000,600,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
   check(parent!=nullptr,"create isolated ARP host HWND");
   run(factory,host,parent);
