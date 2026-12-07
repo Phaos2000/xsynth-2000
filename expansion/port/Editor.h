@@ -19,6 +19,7 @@ public:
   // ARP page must test available before drawing any live playhead or
   // treating selection as confirmed. Last slot status remains informational.
   std::function<arp::MonitorSnapshot()> readArpMonitor;
+  std::function<bool(int)> learnArpChord;
   std::function<bool(const arp::edit::Request&)> editArp; // slot-specific, no preset recall
   int selectedFilter=0,lastEg2Cycle=0; // Editor recall only, never audio parameters.
   std::function<table::Document()> readAssets;

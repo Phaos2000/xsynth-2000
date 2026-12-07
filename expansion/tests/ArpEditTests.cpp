@@ -67,7 +67,53 @@ static void engineEdits(int block){
   expect(h4.selection.requested==0&&h4.selection.reason==ar::SlotReason::None&&h4.arp.queued()==-1,"resolved refusal leaves misleading requested state");
   h4.selection.request(h4.arp,1);expect(h4.arp.queued()==1,"converted slot must be explicitly selected again");
 }
+static void learnChords(){
+  Host h;h.arp.settings.state=ar::State::Off;
+  ar::Input c{0,60,true,.8f,41},e{0,64,true,.8f,42},g{0,67,true,.8f,43},dup{0,64,true,.8f,44};
+  h.run(17,17,&c);expect(!h.arp.heldChord().count,"single key became chord");
+  h.run(34,17,&e);h.run(51,17,&g);
+  auto rev=h.arp.heldChordRevision();auto chord=h.arp.heldChord();expect(chord.count==3&&chord.intervals[1]==4&&chord.intervals[2]==7,"physical capture incorrect");
+  h.run(68,17,&dup);expect(h.arp.heldChordRevision()==rev,"duplicate key changed chord revision");
+  dup.down=false;h.run(85,17,&dup);expect(h.arp.heldChordRevision()==rev,"duplicate release changed chord");
+  { Host held;held.arp.settings.state=ar::State::Latch;
+    held.run(17,17,&c);held.run(34,17,&e);
+    ar::Input cUp=c,eUp=e;cUp.down=eUp.down=false;
+    held.run(51,17,&cUp);held.run(68,17,&eUp);
+    expect(held.arp.heldCount()==2&&!held.arp.heldChord().count,"latched tones treated as held keys");
+    Host pedal;pedal.run(17,17,&c);pedal.run(34,17,&e);
+    ar::Input sustain{0,0,true,0,-1,ar::Input::Sustain};
+    pedal.run(51,17,&sustain);pedal.run(68,17,&cUp);pedal.run(85,17,&eUp);
+    expect(pedal.arp.heldCount()==2&&!pedal.arp.heldChord().count,"sustained tones treated as held keys");
+  }
+  ar::UserChordMemory widest{7,{0,1,2,3,4,5,127}},round;
+  expect(ar::learn::unpack(ar::learn::pack(widest),round)&&round.intervals==widest.intervals,"7-note full MIDI interval range");
+  widest.intervals[6]=5;expect(!ar::learn::pack(widest),"duplicate interval accepted");
+  ar::learn::Capture capture;watch=true;capture.publish(99,chord);auto shot=capture.read();watch=false;
+  ar::UserChordMemory decoded;expect(shot.generation==99&&ar::learn::unpack(shot.bits,decoded)&&decoded.intervals==chord.intervals,"coherent capture failed");
+  expect(!ar::learn::unpack(shot.bits|(uint64_t(1)<<52),decoded),"noncanonical high bits accepted");
+  for(int i=0;i<5;++i){ar::Input note{0,uint8_t(70+i),true,.8f,50+i};h.run(102+17*i,17,&note);}
+  expect(!h.arp.heldChord().count,"overfull chord truncated");
+  h.arp.panic();h.run(187,17);expect(!h.arp.heldChord().count,"panic left stale capture");
+  ed::Request r{ed::Kind::LearnedChord,7};r.chord=chord;
+  auto wire=ed::encode(r);ed::Request parsed;expect(wire.size()==10&&ed::decode(wire.data(),wire.size(),parsed)&&parsed.slot==7&&parsed.chord.intervals==chord.intervals,"LEARN wire failed");
+  for(size_t n=0;n<wire.size();++n)expect(!ed::decode(wire.data(),n,parsed),"truncated LEARN accepted");
+  wire[9]|=0x80;expect(!ed::decode(wire.data(),wire.size(),parsed),"LEARN high bits accepted");
+  table::Document doc;DocumentExchange exchange;auto s=defaults();
+  expect(exchange.restore(s,doc),"learn init");StateMessage m;const table::Document*d=nullptr;int owner=-1;
+  expect(exchange.audioRestore(m,d,owner),"learn audio init");exchange.audioPublish(s,m.generation,1u<<owner);
+  expect(!exchange.restoreArpEdit(r)&&!exchange.restoreLearnedChord(r,m.generation+1),"unverified or stale learning accepted");
+  expect(exchange.restoreLearnedChord(r,m.generation),"valid learning refused");
+  expect(!exchange.restoreLearnedChord(r,m.generation),"duplicate stale generation accepted");
+  auto saved=exchange.snapshot().second;expect(saved.arp&&saved.arp->chords[7].intervals==chord.intervals,"saved patch missing chord");
+  auto arpBytes=ar::state::encode(*saved.arp);ar::Patch restored;expect(ar::state::decode(arpBytes.data(),arpBytes.size(),ar::state::Version,restored)&&restored.chords[7].intervals==chord.intervals,"ARPS lost chord");
+  expect(exchange.audioRestore(m,d,owner)&&!m.applyParameters&&m.arpEditChords==128&&!m.arpEditSlots&&!m.arpEditKeep,"LEARN reset or incorrect mask");
+  ar::Engine engine;ar::SlotSelection selection;watch=true;ed::audioApply(engine,selection,*d->arp,{m.arpEditSlots,m.arpEditKeep,m.arpEditChords});exchange.audioPublish(s,m.generation,1u<<owner);watch=false;
+  expect(engine.userChord(7).n==3&&engine.userChord(7).iv[2]==7,"DSP lost learned chord");
+  expect(exchange.restore(s,doc)&&!exchange.restoreLearnedChord(r,m.generation),"learning applied to pending preset recall");
+  expect(!allocations&&!frees,"LEARN allocated on audio thread");
+}
 int main(){try{
+  learnChords();
   for(int block:{1,17,64,127,511})engineEdits(block);
   table::Document doc;auto patch=std::make_shared<ar::Patch>();patch->slots[0].steps[31].note=17;patch->slots[0].play.valid=true;patch->slots[0].play.stepBeats=.3f;patch->slots[2].length=32;doc.arp=patch;
   ed::Request r;r.kind=ed::Kind::Pattern;r.slot=0;r.pattern=patch->slots[0];r.pattern.steps[0].note=5;r.pattern.steps[31].note=0;r.pattern.play.stepBeats=.5f;

@@ -84,11 +84,12 @@ class Processor : public AudioEffect {
   xs::arp::SlotSelection slotSelection;
   std::atomic<uint32_t> arpMonitor{xs::arp::MonitorSnapshot{}.pack()};
   uint16_t arpMonitorSequence=0;
+  xs::arp::learn::Capture arpLearnCapture;uint64_t learnRevision=uint64_t(-1),learnGeneration=uint64_t(-1);
   void invalidateArpMonitor(){auto m=xs::arp::MonitorSnapshot::unpack(arpMonitor.load(std::memory_order_relaxed));m.unavailable();arpMonitor.store(m.pack(),std::memory_order_relaxed);}
   static_assert(std::atomic<uint32_t>::is_always_lock_free,"ARP slot telemetry must remain lock-free");
   unsigned slotExplicitWrites=0;
   xs::arp::SustainRouter sustainRouter;
-  void arpReset(){invalidateArpMonitor();arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;slotTransition.reset();sustainRouter.reset();engine.setArpMods(0,0);}
+  void arpReset(){invalidateArpMonitor();arpLearnCapture.publish(0,{});learnRevision=learnGeneration=uint64_t(-1);arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;slotTransition.reset();sustainRouter.reset();engine.setArpMods(0,0);}
   void arpSettings(){
     using namespace xs; const auto &s=engine.state; auto &a=arp.settings;
     a.state=arp::State(discrete(ArpState,s[ArpState]));a.order=arp::Order(discrete(ArpOrder,s[ArpOrder]));
@@ -191,6 +192,7 @@ public:
       const uint32_t monitor=arpMonitor.load(std::memory_order_relaxed);
       reply->getAttributes()->setInt("status",monitor&1023u);
       reply->getAttributes()->setInt("monitor",monitor);
+      const auto capture=arpLearnCapture.read();reply->getAttributes()->setInt("chord",int64(capture.bits));reply->getAttributes()->setInt("chordGeneration",int64(capture.generation));
       auto result=sendMessage(reply);reply->release();return result;
     }
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockRequest")){
@@ -219,6 +221,11 @@ public:
       try{
         const void*bytes=nullptr;uint32 count=0;xs::arp::edit::Request edit;
         if(message->getAttributes()->getBinary("edit",bytes,count)!=kResultOk||!xs::arp::edit::decode(static_cast<const uint8_t*>(bytes),count,edit))return kInvalidArgument;
+        if(edit.kind==xs::arp::edit::Kind::LearnedChord){
+          int64 expected=0;const auto capture=arpLearnCapture.read();
+          if(message->getAttributes()->getInt("chordGeneration",expected)!=kResultOk||expected<0||uint64_t(expected)!=capture.generation||!capture.bits||capture.bits!=xs::arp::learn::pack(edit.chord))return kResultFalse;
+          return states.restoreLearnedChord(edit,capture.generation)?kResultOk:kResultFalse;
+        }
         return states.restoreArpEdit(edit)?kResultOk:kResultFalse;
       }catch(...){return kResultFalse;}
     }
@@ -260,8 +267,8 @@ public:
         else arp.restorePatch(xs::arp::Patch{},arpSlot);slotSelection.restore(arp);}
       else if(restoredAssets){
         engine.setMatrixTargets(restoredAssets->matrixTargets);
-        if(restoredAssets->arp&&(restored.arpEditSlots||restored.arpEditKeep))
-          xs::arp::edit::audioApply(arp,slotSelection,*restoredAssets->arp,{restored.arpEditSlots,restored.arpEditKeep});
+        if(restoredAssets->arp&&(restored.arpEditSlots||restored.arpEditKeep||restored.arpEditChords))
+          xs::arp::edit::audioApply(arp,slotSelection,*restoredAssets->arp,{restored.arpEditSlots,restored.arpEditKeep,restored.arpEditChords});
       }
       stateGeneration=restored.generation;numericChanged=true;
     }
@@ -370,6 +377,9 @@ public:
       }
     };
     auto publishState=[&]{
+      if(learnRevision!=arp.heldChordRevision()||learnGeneration!=stateGeneration){
+        learnRevision=arp.heldChordRevision();learnGeneration=stateGeneration;arpLearnCapture.publish(stateGeneration,arp.heldChord());
+      }
       const bool running=arp.running();
       arpMonitor.store(xs::arp::MonitorSnapshot{slotSelection.status(arp),running?std::clamp(arp.playingStep(),-1,xs::arp::MaxSteps-1):-1,running,true,++arpMonitorSequence}.pack(),std::memory_order_relaxed);
       if(morph.isActive()||(engine.state[xs::Sustain]>=.5)!=sustainRouter.physical){auto published=engine.state;morph.publish(published);published[xs::Sustain]=sustainRouter.physical?1.:0.;states.audioPublish(published,stateGeneration,engine.assetOwners(),numericChanged);}
@@ -483,6 +493,7 @@ public:
 class Controller : public EditControllerEx1, public IMidiMapping {
 public:
   std::atomic<uint32_t> latestArpMonitor{xs::arp::MonitorSnapshot{}.pack()};
+  xs::arp::learn::Capture latestArpLearn;
   ULONGLONG arpSlotRequestAt=0,arpMonitorSeenAt=0;uint32_t arpMonitorSeen=xs::arp::MonitorSnapshot{}.pack();
   xs::arp::MonitorSnapshot readArpMonitor(){
     auto now=GetTickCount64();
@@ -502,7 +513,11 @@ public:
       // it can still show the last slot but must not claim live playhead data.
       if(message->getAttributes()->getInt("monitor",monitor)!=kResultOk)monitor=xs::arp::MonitorSnapshot{xs::arp::SlotStatus::unpack(uint32_t(status))}.pack();
       if(monitor<0||monitor>0xffffffffLL||!xs::arp::MonitorSnapshot::valid(uint32_t(monitor))||(uint32_t(monitor)&1023u)!=uint32_t(status))return kInvalidArgument;
-      latestArpMonitor.store(uint32_t(monitor),std::memory_order_relaxed);return kResultOk;
+      int64 bits=0,generation=0;xs::arp::UserChordMemory chord;
+      if(message->getAttributes()->getInt("chord",bits)==kResultOk&&bits!=0){
+        if(bits<0||!xs::arp::learn::unpack(uint64_t(bits),chord)||message->getAttributes()->getInt("chordGeneration",generation)!=kResultOk||generation<0)return kInvalidArgument;
+      }
+      latestArpLearn.publish(uint64_t(generation),chord);latestArpMonitor.store(uint32_t(monitor),std::memory_order_relaxed);return kResultOk;
     }
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthMorphReply")){double position=-1;if(message->getAttributes()->getFloat("position",position)!=kResultOk||!std::isfinite(position))return kInvalidArgument;latestMorph.store(position,std::memory_order_relaxed);double y=0;if(message->getAttributes()->getFloat("y",y)!=kResultOk||!std::isfinite(y))y=0;latestMorphY.store(y,std::memory_order_relaxed);return kResultOk;}
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthClockReply")){double tempo=0,rate=0;if(message->getAttributes()->getFloat("tempo",tempo)!=kResultOk||message->getAttributes()->getFloat("rate",rate)!=kResultOk||!std::isfinite(tempo)||tempo<=0||!std::isfinite(rate)||rate<=0)return kInvalidArgument;latestTempo.store(tempo,std::memory_order_relaxed);latestRate.store(rate,std::memory_order_relaxed);return kResultOk;}return EditControllerEx1::notify(message);}
@@ -647,13 +662,19 @@ public:
     publishAssets(doc);for(int i=0;i<xs::Count;++i)setParamNormalized(xs::hostId(i),state[i]);
     return true;
   }
-  bool editArp(const xs::arp::edit::Request&edit){
+  bool learnArpChord(int slot){
+    if(!readArpMonitor().available)return false;
+    auto capture=latestArpLearn.read();xs::arp::edit::Request r{xs::arp::edit::Kind::LearnedChord,slot};
+    return xs::arp::learn::unpack(capture.bits,r.chord)&&editArp(r,capture.generation);
+  }
+  bool editArp(const xs::arp::edit::Request&edit,uint64_t generation=0){
     try{
       auto doc=documentAssets();xs::arp::edit::Changes changes;
       if(!xs::arp::edit::apply(doc,edit,changes))return false;
       auto bytes=xs::arp::edit::encode(edit);if(bytes.empty())return false;
       auto*message=allocateMessage();if(!message)return false;message->setMessageID("XsynthArpEdit");
-      const bool ok=message->getAttributes()->setBinary("edit",bytes.data(),uint32(bytes.size()))==kResultOk&&sendMessage(message)==kResultOk;
+      const bool ok=message->getAttributes()->setBinary("edit",bytes.data(),uint32(bytes.size()))==kResultOk
+        &&(edit.kind!=xs::arp::edit::Kind::LearnedChord||message->getAttributes()->setInt("chordGeneration",int64(generation))==kResultOk)&&sendMessage(message)==kResultOk;
       message->release();if(!ok)return false;
       publishAssets(doc);setDirty(true);return true;
     }catch(...){return false;}
@@ -819,6 +840,7 @@ View::View(Controller *c) : controller(c) {
   editor.readArpSlotStatus=[this]{return controller->readArpSlotStatus();};
   editor.readArpMonitor=[this]{return controller->readArpMonitor();};
   editor.editArp=[this](const xs::arp::edit::Request&r){return controller->editArp(r);};
+  editor.learnArpChord=[this](int slot){return controller->learnArpChord(slot);};
   editor.readTempo=[this]{controller->requestClock();return controller->latestTempo.load(std::memory_order_relaxed);};editor.readSampleRate=[this]{return controller->latestRate.load(std::memory_order_relaxed);};
   rect = ViewRect(0, 0, int32(std::round(c->editorWidth)), int32(std::round(c->editorWidth * double(xs::NativeHeight) / xs::NativeWidth)));
   editor.dpiChanged = [this] {

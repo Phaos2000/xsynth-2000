@@ -40,6 +40,10 @@ static void checkMenu(const Menu&items,Measure&p,std::set<int>&commands){
 int main(){try{
   Measure painter;State s=defaults();arp::Patch patch;
   auto off=chordTitleMenu(s,&patch);expect(off.size()==1&&off[0].label=="CHORD","title CHORD submenu");
+  auto wired=chordTitleMenu(s,&patch,true);
+  const auto&targets=field(field(field(wired,"CHORD").children,"CHORD").children,"LEARN").children;
+  expect(targets.size()==ch::UserSlots,"LEARN missing user slots");
+  for(int k=0;k<ch::UserSlots;++k){int id;double val;expect(targets[k].command==LearnCommandBase+k&&targets[k].enabled&&!chordParameterCommand(targets[k].command,id,val),"LEARN command aliases host parameter");}
   const auto&rows=off[0].children;
   expect(rows.size()==4&&field(rows,"MODE").hint=="FIXED"&&field(rows,"CHORD").hint=="OFF","fixed off status");
   expect(!field(rows,"VOICE").enabled&&!field(rows,"INV").enabled&&!changed(off),"inactive settings or default tint");

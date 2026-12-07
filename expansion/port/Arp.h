@@ -231,6 +231,19 @@ class Engine {
   bool running() const { return run; }
   bool enteringDirect() const { return settings.state == State::Off && prevState != State::Off; }
   int heldCount() const { return nHeld; }
+  // Capture only physically held distinct pitches, not latched or sustained
+  // notes. Reject an overfull chord instead of silently dropping pitches.
+  UserChordMemory heldChord() const {
+    UserChordMemory captured;
+    if(nPhysical<2||nPhysical>chords::MaxNotes)return captured;
+    int low=-1;
+    for(int q=0;q<128;++q)if(physical[q]){
+      if(low<0)low=q;
+      captured.intervals[captured.count++]=int8_t(q-low);
+    }
+    return captured;
+  }
+  uint64_t heldChordRevision()const{return physicalRevision;}
   // LEARN: store the keys held right now (2..7 notes) as user chord k (0..UserChords-1), relative to the lowest.
   bool learn(int k) {
     if(k < 0 || k >= UserChords) return false;
@@ -302,7 +315,7 @@ class Engine {
   struct PhysicalKey { uint8_t pitch,channel; int32_t hostId,voiceId; float vel; uint32_t order; bool passed=false; };
   std::array<PhysicalKey,MaxPhysicalKeys> keys{}; int keyCount=0;
   int32_t nextVoiceId=std::numeric_limits<int32_t>::max();
-  int nPhysical = 0; bool sustain = false;
+  int nPhysical = 0; bool sustain = false; uint64_t physicalRevision=0;
   std::array<uint8_t, MaxSeq> seq{}; std::array<float, MaxSeq> seqVel{}; int nSeq = 0; bool dirty = true;
   std::array<uint8_t, MaxPool> sorted{}; std::array<float, MaxPool> sortedVel{}; int nSorted = 0, passes = 1;
   std::array<Pending, MaxPending> pend{}; int nPend = 0;
@@ -395,7 +408,7 @@ class Engine {
   }
   void doPanic(int off=0) {
     panicRequest = false; releaseAll(off); releasePass(off); mods(off, 0, 0);
-    nHeld = 0; physical.fill(0); keyCount=0;pass.fill(0); nPhysical = 0; sustain = false; run = false; dirty = true;commitPatternEdit();
+    nHeld = 0; if(nPhysical)++physicalRevision; physical.fill(0); keyCount=0;pass.fill(0); nPhysical = 0; sustain = false; run = false; dirty = true;commitPatternEdit();
   }
 
   // ---- clock
@@ -529,7 +542,7 @@ class Engine {
       }
       if(keyCount==MaxPhysicalKeys){++droppedEvents;return;} // never pass an untrackable note
       auto &key=keys[keyCount];key={k.pitch,k.channel,k.noteId,voiceId(k),k.velocity,serial++,false};++keyCount;
-      if(!physical[k.pitch])++nPhysical;
+      if(!physical[k.pitch]){++nPhysical;++physicalRevision;}
       physical[k.pitch]=1;physVel[k.pitch]=k.velocity;physOrder[k.pitch]=key.order;
       if(settings.state==State::Off)directOn(key,off);
     }else{
@@ -544,7 +557,7 @@ class Engine {
       --keyCount;
       bool remains=false;
       for(int i=keyCount-1;i>=0;--i)if(keys[i].pitch==k.pitch){physVel[k.pitch]=keys[i].vel;physOrder[k.pitch]=keys[i].order;remains=true;break;}
-      if(!remains&&physical[k.pitch]){physical[k.pitch]=0;--nPhysical;}
+      if(!remains&&physical[k.pitch]){physical[k.pitch]=0;--nPhysical;++physicalRevision;}
     }
     if(settings.state==State::Off){
       if(physical[k.pitch])addHeld(k.pitch,physVel[k.pitch],physOrder[k.pitch]);else removeHeld(k.pitch);

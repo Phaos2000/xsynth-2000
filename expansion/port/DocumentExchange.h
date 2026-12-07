@@ -25,12 +25,12 @@ class DocumentExchange {
     if(selected<0)return false;
     auto&slotData=slots[selected];slotData.assets=std::move(doc);
     slotData.message=latest;slotData.message.generation=++requested;slotData.message.applyParameters=false;slotData.message.preservePerformance=false;
-    slotData.message.arpEditSlots=edits.slots;slotData.message.arpEditKeep=edits.keep;
+    slotData.message.arpEditSlots=edits.slots;slotData.message.arpEditKeep=edits.keep;slotData.message.arpEditChords=edits.chords;
     int superseded=pending.exchange(-1,std::memory_order_acq_rel);
     if(superseded>=0){
       const auto&prior=slots[superseded].message;
       if(prior.applyParameters){slotData.message.value=prior.value;slotData.message.preservePerformance=prior.preservePerformance;slotData.message.applyParameters=true;}
-      else {slotData.message.arpEditSlots|=prior.arpEditSlots;slotData.message.arpEditKeep|=prior.arpEditKeep;}
+      else {slotData.message.arpEditSlots|=prior.arpEditSlots;slotData.message.arpEditKeep|=prior.arpEditKeep;slotData.message.arpEditChords|=prior.arpEditChords;}
       slots[superseded].assets={};slots[superseded].status.store(0,std::memory_order_release);
     }
     latest=slotData.message;latestSlot=selected;slotData.status.store(1,std::memory_order_release);pending.store(selected,std::memory_order_release);
@@ -56,7 +56,15 @@ public:
     return restorePartial(std::move(doc),{});
   }
   bool restoreArpEdit(const arp::edit::Request&r){
+    if(r.kind==arp::edit::Kind::LearnedChord)return false;
     std::lock_guard<std::mutex>lock(uiOnly);
+    auto doc=slots[latestSlot].assets;arp::edit::Changes edits;
+    if(!arp::edit::apply(doc,r,edits))return false;
+    return restorePartial(std::move(doc),edits);
+  }
+  bool restoreLearnedChord(const arp::edit::Request&r,uint64_t generation){
+    std::lock_guard<std::mutex>lock(uiOnly);
+    if(r.kind!=arp::edit::Kind::LearnedChord||generation!=requested)return false;
     auto doc=slots[latestSlot].assets;arp::edit::Changes edits;
     if(!arp::edit::apply(doc,r,edits))return false;
     return restorePartial(std::move(doc),edits);

@@ -1166,6 +1166,7 @@ struct Editor::Impl {
   arpUi::Target arpMenuTarget{};
   int arpMenuSlot=-1;
   uint64_t arpMenuRevision=0;
+  std::string arpLearnStatus;ULONGLONG arpLearnUntil=0;
   uint32_t lastArpMonitor=0;
   arp::MonitorSnapshot arpMonitor()const{return owner->readArpMonitor?owner->readArpMonitor():arp::MonitorSnapshot{};}
   uint64_t arpRevision()const{return owner->readAssetsRevision?owner->readAssetsRevision():0;}
@@ -1173,6 +1174,7 @@ struct Editor::Impl {
     auto doc=owner->readAssets?owner->readAssets():table::Document{};
     arpUi::PanelView v(owner->read(),doc,arpMonitor(),arpExpanded,arpDetail,bool(owner->editArp)&&bool(owner->readAssetsRevision));
     if(arpDragSlot==v.slot&&arpDragChanged&&v.canEdit)v.authored=arpDragPreview;
+    if(GetTickCount64()<arpLearnUntil)v.learnStatus=arpLearnStatus;
     return v;
   }
   int arpTitleRight(presets::Painter&p){return arpUi::TitleCenterQuarter/4+(p.textWidth("ARPEGGIATOR",11,true)+1)/2;}
@@ -1259,7 +1261,7 @@ struct Editor::Impl {
   void arpOpenMenu(const arpUi::PanelView&v,arpUi::Target t,int x,int y){
     using K=arpUi::TargetKind;menu::Menu rows;arpMenuTarget=t;arpMenuSlot=v.slot;arpMenuRevision=arpRevision();
     if(t.kind==K::TitleMenu){
-      rows=arpUi::chordTitleMenu(v.values,v.assets.arp.get());
+      rows=arpUi::chordTitleMenu(v.values,v.assets.arp.get(),bool(owner->learnArpChord)&&bool(owner->readAssetsRevision));
       for(auto item:std::array<std::pair<int,const char*>,3>{{{ArpOctOrder,"OCTAVE ORDER"},{ArpRestart,"RESTART"},{ArpVelocity,"VELOCITY"}}})
         rows.push_back(menu::MenuItem::submenu(item.second,arpParameterMenu(item.first,v.values)));
     }else if(t.kind==K::Host){
@@ -1295,6 +1297,11 @@ struct Editor::Impl {
     InvalidateRect(window,nullptr,FALSE);
     const int cmd=result.command;int id;double value;
     auto v=arpView();
+    if(cmd>=arpUi::LearnCommandBase&&cmd<arpUi::LearnCommandBase+arp::UserChords){
+      const int slot=cmd-arpUi::LearnCommandBase;
+      const bool ok=arpRevision()==arpMenuRevision&&owner->learnArpChord&&owner->learnArpChord(slot);
+      arpLearnStatus=ok?"SAVED USER "+std::to_string(slot+1):"LEARN FAILED";arpLearnUntil=GetTickCount64()+2500;InvalidateRect(window,nullptr,FALSE);return;
+    }
     if(arpUi::chordParameterCommand(cmd,id,value)){arpHost(id,value);return;}
     if(cmd>=ArpHostCommand&&cmd<ArpDetailCommand){
       id=ArpState+(cmd-ArpHostCommand)/128;int k=(cmd-ArpHostCommand)%128;
@@ -1748,6 +1755,7 @@ struct Editor::Impl {
       return 0;
     }
     case WM_TIMER:
+      if(self->arpLearnUntil&&GetTickCount64()>=self->arpLearnUntil){self->arpLearnUntil=0;InvalidateRect(w,nullptr,FALSE);}
       {double oldTempo=self->guiTempo,oldRate=self->guiRate;self->updateClock();if(oldTempo!=self->guiTempo||oldRate!=self->guiRate)self->background.clear();}
       if(self->morphPending&&self->drag<0)self->flushMorph();
       if (self->last != self->shown()||self->background.empty()||self->morphKey()!=self->lastMorphKey||(self->owner->morphPage==2&&(self->arpMonitor().pack()&0x3ffffu)!=self->lastArpMonitor))

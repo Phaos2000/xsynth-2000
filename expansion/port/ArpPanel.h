@@ -35,6 +35,7 @@ inline std::string laneText(arp::Lane lane,const arp::Step&s){
 }
 struct PanelView {
   State values{};table::Document assets;arp::MonitorSnapshot monitor;
+  std::string learnStatus;
   arp::Pattern authored;int slot=0,detail=0;bool editing=false,canEdit=false,connected=false;
   PanelView(const State&s,const table::Document&doc,arp::MonitorSnapshot m,bool expanded,int detailLane,bool connected=true)
     :values(s),assets(doc),monitor(m),slot(m.available?m.slot.active:discrete(ArpSlot,s[ArpSlot])),
@@ -56,6 +57,7 @@ struct PanelView {
     return "STOPPED";
   }
   std::string patternHeading()const{
+    if(!learnStatus.empty())return learnStatus;
     if(!monitor.available)return "UNCONFIRMED";
     if(!editablePattern(authored)||!connected)return "READ ONLY";
     if(monitor.slot.reason==arp::SlotReason::UnsupportedRate)return "RATE REFUSED";

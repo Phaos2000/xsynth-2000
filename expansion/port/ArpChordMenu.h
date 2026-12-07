@@ -1,6 +1,6 @@
 // GPL-2.0-or-later. Reversible ARP title menu model using existing host ids.
-// No new ruler row, no direct DSP writes, no host id changes, and no Learn
-// command until the UI-to-processor capture and persistence path exists.
+// No new ruler row, no direct DSP writes, no host id changes. LEARN sends
+// a validated held-note capture to the processor for native ARPS storage.
 #pragma once
 #include "Arp.h"
 #include "ArpUi.h"
@@ -8,6 +8,8 @@
 namespace xs::arpUi {
 using menu::Menu;using menu::MenuItem;
 inline constexpr int ChordCommandBase=5000,ChordCommandStride=128;
+inline constexpr int LearnCommandBase=5900;
+static_assert(LearnCommandBase>=ChordCommandBase+5*ChordCommandStride);
 static_assert(arp::chords::Count+arp::chords::UserSlots<ChordCommandStride);
 inline constexpr int chordCommand(int id,int choice){return ChordCommandBase+(id-ArpChord)*ChordCommandStride+choice;}
 inline bool chordParameterCommand(int command,int&id,double&value){
@@ -31,7 +33,7 @@ template<class S>MenuItem chordField(const char*label,int id,Menu items,const S&
 // primitive. Its icon is always adjacent to the existing centred title;
 // coordinates are logical window coordinates (not device pixels).
 inline menu::Rect chordMenuIcon(int titleRight,int titleCenterY){return menu::iconBox(titleRight,titleCenterY);}
-template<class S>Menu chordTitleMenu(const S&s,const arp::Patch*patch){
+template<class S>Menu chordTitleMenu(const S&s,const arp::Patch*patch,bool allowLearn=false){
   namespace ch=arp::chords;
   const int chord=discrete(ArpChord,s[ArpChord]),mode=discrete(ArpChordMode,s[ArpChordMode]);
   const bool on=chord>0,scale=mode==int(ch::Mode::Scale);
@@ -64,6 +66,8 @@ template<class S>Menu chordTitleMenu(const S&s,const arp::Patch*patch){
       user.push_back(std::move(item));
     }
     choices.push_back(MenuItem::submenu("USER",std::move(user)));
+    if(allowLearn){Menu targets;for(int k=0;k<ch::UserSlots;++k)targets.push_back(MenuItem::action("USER "+std::to_string(k+1),LearnCommandBase+k,patch&&patch->chords[k].count?"Replace":"Empty"));
+      auto learn=MenuItem::submenu("LEARN",std::move(targets));learn.hint="Hold 2-7 keys";choices.push_back(std::move(learn));}
     rows.push_back(chordField("CHORD",ArpChord,std::move(choices),s));
     if(on)notes=chord<=ch::Count?ch::Table[chord-1].n:patch?std::max(1,int(patch->chords[chord-ch::Count-1].count)):1;
   }

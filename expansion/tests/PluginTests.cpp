@@ -609,13 +609,14 @@ int main(int argc, char **argv) {
     { // Unsupported live rates must not momentarily enter the scheduler, and refusal is available off the audio thread.
       MemoryStream prior;check(component->getState(&prior)==kResultOk,"save before unsupported-slot test");
       struct SlotStatusSink : IConnectionPoint {
-        xs::arp::SlotStatus status{};xs::arp::MonitorSnapshot monitor{};bool received=false;
+        xs::arp::SlotStatus status{};xs::arp::MonitorSnapshot monitor{};bool received=false;int64 chord=0,chordGeneration=0;
         tresult PLUGIN_API connect(IConnectionPoint*)override{return kResultOk;}
         tresult PLUGIN_API disconnect(IConnectionPoint*)override{return kResultOk;}
         tresult PLUGIN_API queryInterface(const TUID,void**out)override{*out=nullptr;return kNoInterface;}
         uint32 PLUGIN_API addRef()override{return 1;}uint32 PLUGIN_API release()override{return 1;}
         tresult PLUGIN_API notify(IMessage*m)override{int64 raw=0,live=0;if(!m||!m->getMessageID()||std::strcmp(m->getMessageID(),"XsynthArpSlotReply")||m->getAttributes()->getInt("status",raw)!=kResultOk||raw<0||raw>1023||!xs::arp::SlotStatus::valid(uint32_t(raw)))return kResultFalse;
           if(m->getAttributes()->getInt("monitor",live)!=kResultOk||live<0||live>0xffffffffLL||!xs::arp::MonitorSnapshot::valid(uint32_t(live))||(uint32_t(live)&1023u)!=uint32_t(raw))return kResultFalse;
+          if(m->getAttributes()->getInt("chord",chord)!=kResultOk||m->getAttributes()->getInt("chordGeneration",chordGeneration)!=kResultOk||chord<0||chordGeneration<0)return kResultFalse;
           status=xs::arp::SlotStatus::unpack(uint32_t(raw));monitor=xs::arp::MonitorSnapshot::unpack(uint32_t(live));received=true;return kResultOk;}
       } sink;
       check(processorLink->disconnect(controllerLink)==kResultOk&&processorLink->connect(&sink)==kResultOk,"connect status reply sink");
@@ -639,6 +640,32 @@ int main(int argc, char **argv) {
         MemoryStream saved;check(component->getState(&saved)==kResultOk,"save custom rate document");xs::State actual;xs::table::Document assets;
         check(xs::decodeDocument(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),actual,assets)&&assets.arp&&actual[xs::ArpSlot]==(mode==0?0.:1./3.)&&actual[xs::ArpRate]==7./11&&xs::arp::state::encode(*assets.arp)==raw,"custom rate was snapped, deleted or persisted as active host rate");
         processor->setProcessing(false);component->setActive(false);query();check(!sink.monitor.available&&!sink.monitor.running&&sink.monitor.step==-1,"stopped processor claimed live playhead");
+      }
+      { // Native LEARN wire and persisted ARPS, including rejected stale captures.
+        namespace ar=xs::arp;namespace ed=xs::arp::edit;
+        auto fixture=xs::defaults();fixture[xs::ArpState]=0.;auto bytes=xs::protect::encodeHost(fixture,{},false);
+        MemoryStream input(bytes.data(),bytes.size());check(component->setState(&input)==kResultOk,"LEARN restore");
+        component->setActive(true);processor->setProcessing(true);
+        auto block=[&](bool keys,bool down){
+          EventList events;if(keys)for(int pitch:{60,64,67}){Event e{};e.type=down?Event::kNoteOnEvent:Event::kNoteOffEvent;
+            if(down){e.noteOn.pitch=pitch;e.noteOn.noteId=pitch;e.noteOn.velocity=1.f;}else{e.noteOff.pitch=pitch;e.noteOff.noteId=pitch;}
+            events.addEvent(e);}
+          ProcessContext clock{};clock.state=ProcessContext::kTempoValid|ProcessContext::kPlaying;clock.tempo=120;clock.sampleRate=44100;
+          ProcessData data{};data.numSamples=127;data.symbolicSampleSize=kSample32;data.processMode=kOffline;data.inputEvents=&events;data.processContext=&clock;
+          check(processor->process(data)==kResultOk,"LEARN render");
+        };
+        block(true,true);query();ar::UserChordMemory chord;check(ar::learn::unpack(uint64_t(sink.chord),chord)&&chord.count==3&&chord.intervals[1]==4&&chord.intervals[2]==7,"native held-note capture");
+        ed::Request r{ed::Kind::LearnedChord,7};r.chord=chord;const auto packet=ed::encode(r);const auto generation=sink.chordGeneration;
+        auto send=[&](int64 gen){HostMessage message;message.setMessageID("XsynthArpEdit");check(message.getAttributes()->setBinary("edit",packet.data(),uint32(packet.size()))==kResultOk&&message.getAttributes()->setInt("chordGeneration",gen)==kResultOk,"LEARN packet");return processorLink->notify(&message);};
+        check(send(generation+1)!=kResultOk&&send(generation)==kResultOk,"LEARN generation guard");
+        MemoryStream pending;check(component->getState(&pending)==kResultOk,"LEARN immediate save");xs::State actual;xs::table::Document saved;
+        check(xs::decodeDocument(reinterpret_cast<const uint8_t*>(pending.getData()),pending.getSize(),actual,saved)&&saved.arp&&saved.arp->chords[7].intervals==chord.intervals&&actual[xs::ArpState]==0.,"LEARN immediate host persistence");
+        block(false,false);query();check(sink.chordGeneration!=generation&&send(generation)!=kResultOk,"old capture accepted after edit");
+        const auto learnedGeneration=sink.chordGeneration;block(true,false);query();check(!sink.chord&&send(learnedGeneration)!=kResultOk,"released notes accepted");
+        processor->setProcessing(false);component->setActive(false);query();check(!sink.chord,"stopped capture remained available");
+        pending.seek(0,IBStream::kIBSeekSet,nullptr);check(component->setState(&pending)==kResultOk,"reopen learned chord");
+        MemoryStream reopened;check(component->getState(&reopened)==kResultOk&&xs::decodeDocument(reinterpret_cast<const uint8_t*>(reopened.getData()),reopened.getSize(),actual,saved)&&saved.arp&&saved.arp->chords[7].intervals==chord.intervals,"learned chord lost reopening");
+        std::cout<<"PASS native ARP LEARN held keys, stale capture rejection and persistent ARPS\n";
       }
       check(processorLink->disconnect(&sink)==kResultOk&&processorLink->connect(controllerLink)==kResultOk,"restore controller status link");
       prior.seek(0,IBStream::kIBSeekSet,nullptr);check(component->setState(&prior)==kResultOk,"restore after custom rate test");
