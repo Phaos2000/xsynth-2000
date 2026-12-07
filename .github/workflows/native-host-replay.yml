@@ -1,0 +1,176 @@
+name: Replay Xsynth native hosts against the qualified package revision
+on:
+  push:
+    branches: [port/native-proof-replay]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  replay:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }} ${{ matrix.arch }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, arch: x86_64}
+          - {os: ubuntu-22.04, arch: i686}
+          - {os: macos-15-intel, arch: x86_64}
+          - {os: macos-15, arch: arm64}
+    env:
+      PACKAGE_RUN: "47945566379"
+      PACKAGE_SHA: e1b5a20f3c7a239458ad31f92962cd3cdc513428
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check source of retained packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN" --jq .head_sha)" = "$PACKAGE_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47945566379
+          github-token: ${{ github.token }}
+          name: xsynth-native-${{ matrix.os }}-${{ matrix.arch }}
+          path: retained
+      - name: Verify and extract exact retained archive
+        id: extract
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p extracted proof
+          test "$(head -1 retained/evidence/revision.txt)" = "$PACKAGE_SHA"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            archive="xsynth-2000-macos-$TARGET_ARCH.zip"
+          else
+            archive="xsynth-2000-linux-$TARGET_ARCH.tar.gz"
+          fi
+          python3 - "$archive" <<'PY'
+          from pathlib import Path
+          import hashlib, sys
+          label = sys.argv[1]
+          records = [line.split("  ", 1) for line in Path("retained/evidence/SHA256SUMS").read_text().splitlines()]
+          expected, = [digest for digest, name in records if name == label]
+          actual = hashlib.sha256((Path("retained")/label).read_bytes()).hexdigest()
+          if actual != expected:
+              sys.exit("retained archive checksum mismatch")
+          print(actual, label)
+          PY
+          if [[ "$RUNNER_OS" == macOS ]]; then ditto -x -k "retained/$archive" extracted
+          else tar -xzf "retained/$archive" -C extracted; fi
+          python3 - "$archive" <<'PY'
+          from pathlib import Path
+          import hashlib, sys
+          root = Path("extracted")
+          count = 0
+          for line in Path("retained/evidence/SHA256SUMS").read_text().splitlines():
+              expected, name = line.split("  ", 1)
+              if name == sys.argv[1]:
+                  continue
+              path = root / name
+              if root.resolve() not in path.resolve().parents or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                  sys.exit("extracted file mismatch: " + name)
+              count += 1
+          if not count:
+              sys.exit("empty package file manifest")
+          print("Verified", count, "extracted files")
+          PY
+          cp retained/evidence/{revision.txt,SHA256SUMS} proof/
+          git rev-parse HEAD > proof/harness-revision.txt
+      - name: Test REAPER playback and project recall
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/xsynth-reaper"
+          logs="$PWD/proof/reaper"
+          mkdir -p "$logs"
+          collect() {
+            if [[ -d "$work" ]]; then
+              find "$work" -maxdepth 1 -type f \( -name '*.log' -o -name '*-module.txt' -o -name 'expected-cutoff.txt' -o -name 'xsynth-native.rpp' -o -name 'reaper-vstplugins*.ini' -o -name 'offline-pcm.json' -o -name 'vststate-before.txt' -o -name 'vststate-after.txt' \) -exec cp {} "$logs/" \;
+            fi
+          }
+          trap collect EXIT
+          prefix=(env)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            debarch=amd64
+            if [[ "$TARGET_ARCH" == i686 ]]; then
+              sudo dpkg --add-architecture i386
+              debarch=i386
+              prefix=(linux32)
+            fi
+            sudo apt-get update
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth "jackd2:$debarch" "libjack-jackd2-0:$debarch" "libgtk-3-0:$debarch" "libasound2:$debarch" "libstdc++6:$debarch" "libgl1:$debarch"
+            file "$(command -v jackd)" | tee "$logs/jack-binary.txt"
+            jackd -r -d dummy -r 48000 -p 512 > "$logs/jackd.log" 2>&1 &
+            prefix+=(xvfb-run -a)
+          else
+            system_profiler SPAudioDataType > "$logs/audio-devices.log"
+          fi
+          preset=$(find extracted/Presets -name '*Bass.vstpreset' -print -quit)
+          test -n "$preset"
+          "${prefix[@]}" python3 -B expansion/tools/run_native_reaper.py download "extracted/Xsynth 2000.vst3" "$preset" "$work" 2>&1 | tee "$logs/host.log"
+      - name: Test registered AU factory states and trace host failures
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.extract.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          host="$RUNNER_TEMP/xsynth_au_replay"
+          logs="$PWD/proof/au"
+          mkdir -p "$logs"
+          xcrun clang++ -std=c++17 -g -O0 -fno-objc-arc -arch "$TARGET_ARCH" expansion/tests/AuPackageHost.mm -framework Cocoa -framework AudioUnit -framework AudioToolbox -framework CoreAudioKit -o "$host"
+          lipo "$host" -verify_arch "$TARGET_ARCH"
+          component="$HOME/Library/Audio/Plug-Ins/Components/Xsynth 2000.component"
+          mkdir -p "$(dirname "$component")"
+          [[ "$GITHUB_ACTIONS" == true && ! -e "$component" && ! -L "$component" ]]
+          ditto "extracted/Xsynth 2000.component" "$component"
+          diff -qr "extracted/Xsynth 2000.component" "$component"
+          codesign --verify --deep --strict "$component"
+          touch "$(dirname "$component")"
+          killall AudioComponentRegistrar || true
+          for try in {1..12}; do
+            auval -a > "$logs/registry.txt" 2>&1 || true
+            if grep -Eq 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/registry.txt"; then break; fi
+            sleep 5
+          done
+          grep -E 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/registry.txt"
+          fail=0
+          auval -v aumu Xs2k Phos > "$logs/auval.log" 2>&1 || fail=1
+          count=0
+          for preset in extracted/Presets/*.aupreset; do
+            test -f "$preset"
+            count=$((count+1))
+            caseDir="$logs/$(basename "$preset")"
+            mkdir -p "$caseDir"
+            for phase in capture recall; do
+              if ! "$host" "$phase" "$component" "$preset" "$caseDir" > "$caseDir/$phase.log" 2>&1; then
+                cat "$caseDir/$phase.log"
+                # lldb's crash hook also works if the failed host raised SIGSEGV.
+                xcrun lldb --batch -o run -k 'thread backtrace all' -- "$host" "$phase" "$component" "$preset" "$caseDir" > "$caseDir/$phase-lldb.log" 2>&1 || true
+                fail=1
+                break
+              fi
+              cat "$caseDir/$phase.log"
+            done
+          done
+          if [[ "$fail" -ne 0 ]]; then
+            sleep 3
+            reports="$HOME/Library/Logs/DiagnosticReports"
+            if [[ -d "$reports" ]]; then
+              find "$reports" -type f \( -name 'xsynth_au_replay*.ips' -o -name 'xsynth_au_replay*.crash' \) -exec cp {} "$logs/" \;
+            fi
+          fi
+          test "$count" -eq 4 && test "$fail" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-host-replay-${{ matrix.os }}-${{ matrix.arch }}
+          path: proof/
+          retention-days: 14
+          if-no-files-found: warn

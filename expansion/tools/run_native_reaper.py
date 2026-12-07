@@ -8,6 +8,7 @@ functioning CoreAudio. Supply 'download' for the first argument to fetch the
 published REAPER 7.86 trial on a disposable runner, or supply a matching executable.
 """
 import argparse
+import base64
 import hashlib
 import json
 import math
@@ -18,6 +19,51 @@ import struct
 import subprocess
 import sys
 import time
+
+
+def document_chunks(state):
+    at = 32
+    chunks = {}
+    count = struct.unpack_from("<I", state, 20)[0]
+    for _ in range(count):
+        tag, size = struct.unpack_from("<4sI", state, at)
+        pos = at + 8
+        if pos + size > len(state):
+            raise ValueError("invalid XSED chunk size")
+        chunks[tag] = state[pos:pos + size]
+        at = (pos + size + 3) & ~3
+    return chunks
+
+
+def preset_component(preset):
+    raw = preset.read_bytes()
+    at = struct.unpack_from("<Q", raw, 40)[0]
+    tag, count = struct.unpack_from("<4sI", raw, at)
+    if tag != b"List":
+        raise ValueError("missing VST3 preset chunk table")
+    for index in range(count):
+        tag, pos, length = struct.unpack_from("<4sQQ", raw, at + 8 + 20 * index)
+        if tag == b"Comp":
+            return raw[pos:pos + length]
+    raise ValueError("missing VST3 preset component")
+
+
+def report_states(root, expected):
+    for label in ("before", "after"):
+        path = root / f"vststate-{label}.txt"
+        if not path.is_file():
+            continue
+        encoded = path.read_text().strip()
+        blob = base64.b64decode(encoded + "===")
+        pos = blob.find(b"XSED\x07\x00\x00\x00")
+        print(f"REAPER state {label}: {len(blob)} bytes SHA256 {hashlib.sha256(blob).hexdigest()} XSED at {pos}")
+        if pos >= 0:
+            try:
+                actual = document_chunks(blob[pos:])
+                for tag in (b"PARM", b"\x80EDT", b"UMAP"):
+                    print(f"  {tag!r} present={tag in actual} exact={tag in actual and actual[tag] == expected[tag]}")
+            except (KeyError, ValueError, struct.error) as error:
+                print(f"  embedded instrument document unavailable: {error}")
 
 
 def digest(path):
@@ -136,8 +182,21 @@ def qualification(args):
         raise ValueError(f"expected one native test binary, found {binaries!r}")
     binary = binaries[0]
     root.mkdir(parents=True, exist_ok=False)
+    chunks = document_chunks(preset_component(preset))
+    cutoff = struct.unpack_from("<d", chunks[b"PARM"], 21 * 8)[0]
     if str(args.reaper) == "download":
         app = fetch_reaper(root, system, binary)
+        if system == "Linux":
+            # Steinberg's application-local factory preset search scope.
+            directory = app.parent / "vst3/presets/Phaos/Xsynth 2000"
+            directory.mkdir(parents=True)
+            (directory / preset.name).write_bytes(preset.read_bytes())
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                # Also exercise discovery in the standard user scope on this clean VM.
+                user_dir = Path.home() / ".vst3/presets/Phaos/Xsynth 2000"
+                user_dir.mkdir(parents=True, exist_ok=True)
+                with (user_dir / preset.name).open("xb") as output:
+                    output.write(preset.read_bytes())
     if not app.is_file():
         raise ValueError(f"Missing REAPER executable {app}")
     print(f"Host {app} {digest(app)}\nCandidate {binary} {digest(binary)}\nPreset {preset} {digest(preset)}", flush=True)
@@ -159,7 +218,7 @@ def qualification(args):
     offline_only = system == "Darwin" and not mac_output_available()
     for phase in ("create", "reopen"):
         arguments = ["-new"] if phase == "create" else [str(project)]
-        env = dict(os.environ, XS_REAPER_ROOT=str(root), XS_REAPER_PHASE=phase, XS_REAPER_PRESET=str(preset),
+        env = dict(os.environ, XS_REAPER_ROOT=str(root), XS_REAPER_PHASE=phase, XS_REAPER_PRESET=str(preset), XS_REAPER_PRESET_CUTOFF=str(cutoff),
                    XS_REAPER_OFFLINE_ONLY="1" if offline_only else "0")
         with (root / (phase + "-process.log")).open("wb") as output:
             process = subprocess.Popen(common + arguments + [str(script)], stdout=output,
@@ -194,6 +253,8 @@ def qualification(args):
                 if not project.is_file() or "Xsynth 2000" not in project.read_text(errors="replace"):
                     raise RuntimeError("REAPER project missing the instrument")
             finally:
+                if phase == "create":
+                    report_states(root, chunks)
                 if process.poll() is None:
                     process.terminate()
                     try:
@@ -202,7 +263,10 @@ def qualification(args):
                         process.kill()
                         process.wait()
     compare_renders(root)
-    print((root / "session.log").read_text(), end="")
+    session = (root / "session.log").read_text()
+    print(session, end="")
+    if "create FACTORY-PRESET loaded=true " not in session:
+        raise RuntimeError("REAPER refused the packaged preset; separate recall results are recorded")
 
 
 if __name__ == "__main__":

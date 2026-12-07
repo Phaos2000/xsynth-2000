@@ -49,7 +49,9 @@ void checkEditor(AudioUnit unit, const fs::path& expected) {
     if (!cls) cls = NSClassFromString(name);
     check(cls && [cls instancesRespondToSelector:@selector(uiViewForAudioUnit:withSize:)], "view factory class");
     id<AUCocoaUIBase> factory = [[(id)[cls alloc] init] autorelease];
+    std::cout << "AU call custom Cocoa factory\n";
     NSView* view = [factory uiViewForAudioUnit:unit withSize:NSMakeSize(600,400)];
+    std::cout << "AU create system generic view\n";
     AUGenericView* generic = [[[AUGenericView alloc] initWithAudioUnit:unit] autorelease];
     check(generic != nil, "generic AU parameter view unavailable");
     std::cout << "registered_component=" << [[url path] fileSystemRepresentation]
@@ -84,7 +86,9 @@ void render(AudioUnit unit, const Run& run) {
 int main(int argc,char** argv) {
     @autoreleasepool {
         try {
+            std::cout << std::unitbuf;
             Run run(argc,argv);
+            std::cout << "AU open AppKit session\n";
             [NSApplication sharedApplication];
             AudioComponentDescription desc{};
             desc.componentType = kAudioUnitType_MusicDevice;
@@ -93,6 +97,7 @@ int main(int argc,char** argv) {
             auto component = AudioComponentFindNext(nullptr,&desc);
             check(component && !AudioComponentFindNext(component,&desc), "expected one registered Xsynth 2000 AU");
             AudioUnit unit = nullptr;
+            std::cout << "AU instantiate component\n";
             ok(AudioComponentInstanceNew(component,&unit),"instantiate AU");
             AudioStreamBasicDescription stream{};
             stream.mSampleRate = Rate;
@@ -105,7 +110,9 @@ int main(int argc,char** argv) {
             ok(AudioUnitSetProperty(unit,kAudioUnitProperty_StreamFormat,kAudioUnitScope_Output,0,&stream,sizeof(stream)), "format");
             UInt32 maxFrames = Block;
             ok(AudioUnitSetProperty(unit,kAudioUnitProperty_MaximumFramesPerSlice,kAudioUnitScope_Global,0,&maxFrames,sizeof(maxFrames)), "maximum frames");
+            std::cout << "AU initialize stream\n";
             ok(AudioUnitInitialize(unit),"initialize");
+            std::cout << "AU read initial class info\n";
             auto original = getClassInfo(unit);
             auto before = getBytes([original objectForKey:@"Processor State"]);
             auto document = run.evidence/"au-project.plist";
@@ -119,6 +126,7 @@ int main(int argc,char** argv) {
                     [initialDict setObject:asData(initial) forKey:@"Processor State"];
                     CFPropertyListRef initialValue = (CFDictionaryRef)initialDict;
                     ok(AudioUnitSetProperty(unit,kAudioUnitProperty_ClassInfo,kAudioUnitScope_Global,0,&initialValue,sizeof(initialValue)), "initial protection state");
+                    std::cout << "AU load preset with PROTECT=" << int(value) << '\n';
                     restore(unit,preset,false);
                     auto actual = getBytes([getClassInfo(unit) objectForKey:@"Processor State"]);
                     check(actual != initial && actual[protectionOffset(actual)] == value, "factory preset sound or protection");
@@ -140,8 +148,11 @@ int main(int argc,char** argv) {
             ok(AudioUnitGetPropertyInfo(unit,kAudioUnitProperty_ParameterList,kAudioUnitScope_Global,0,&size,nullptr), "parameter list");
             check(size > 0 && size % sizeof(AudioUnitParameterID) == 0, "empty parameter list");
             std::cout << "host_parameters=" << size/sizeof(AudioUnitParameterID) << '\n';
-            @autoreleasepool { checkEditor(unit,run.bundle); }
+            std::cout << "AU render stereo\n";
             render(unit,run);
+            std::cout << "AU instantiate editor\n";
+            @autoreleasepool { checkEditor(unit,run.bundle); }
+            std::cout << "AU dispose\n";
             ok(AudioUnitUninitialize(unit),"uninitialize");
             ok(AudioComponentInstanceDispose(unit),"dispose");
             return 0;
