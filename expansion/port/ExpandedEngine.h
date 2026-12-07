@@ -1425,7 +1425,14 @@ public:
   // sensitivity exactly as the matrix EG sources are. Shared unison groups read
   // their leader voice. Read-only; called every 16 samples only for EG sources.
   float morphEnvelope(int k) const {
-    k=std::clamp(k,0,1);const Voice*newest=nullptr;
+    k=std::clamp(k,0,1);
+    // A pending switch still has the previous legacy sample until the
+    // first expanded render transfers the sounding note into the voice pool.
+    if(!expandedLive){
+      const auto legacy=continuity();
+      return legacy.active?legacy.env[k]:0.f;
+    }
+    const Voice*newest=nullptr;
     for(int i=0;i<renderEnd();++i){const auto&v=pool[i];if(v.active&&!v.retiring&&(!newest||v.age>newest->age))newest=&v;}
     if(!newest)return 0;
     const auto&note=newest->group>=0&&groups[newest->group].noteShared?pool[newest->group*groupSize]:*newest;

@@ -611,6 +611,10 @@ int main(int argc, char **argv) {
         MemoryStream initial(bytes.data(),bytes.size());
         check(component->setState(&initial)==kResultOk&&component->setActive(true)==kResultOk
           &&processor->setProcessing(true)==kResultOk,"restore and activate ARP matrix fixture");
+        // Consume the full preset before editor messages so the next callback applies the live matrix edit.
+        ProcessData flush{};
+        flush.processMode=kOffline;flush.symbolicSampleSize=kSample32;
+        check(processor->process(flush)==kResultOk,"commit ARP fixture state before editing live routes");
         if(viaMessage)for(int k=0;k<3;++k){
           HostMessage message;message.setMessageID("XsynthMatrixTarget");
           check(message.getAttributes()->setInt("slot",slots[k])==kResultOk

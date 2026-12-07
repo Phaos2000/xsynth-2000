@@ -178,7 +178,11 @@ int main() {
       std::ifstream in(std::string(XS_SOURCE_DIR) + "/assets/FactoryPresets.xsfb", std::ios::binary);
       std::vector<uint8_t> bank((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
       auto slices = parseBank(bank.data(), bank.size()); int ok = 0;
-      for (auto &sl : slices) { State back; table::Document assets; Meta m; if (decodeDocument(sl.data, sl.size, back, assets) && getMeta(assets, m) && !m.name.empty()) ++ok; }
+      for (const auto &sl : slices) {
+        State back; table::Document assets; Meta m;
+        check(sl.size >= 32 && le32(sl.data + 16) == xs::Count, "embedded factory preset uses the current parameter schema");
+        if (decodeDocument(sl.data, sl.size, back, assets) && getMeta(assets, m) && !m.name.empty()) ++ok;
+      }
       check(!slices.empty() && ok == int(slices.size()), "every factory bank preset decodes with metadata");
       auto legacy = legacyEntries(factory::Presets); bool all = !legacy.empty();
       for (auto &e : legacy) all = all && isLegacy(e) && e.factoryIndex >= 0 && e.factoryIndex < factory::Count && std::string(factory::Presets[e.factoryIndex].name).rfind("----", 0) != 0;

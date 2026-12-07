@@ -208,6 +208,43 @@ int main() {
       rt.install(morph::Set{}, pub.data(), *e); check(e->state[21] == p[21] && !rt.isActive(), "uninstall restores A");
     }
 
+    // Both XY envelope sources must follow the renderer that produced the previous sample.
+    {
+      auto p = defaults();
+      p[MorphSnapshots] = 1; p[MorphGlide] = 0;
+      p[MorphSource] = morph::Eg1 / double(MorphHostSourceCount - 1);
+      p[MorphYSource] = morph::Eg2 / double(MorphHostSourceCount - 1);
+      p[15] = .25; p[18] = .5; // Slower EG2 attack and release.
+      auto e = std::make_unique<Engine>(); init(*e, p, 44100);
+      morph::Set m; m.overlays[0].put(21, .25);
+      morph::Runtime rt; rt.setSampleRate(44100); rt.install(m, p.data(), *e);
+      auto tick = [&] {
+        morph::Inputs in; in.eg[0] = e->morphEnvelope(0); in.eg[1] = e->morphEnvelope(1);
+        rt.tick(*e, in);
+      };
+      auto renderTick = [&] { for(int i = 0; i < morph::TickSamples; ++i) e->next(); tick(); };
+      auto remaining = [&](int id) { return std::pow(1 - physical(id, p[id]), morph::TickSamples); };
+      tick();
+      check(e->usingLegacy() && rt.wantsEnvelope() && rt.position() == 0 && rt.positionY() == 0, "silent legacy XY source");
+      e->note(60, true, .5f); renderTick();
+      const double attack1 = rt.position(), attack2 = rt.positionY();
+      check(std::abs(attack1 - (1 - remaining(9))) < 1e-6 && std::abs(attack2 - (1 - remaining(15))) < 1e-6,
+            "legacy XY did not follow the two sounding attack envelopes");
+      e->note(60, false); renderTick();
+      check(std::abs(rt.position() - attack1 * remaining(12)) < 1e-6 &&
+            std::abs(rt.positionY() - attack2 * remaining(18)) < 1e-6, "legacy XY did not follow release");
+      for(int i = 0; i < 20; ++i) renderTick();
+      check(e->usingLegacy() && rt.position() == 0 && rt.positionY() == 0, "inactive legacy EG2 leaked into MORPH");
+      e->note(60, true, .5f); renderTick();
+      const float before = e->morphEnvelope(0);
+      e->set(Velocity1, 1);
+      check(before > .8f && e->morphEnvelope(0) == before, "pending expanded handoff lost the last legacy envelope");
+      e->next();
+      const float after = e->morphEnvelope(0);
+      check(!e->usingLegacy() && after > .45f * before && after < .55f * before,
+            "expanded EG1 did not take over with the note's velocity sensitivity");
+    }
+
     // ---- audition (EDIT/HOLD): exact snapshot values even with a curve and glide
     {
       auto p = patch(); auto e = std::make_unique<Engine>(); init(*e, p, 48000);
