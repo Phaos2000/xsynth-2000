@@ -109,6 +109,43 @@ static void tailHostDiagnostic(IComponent* component, IAudioProcessor* processor
       <<" stopLast="<<stopped.last<<" panicLast="<<killed.last<<'\n';
     check(processor->setProcessing(false)==kResultOk&&component->setActive(false)==kResultOk,"tail deactivate");
   }
+  { // The host caches the tail while ARP is off. A later latch can produce
+    // genuine silent buffers between notes; those buffers are not end-of-tail.
+    auto state=xs::defaults();state[xs::ArpState]=0.;state[xs::ArpRate]=0.;
+    state[xs::ArpRestart]=0.;state[xs::ArpSlot]=0.;state[xs::ArpGate]=.1;
+    state[12]=0.;state[23]=.25;state[27]=1.;
+    xs::table::Document doc;auto patch=std::make_shared<xs::arp::Patch>();
+    patch->slots[0].length=2;
+    for(auto&step:patch->slots[0].steps)step.on=false;
+    patch->slots[0].steps[0].on=true;doc.arp=patch;
+    auto bytes=xs::protect::encodeHost(state,doc,false);MemoryStream input(bytes.data(),bytes.size());
+    check(component->setState(&input)==kResultOk,"sparse latch restore");
+    const auto cached=processor->getTailSamples();check(cached==kInfiniteTail,"pre-automation tail");
+    check(component->setActive(true)==kResultOk&&processor->setProcessing(true)==kResultOk,"sparse latch activate");
+    float l[block]{},r[block]{};float* channels[]={l,r};
+    AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
+    ProcessContext clock{};clock.sampleRate=sampleRate;clock.tempo=120.;
+    clock.state=ProcessContext::kPlaying|ProcessContext::kTempoValid|ProcessContext::kProjectTimeMusicValid;
+    ProcessData data{};data.processMode=kOffline;data.symbolicSampleSize=kSample32;data.numSamples=block;
+    data.numOutputs=1;data.outputs=&bus;data.processContext=&clock;
+    ParameterChanges latch;int32 index=0;latch.addParameterData(xs::hostId(xs::ArpState),index)->addPoint(0,1.,index);
+    EventList on,off;Event e{};e.type=Event::kNoteOnEvent;e.noteOn.pitch=60;e.noteOn.noteId=12;e.noteOn.velocity=.8f;on.addEvent(e);
+    Event o{};o.type=Event::kNoteOffEvent;o.noteOff.pitch=60;o.noteOff.noteId=12;off.addEvent(o);
+    bool heard=false,resumed=false;int gap=0,longest=0;
+    for(int b=0;b<int(std::ceil(5.*sampleRate/block));++b){
+      clock.projectTimeSamples=int64_t(b)*block;clock.projectTimeMusic=double(clock.projectTimeSamples)*2./sampleRate;
+      data.inputEvents=b==0?&on:b==4?&off:nullptr;data.inputParameterChanges=b==0?&latch:nullptr;
+      check(processor->process(data)==kResultOk,"sparse latch callback");
+      bool silent=true;for(int i=0;i<block;++i){check(std::isfinite(l[i])&&std::isfinite(r[i]),"sparse latch nonfinite");silent&=l[i]==0.f&&r[i]==0.f;}
+      check((bus.silenceFlags&3u)==(silent?3u:0u),"sparse latch silence flags");
+      if(heard&&silent){++gap;longest=std::max(longest,gap);}
+      if(!silent){if(gap>=4)resumed=true;heard=true;gap=0;}
+      check(processor->getTailSamples()==cached,"tail changed after automation");
+    }
+    check(heard&&resumed&&longest>=4,"sparse latch did not resume from genuine silence");
+    std::cout<<"TAIL sparse-latch longestSilentBlocks="<<longest<<" resumed="<<resumed<<'\n';
+    check(processor->setProcessing(false)==kResultOk&&component->setActive(false)==kResultOk,"sparse latch deactivate");
+  }
   prior.seek(0,IBStream::kIBSeekSet,nullptr);
   check(component->setState(&prior)==kResultOk,"restore after tail diagnostic");
 }
