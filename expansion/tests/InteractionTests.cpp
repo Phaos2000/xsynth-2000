@@ -292,6 +292,23 @@ int main(int argc, char **argv) {
       }
     }
 
+    // Native ARP target source menu: unsafe generated-voice/ARP feedback sources
+    // remain visible but disabled, and an injected disabled result cannot write.
+    pointerScale=1;editor.resize(xs::NativeWidth,xs::NativeHeight);
+    for(int slot=0;slot<MatrixSlots;++slot){
+      state=defaults();document.matrixTargets.fill(0);document.matrixTargets[slot]=ArpGateDestination;
+      auto c=matrixControls()[slot*3];expectedArpSourceMenu=true;
+      expectedSourcePosition=sourceMenu::position(0);auto before=state;
+      for(int source:{2,3,4,5,9,14,15}){
+        popupChoice=sourceMenu::position(source)+1;
+        click(w,c.x+c.w/2,c.y+56);pump();
+        check(state==before,"disabled ARP target source changed a route");
+      }
+      popupChoice=sourceMenu::position(6)+1;click(w,c.x+c.w/2,c.y+56);pump();
+      check(effectiveSource(state,slot)==6,"allowed global ARP source was not selected");
+      expectedArpSourceMenu=false;expectedSourcePosition=-1;popupChoice=-999;
+    }
+    document.matrixTargets.fill(0);
     int clearChecks=0;
     for(int percent:{100,125,150,200}){double scale=percent/100.;editor.resize(xs::NativeWidth*percent/100,568*percent/100);
       for(int slot=0;slot<12;++slot)for(int source=0;source<SourceCount;++source){
@@ -307,7 +324,7 @@ int main(int argc, char **argv) {
     std::cout<<"PASS "<<clearChecks<<" destination Off clears/cancel/labels across12 routes,16 sources,4 scales; target/amount/state encoding preserved\n";
     pointerScale=1;editor.resize(xs::NativeWidth,568);
     int preservedModifierOffChecks=0;
-    for(int slot=0;slot<MatrixSlots;++slot)for(int target=LfoModifierDestinationFirst;target<DestinationCount;++target){state=defaults();document.matrixTargets[slot]=uint8_t(target);state[matrixId(slot)]=.1;state[matrixId(slot,2)]=.91;auto before=state;auto c=matrixControls()[slot*3+1];expectedDestinationOff=false;expectedDestination=target;popupChoice=destinationMenu::OffCommand;click(w,c.x+c.w/2,c.y+48+8);pump();popupChoice=-999;expectedDestination=-1;if(!(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target))std::cerr<<"preserve-off slot="<<slot<<" target="<<target<<" source="<<effectiveSource(state,slot)<<" amount="<<state[matrixId(slot,2)]<<" saved="<<int(document.matrixTargets[slot])<<" shown="<<displayedDestination(slot)<<"\\n";check(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target,"Destination Off erased a new modifier target or amount");++preservedModifierOffChecks;}
+    for(int slot=0;slot<MatrixSlots;++slot)for(int target=LfoModifierDestinationFirst;target<RouteDestinationCount;++target)if(documentMatrixTarget(target)){state=defaults();document.matrixTargets[slot]=uint8_t(target);state[matrixId(slot)]=.1;state[matrixId(slot,2)]=.91;auto before=state;auto c=matrixControls()[slot*3+1];expectedDestinationOff=false;expectedDestination=target;popupChoice=destinationMenu::OffCommand;click(w,c.x+c.w/2,c.y+48+8);pump();popupChoice=-999;expectedDestination=-1;if(!(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target))std::cerr<<"preserve-off slot="<<slot<<" target="<<target<<" source="<<effectiveSource(state,slot)<<" amount="<<state[matrixId(slot,2)]<<" saved="<<int(document.matrixTargets[slot])<<" shown="<<displayedDestination(slot)<<"\\n";check(state[matrixId(slot)]==0&&state[matrixId(slot,2)]==before[matrixId(slot,2)]&&document.matrixTargets[slot]==target&&displayedDestination(slot)==target,"Destination Off erased a new modifier target or amount");++preservedModifierOffChecks;}
     std::cout<<"PASS "<<preservedModifierOffChecks<<" destination Off operations preserve all 16 modifier targets across all 12 routes\n";
     check(sourceMenuChecks==12*SourceCount*4,"Not all source choices/slots/scales inspected");
     check(lfoShapeMenuChecks==4*8*4*4,"Not all LFO shapes/tabs/scales inspected");
@@ -342,7 +359,7 @@ int main(int argc, char **argv) {
     }
     std::cout<<"PASS "<<directionChecks<<" ordinary-selector/destination direction, clamp, border, zero-delta and menu coherence checks\n";
     check(destinationMenuChecks>0,"Grouped native destination menus were not inspected");
-    std::cout<<"PASS "<<destinationMenuChecks<<" grouped native destination menus;60 visible leaves and stable historical aliases\n";
+    std::cout<<"PASS "<<destinationMenuChecks<<" grouped native destination menus; all visible leaves and stable historical aliases\n";
     const auto romOrder=romMenu::order(table::factoryBank());
     check(romOrder.size()==69,"Review changed factory menu inventory");
     const int expectedRomOrder[]={0,1,7,36,37,45,46,47,48,2,38,39,3,15,26,4,5,49,50,51,6,40,41,42,43,44,

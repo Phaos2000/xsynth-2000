@@ -50,7 +50,7 @@ public:
     return true;
   }
   bool restoreMatrixTarget(int slot,int destination){
-    if(slot<0||slot>=MatrixSlots||(destination!=0&&(destination<LfoModifierDestinationFirst||destination>=DestinationCount)))return false;
+    if(slot<0||slot>=MatrixSlots||!validDocumentMatrixTarget(destination))return false;
     std::lock_guard<std::mutex>lock(uiOnly);
     auto doc=slots[latestSlot].assets;doc.matrixTargets[slot]=uint8_t(destination);
     return restorePartial(std::move(doc),{});

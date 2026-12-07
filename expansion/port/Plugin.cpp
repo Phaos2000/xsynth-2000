@@ -11,6 +11,7 @@
 #include "Arp.h"
 #include "ArpScheduler.h"
 #include "ArpSlotHost.h"
+#include "ArpMatrixModulation.h"
 #include "NewInstanceDefaults.h"
 #include "OutputProtect.h"
 #include "ProtectState.h"
@@ -90,14 +91,18 @@ class Processor : public AudioEffect {
   unsigned slotExplicitWrites=0;
   xs::arp::SustainRouter sustainRouter;
   void arpReset(){invalidateArpMonitor();arpLearnCapture.publish(0,{});learnRevision=learnGeneration=uint64_t(-1);arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;slotTransition.reset();sustainRouter.reset();engine.setArpMods(0,0);}
+  xs::arp::matrix::Values arpMatrixValues;
   void arpSettings(){
     using namespace xs; const auto &s=engine.state; auto &a=arp.settings;
-    a.state=arp::State(discrete(ArpState,s[ArpState]));a.order=arp::Order(discrete(ArpOrder,s[ArpOrder]));
+    a.state=arp::State(discrete(ArpState,s[ArpState]));
+    arpMatrixValues={};
+    if(a.state!=arp::State::Off&&engine.arpMatrixSlots())arpMatrixValues=arp::matrix::evaluate(s,engine.arpMatrixTargets(),engine.arpMatrixSlots(),[&](int l){return engine.morphLfo(l);});
+    a.order=arp::Order(discrete(ArpOrder,s[ArpOrder]));
     a.stepBeats=ArpRateBeats[discrete(ArpRate,s[ArpRate])];a.octaves=1+discrete(ArpOctaves,s[ArpOctaves]);
-    a.octOrder=arp::OctOrder(discrete(ArpOctOrder,s[ArpOctOrder]));a.gate=arpGate(s[ArpGate]);a.swing=arpSwing(s[ArpSwing]);
-    a.chance=s[ArpChance];a.velocity=arp::VelSource(discrete(ArpVelocity,s[ArpVelocity]));a.restart=arp::Restart(discrete(ArpRestart,s[ArpRestart]));
+    a.octOrder=arp::OctOrder(discrete(ArpOctOrder,s[ArpOctOrder]));a.gate=arpGate(arpMatrixValues.effective(ArpGate,s[ArpGate]));a.swing=arpSwing(s[ArpSwing]);
+    a.chance=arpMatrixValues.effective(ArpChance,s[ArpChance]);a.velocity=arp::VelSource(discrete(ArpVelocity,s[ArpVelocity]));a.restart=arp::Restart(discrete(ArpRestart,s[ArpRestart]));
     a.fill=s[ArpFill]>=.5;a.transpose=discrete(ArpTranspose,s[ArpTranspose])-24;a.scaleRoot=discrete(ArpScaleRoot,s[ArpScaleRoot]);
-    a.scale=arp::Scale(discrete(ArpScale,s[ArpScale]));a.degrees=s[ArpNoteMode]>=.5;a.accent=s[ArpAccent];
+    a.scale=arp::Scale(discrete(ArpScale,s[ArpScale]));a.degrees=s[ArpNoteMode]>=.5;a.accent=arpMatrixValues.effective(ArpAccent,s[ArpAccent]);
     a.chord=discrete(ArpChord,s[ArpChord])-1;a.chordMode=arp::chords::Mode(discrete(ArpChordMode,s[ArpChordMode]));a.chordShape=discrete(ArpChordShape,s[ArpChordShape]);
     a.chordVoice=arp::chords::Voicing(discrete(ArpChordVoice,s[ArpChordVoice]));a.chordInv=discrete(ArpChordInv,s[ArpChordInv]);
   }
@@ -106,7 +111,7 @@ class Processor : public AudioEffect {
     self.slotTransition.prepare(offset,slot,play,offset==0?self.slotExplicitWrites:0,before,after,[&](int id,double value){
       // ARP may precompute future samples. MORPH position is constant across
       // each chunk; preview the effective value without changing live state.
-      return self.morph.previewBaseWrite(id,value);
+      return self.arpMatrixValues.effective(id,self.morph.previewBaseWrite(id,value));
     });
   }
   std::atomic<bool> protectEnabled{true}; // New instances ON; old host states without metadata restore OFF.
@@ -231,6 +236,7 @@ public:
     }
     if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),"XsynthMatrixTarget")){
       int64 slot=0,target=0;if(message->getAttributes()->getInt("slot",slot)!=kResultOk||message->getAttributes()->getInt("target",target)!=kResultOk)return kInvalidArgument;
+      if(slot<0||slot>=xs::MatrixSlots||target<0||target>=xs::RouteDestinationCount)return kInvalidArgument;
       return states.restoreMatrixTarget(int(slot),int(target))?kResultOk:kResultFalse;
     }
     return AudioEffect::notify(message);
@@ -395,6 +401,7 @@ public:
       if(active)apply(i);else slotExplicitWrites=0;
       if(i==arpChunkEnd){
         int n=xs::arp::chunkSamples(lanes.data(),active,i,data.numSamples-i);
+        n=xs::arp::matrix::limitedChunk(n,engine.state,engine.arpMatrixSlots(),lanes.data(),active,i);
         if(morph.isActive())n=std::min(n,i%xs::morph::TickSamples==0?1:xs::morph::TickSamples-i%xs::morph::TickSamples+1);
         runArp(i,n);
       }
@@ -682,7 +689,7 @@ public:
     }catch(...){return false;}
   }
   bool setMatrixDestination(int slot,int destination){
-    if(slot<0||slot>=xs::MatrixSlots||(destination!=0&&(destination<xs::LfoModifierDestinationFirst||destination>=xs::DestinationCount)))return false;
+    if(slot<0||slot>=xs::MatrixSlots||!xs::validDocumentMatrixTarget(destination))return false;
     auto*message=allocateMessage();if(!message)return false;message->setMessageID("XsynthMatrixTarget");message->getAttributes()->setInt("slot",slot);message->getAttributes()->setInt("target",destination);bool delivered=sendMessage(message)==kResultOk;message->release();if(!delivered)return false;
     {std::lock_guard<std::mutex>lock(assetsOnly);assets.matrixTargets[slot]=uint8_t(destination);++assetsRevision;}
     setDirty(true);return true;

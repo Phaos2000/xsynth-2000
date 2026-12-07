@@ -37,12 +37,24 @@ constexpr int LegacySourceCount=11, SourceCount=16, MatrixSlots=12, LegacyDestin
 // per slot through the document matrix targets.
 // Matrix-only targets after the per-voice destinations: LFO2..4 Rate/Phase/Polarity.
 // They are global (not per voice), so the per-voice arrays stay DestinationCount wide.
-constexpr int RouteDestinationCount=DestinationCount+9;
+constexpr int LfoGlobalDestinationEnd=DestinationCount+9;
+// ARP destinations are global scheduling controls, not voice-array indices.
+// The existing 64-bit destination masks, host selectors and all old IDs stay fixed.
+enum GlobalArpDestination : int {ArpGateDestination=LfoGlobalDestinationEnd,
+ ArpChanceDestination, ArpAccentDestination, RouteDestinationCount};
+constexpr int ArpDestinationFirst=ArpGateDestination;
+constexpr bool arpDestination(int d){return d>=ArpDestinationFirst&&d<RouteDestinationCount;}
+constexpr bool lfoGlobalDestination(int d){return d>=DestinationCount&&d<LfoGlobalDestinationEnd;}
+constexpr bool documentMatrixTarget(int d){return (d>=LfoModifierDestinationFirst&&d<DestinationCount)||arpDestination(d);}
+constexpr bool validDocumentMatrixTarget(int d){return d==0||documentMatrixTarget(d);}
+constexpr bool arpMatrixSourceAllowed(int s){return s==0||s==1||(s>=6&&s<=8)||(s>=10&&s<=13);}
+static_assert(DestinationCount==64&&ArpDestinationFirst==73&&RouteDestinationCount==76);
+
 inline constexpr const char *Sources[]={"OFF","LFO 1","EG1","EG2","Velocity","Key","Mod Wheel","Pressure","Pitch Bend","Note Random","Constant","LFO 2","LFO 3","LFO 4","Arp Mod A","Arp Mod B"};
 inline constexpr const char *Destinations[]={"VCO1 Pitch","VCO1 Shape / Position","VCO1 Level","VCO2 Pitch","VCO2 Shape / Position","VCO2 Level","XMOD Depth","Mixer Balance","VCF Cutoff","VCF Resonance","LFO1 Rate (global)","LFO Depth (Legacy Both)","EG1 Attack","EG1 Decay","EG1 Release","EG2 Attack","EG2 Decay","EG2 Release",
  "VCO1 Wave","VCO2 Wave","XMOD Mode","XMOD Direction","Mixer Mode","VCF Type","VCF Slope","VCF Keytrack","LFO1 Phase (global)","LFO1 Polarity (global)","LFO Pitch Depth","LFO Filter Depth","EG1 Pitch Depth","EG1 Filter Depth","EG1 Velocity","EG1 Curve","EG2 Pitch Depth","EG2 Filter Depth","EG2 Velocity","EG2 Curve","EG2 Loop","Glide Time","Master Tune","Unison Detune","VCO1 Shape / Position","VCO2 Shape / Position","VCF B Cutoff","VCF B Resonance","EG1 Sustain","EG2 Sustain",
  "LFO 1 Delay","LFO 1 Fade In","LFO 1 Skew","LFO 1 Start Phase","LFO 2 Delay","LFO 2 Fade In","LFO 2 Skew","LFO 2 Start Phase","LFO 3 Delay","LFO 3 Fade In","LFO 3 Skew","LFO 3 Start Phase","LFO 4 Delay","LFO 4 Fade In","LFO 4 Skew","LFO 4 Start Phase",
- "LFO2 Rate","LFO2 Phase","LFO2 Polarity","LFO3 Rate","LFO3 Phase","LFO3 Polarity","LFO4 Rate","LFO4 Phase","LFO4 Polarity"};
+ "LFO2 Rate","LFO2 Phase","LFO2 Polarity","LFO3 Rate","LFO3 Phase","LFO3 Polarity","LFO4 Rate","LFO4 Phase","LFO4 Polarity", "ARP Gate","ARP Chance","ARP Accent"};
 inline constexpr int DestinationParams[]={0,1,-1,2,3,-1,XDepth,7,21,22,4,5,9,10,12,15,16,18,
  24,25,XMode,XDirection,MixerMode,FilterType,28,Keytrack,LfoPhase,LfoPolarity,5,6,13,14,Velocity1,Curve1,19,20,Velocity2,Curve2,Loop2,8,MasterTune,Detune,OscSourceFirst+3,OscSourceFirst+9,VcfBCutoff,VcfBResonance,11,17};
 // Stable saved identities1/4 and historical aliases42/43 share one visible
@@ -108,7 +120,7 @@ constexpr int lfoField(int id){for(int f=0;f<9;++f)if(LfoBaseIds[f]==id)return f
 constexpr int lfoBase(int id){return id>=ExtraLfoFirst&&id<NewMatrixFirst?LfoBaseIds[(id-ExtraLfoFirst)%9]:id;}
 constexpr int matrixId(int slot,int field=0){return (slot<6?MatrixFirst+slot*3:NewMatrixFirst+(slot-6)*3)+field;}
 constexpr int matrixSlot(int id){return id>=MatrixFirst&&id<PreviousCount?(id-MatrixFirst)/3:id>=NewMatrixFirst&&id<NewDestinationFirst?6+(id-NewMatrixFirst)/3:-1;}
-constexpr int effectiveRouteDestination(int historical,int extended){return extended>=LfoModifierDestinationFirst&&extended<DestinationCount?extended:historical;}
+constexpr int effectiveRouteDestination(int historical,int extended){return documentMatrixTarget(extended)?extended:historical;}
 constexpr int lfoModifierParameter(int destination){return destination>=LfoModifierDestinationFirst&&destination<DestinationCount?lfoFeature((destination-LfoModifierDestinationFirst)/4,(destination-LfoModifierDestinationFirst)%4):-1;}
 constexpr bool matrixSource(int id){int slot=matrixSlot(id);return slot>=0&&id==matrixId(slot);}
 constexpr bool matrixDestination(int id){int slot=matrixSlot(id);return slot>=0&&id==matrixId(slot,1);}
@@ -116,9 +128,9 @@ template<class S> inline int effectiveSource(const S&s,int slot){int arp=int(std
 template<class S> inline int baseRouteDestination(const S&s,int slot){int sustain=int(std::round(s[SustainRouteFirst+slot]*2));if(sustain)return 45+sustain;int secondary=int(std::round(s[BFilterRouteFirst+slot]*2));if(secondary)return 43+secondary;int position=int(std::round(s[PositionRouteFirst+slot]*2));return position?41+position:slot<6?effectiveDestination(s,slot):int(std::round(s[matrixId(slot,1)]*41));}
 // LFO targets: a Rate/Phase/Polarity route may point at LFO2..4 instead of the global LFO1.
 template<class S> inline int routeDestination(const S&s,int slot){int d=baseRouteDestination(s,slot);if(d!=10&&d!=26&&d!=27)return d;int lfo=int(std::round(std::clamp(double(s[LfoTargetFirst+slot]),0.,1.)*3));return lfo?DestinationCount+(lfo-1)*3+(d==10?0:d==26?1:2):d;}
-constexpr int lfoTargetBase(int destination){constexpr int base[]={10,26,27};return destination>=DestinationCount?base[(destination-DestinationCount)%3]:destination;}
-constexpr int lfoTargetIndex(int destination){return destination>=DestinationCount?(destination-DestinationCount)/3+1:0;}
-constexpr int routeTargetParam(int destination){constexpr int field[]={0,5,6};return lfoParam(lfoTargetIndex(destination),field[(destination-DestinationCount)%3]);}
+constexpr int lfoTargetBase(int destination){constexpr int base[]={10,26,27};return lfoGlobalDestination(destination)?base[(destination-DestinationCount)%3]:destination;}
+constexpr int lfoTargetIndex(int destination){return lfoGlobalDestination(destination)?(destination-DestinationCount)/3+1:0;}
+constexpr int routeTargetParam(int destination){constexpr int field[]={0,5,6};return lfoGlobalDestination(destination)?lfoParam(lfoTargetIndex(destination),field[(destination-DestinationCount)%3]):-1;}
 constexpr bool sourceExtension(int id){return id>=SourceExtensionFirst&&id<PreWavetableCount;}
 constexpr bool arpSourceExtension(int id){return id>=ArpSourceFirst&&id<ArpFirst;}
 constexpr int MorphHostSourceCount=14, MorphUiSourceCount=16;

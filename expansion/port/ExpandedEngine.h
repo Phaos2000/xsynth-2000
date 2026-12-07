@@ -157,6 +157,8 @@ class Engine : public LegacyEngine {
   int routeCount=0;
   uint64_t routeDestinations=0;
   std::array<uint8_t,MatrixSlots> matrixTargets{};
+  unsigned arpMatrixMask=0;
+  void refreshArpMatrixMask(){arpMatrixMask=0;for(int i=0;i<MatrixSlots;++i)if(arpDestination(matrixTargets[i]))arpMatrixMask|=1u<<i;}
   bool routesDirty=true, lfoRateRouted=false,lfoFeedbackMayExist=true;
   static constexpr uint64_t LfoFeedbackMask=(uint64_t(1)<<10)|(uint64_t(1)<<26)|(uint64_t(1)<<27);
   static constexpr uint64_t LfoModifierMask=(DestinationCount>=64?~uint64_t(0):((uint64_t(1)<<(DestinationCount&63))-1))^((uint64_t(1)<<LfoModifierDestinationFirst)-1);
@@ -418,7 +420,8 @@ class Engine : public LegacyEngine {
         float amount=float(state[id+2]*2-1);
         if(source && amount!=0) {
           int destination=effectiveRouteDestination(routeDestination(state,i),matrixTargets[i]);
-          if(destination>=DestinationCount){lfoRoutes[lfoRouteCount++]={source,destination,amount};continue;}
+          if(arpDestination(destination))continue; // global ARP scheduling, not a voice or LFO route
+          if(lfoGlobalDestination(destination)){lfoRoutes[lfoRouteCount++]={source,destination,amount};continue;}
           destination=renderDestination(state,destination);
           activeRoutes[routeCount++]={source,destination,amount};
           routeDestinations|=uint64_t(1)<<destination;
@@ -1403,6 +1406,8 @@ class Engine : public LegacyEngine {
 
 
 public:
+  unsigned arpMatrixSlots()const{return arpMatrixMask;}
+  const std::array<uint8_t,MatrixSlots>&arpMatrixTargets()const{return matrixTargets;}
   float morphLfo(int lfo) const {return lfoValues[std::clamp(lfo,0,3)];} // MORPH source (LFO 1..4 global value)
   // ARP mod lanes (-1..1), written by the plugin when the arp emits them; matrix sources 14/15 and MORPH sources.
   void setArpMods(float a,float b){lfoValues[4]=a;lfoValues[5]=b;}
@@ -1426,8 +1431,8 @@ public:
   CaptureTap*capture=nullptr;
   bool freeze=false; // offline bake only; see envelope()
   void useExpandedPath(){forceExpanded=true;} // offline bake: FREEZE holds only the expanded path's modulators
-  void setAssets(const table::Bank* bank,const table::Document* users=nullptr,int owner=-1){unshareNotes();noteSharingNeedsSettle=true;rom=bank;document=users;documentOwner=owner;matrixTargets=users?users->matrixTargets:std::array<uint8_t,MatrixSlots>{};changed=true;routesDirty=true;}
-  void setMatrixTargets(const std::array<uint8_t,MatrixSlots>&targets){if(matrixTargets==targets)return;matrixTargets=targets;changed=true;routesDirty=true;}
+  void setAssets(const table::Bank* bank,const table::Document* users=nullptr,int owner=-1){unshareNotes();noteSharingNeedsSettle=true;rom=bank;document=users;documentOwner=owner;matrixTargets=users?users->matrixTargets:std::array<uint8_t,MatrixSlots>{};refreshArpMatrixMask();changed=true;routesDirty=true;}
+  void setMatrixTargets(const std::array<uint8_t,MatrixSlots>&targets){if(matrixTargets==targets)return;matrixTargets=targets;refreshArpMatrixMask();changed=true;routesDirty=true;}
   unsigned assetOwners()const{unsigned mask=documentOwner<0?0:1u<<documentOwner;for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active)for(const auto&t:v.tables)mask|=t.owners();return mask|retireOwners()|topologyOwners();}
   void reset(double rate) {
     LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;dcPole=float(std::exp(-2*3.14159265358979*5/rate));for(int c=0;c<3;++c)outputDcX[c]=outputDcY[c]=0;
