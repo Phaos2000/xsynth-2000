@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p native-output/evidence
-          prefix=()
+          prefix=(env)
           if [[ "${{ matrix.arch }}" == i686 ]]; then prefix=(linux32); fi
           case "$RUNNER_OS-${{ matrix.arch }}" in
             macOS-*) cmake -S expansion -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DSMTG_BUILD_UNIVERSAL_BINARY=OFF -DXSYNTH_AU=ON -DSMTG_AUDIOUNIT_SDK_PATH="$PWD/external/AudioUnitSDK" ;;
@@ -55,7 +55,7 @@ jobs:
       - name: Qualify extracted packages
         shell: bash
         run: |
-          prefix=()
+          prefix=(env)
           if [[ "${{ matrix.arch }}" == i686 ]]; then prefix=(linux32); fi
           "${prefix[@]}" bash expansion/tools/test_native_package.sh "${{ matrix.arch }}"
       - uses: actions/upload-artifact@v4
