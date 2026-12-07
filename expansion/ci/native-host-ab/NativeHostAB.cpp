@@ -26,6 +26,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -99,7 +100,7 @@ void configureRoutes(xs::State& state, bool targetLfos) {
     }
 }
 
-std::vector<uint8_t> sharedState(const Scene& scene) {
+std::vector<uint8_t> sharedState(const Scene& scene, bool stress = false) {
     auto state = xs::defaults();
     state[xs::VoiceMode] = 1.;
     state[xs::Voices] = scene.notes == 16 ? .8 : 1.;
@@ -124,6 +125,18 @@ std::vector<uint8_t> sharedState(const Scene& scene) {
         state[xs::DistMode] = feedback ? .6 : .2;
         state[xs::DistDrive] = .76;
         state[xs::DistMix] = .8;
+    }
+    if (stress) {
+        state[22] = .96; // VCF A resonance
+        state[12] = .55; // EG1 release
+        state[xs::DistPlace] = 0.; // drive ahead of VCF A
+        if (scene.workload == Workload::CutoffRamp) {
+            xs::writeSource([&](int id, double value) { state[id] = value; }, 0, 4);
+            state[xs::ExpandedDestinationFirst] = 1. / 41.;
+            state[xs::matrixId(0, 2)] = .78;
+            require(xs::effectiveSource(state, 0) == 4 && xs::baseRouteDestination(state, 0) == 0,
+                    "velocity-to-pitch fixture route was encoded incorrectly");
+        }
     }
     const int members = scene.notes * scene.unison;
     require(xs::voiceCount(state) == members &&
@@ -279,6 +292,58 @@ struct Input {
     }
 };
 
+// Qualification events and automation are outside the timed nine-scene matrix.
+struct StressInput {
+    static constexpr int stealBlock = 64, releaseBlock = 192;
+    Input ramp;
+    EventList steal{8}, release{40};
+
+    explicit StressInput(bool mixedEdits) : ramp(Scene{"cutoff-ramp", 32, 1, Workload::CutoffRamp}) {
+        if (mixedEdits) {
+            auto point = [&](int block, int id, int offset, double value) {
+                int32 queueIndex = 0, pointIndex = 0;
+                auto* q = ramp.edits[block].addParameterData(xs::hostId(id), queueIndex);
+                require(q && q->addPoint(offset, value, pointIndex) == kResultOk, "mixed edit rejected");
+            };
+            // Every 32 blocks, neutralize a stepped pitch route while cutoff is moving.
+            // The next samples still carry the removed route's interpolation tail.
+            point(3, xs::matrixId(0, 2), 37, .5);
+            point(4, 0, 19, .61);           // oscillator pitch and EG release at one offset
+            point(4, 12, 19, .69);
+            point(5, 5, 11, .17);           // enter sample-rate control without a matrix route
+            point(7, 5, 23, 0.);
+            point(10, xs::CutoffLaw, 17, 1.);
+            point(13, 0, 43, .42);
+            point(13, 12, 43, .55);
+            point(16, xs::CutoffLaw, 21, 0.);
+            point(23, xs::matrixId(0, 2), 37, .78);
+        }
+        for (int n = 0; n < 40; ++n) {
+            if (n >= 32) {
+                Event on{};
+                on.type = Event::kNoteOnEvent;
+                on.sampleOffset = 37;
+                on.noteOn.pitch = int16(48 + n);
+                on.noteOn.noteId = n + 1;
+                on.noteOn.velocity = .81f;
+                require(steal.addEvent(on) == kResultOk, "could not add stress steal event");
+            }
+            Event off{};
+            off.type = Event::kNoteOffEvent;
+            off.sampleOffset = 59;
+            off.noteOff.pitch = int16(48 + n);
+            off.noteOff.noteId = n + 1;
+            require(release.addEvent(off) == kResultOk, "could not add stress release event");
+        }
+    }
+
+    void prepare(Runtime& runtime, int block) {
+        ramp.prepare(runtime, block);
+        if (block == stealBlock) runtime.data.inputEvents = &steal;
+        if (block == releaseBlock) runtime.data.inputEvents = &release;
+    }
+};
+
 uint64_t cpuTime100ns() {
     FILETIME created{}, exited{}, kernel{}, user{};
     require(GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user) != 0,
@@ -314,7 +379,8 @@ int processThreads() {
 
 using Pcm = std::vector<float>;
 
-Pcm capture(const Module& module, HostApplication& host, const Scene& scene, Input& input,
+template <typename ReplayInput>
+Pcm capture(const Module& module, HostApplication& host, const Scene& scene, ReplayInput& input,
             std::vector<uint8_t>& state, int expectedParameterCount) {
     Runtime runtime(module);
     runtime.open(host, state, expectedParameterCount);
@@ -385,6 +451,36 @@ void writePcm(const fs::path& path, const Pcm& pcm) {
     require(bool(file), "PCM write failed: " + path.string());
 }
 
+bool stressPcm(const std::array<Module::Ptr, 2>& modules, HostApplication& host,
+               int baselineCount, const fs::path& out) {
+    std::ofstream csv(out / "stress-pcm.csv");
+    csv << std::setprecision(17)
+        << "scene,channel,frames,bit_mismatches,first_mismatch_frame,max_abs_error,rms_error,abs_tolerance,baseline_peak,candidate_peak,pass\n";
+    const Scene stressScenes[] = {
+        {"stress-sine-adaa", 32, 1, Workload::SineFold},
+        {"stress-feedback-2x", 32, 1, Workload::FeedbackFold},
+        {"stress-cutoff-route-tail", 32, 1, Workload::CutoffRamp}
+    };
+    bool allPassed = true;
+    for (const auto& scene : stressScenes) {
+        auto state = sharedState(scene, true);
+        StressInput input(scene.workload == Workload::CutoffRamp);
+        const auto before = capture(*modules[0], host, scene, input, state, baselineCount);
+        const auto after = capture(*modules[1], host, scene, input, state, xs::Count);
+        writePcm(out / "pcm" / (std::string(scene.name) + "-baseline.f32le"), before);
+        writePcm(out / "pcm" / (std::string(scene.name) + "-candidate.f32le"), after);
+        const bool pass = comparePcm(scene, before, after, csv);
+        const auto start = before.begin() + 2 * blockSize * (StressInput::releaseBlock + 1);
+        require(std::any_of(start, start + 2 * blockSize, [](float v) { return std::abs(v) > 1.e-8f; }),
+                "stress fixture did not produce an audible release");
+        allPassed &= pass;
+        std::cout << scene.name << " exact stereo PCM=" << (pass ? "PASS" : "FAIL") << std::endl;
+    }
+    csv.flush();
+    require(bool(csv), "stress PCM CSV write failed");
+    return allPassed;
+}
+
 struct Measurement {
     std::array<double, timedBlocks> callbackUs{};
     uint64_t process100ns = 0, processCycles = 0;
@@ -444,7 +540,21 @@ void reportTiming(const Scene& scene, int pair, int order, const char* version,
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 5, "usage: xsynth_native_host_ab BASELINE_DLL CANDIDATE_DLL OUTPUT_DIR CANDIDATE_HELPERS");
+        require(argc >= 5, "usage: xsynth_native_host_ab BASELINE_DLL CANDIDATE_DLL OUTPUT_DIR CANDIDATE_HELPERS [--current-baseline] [--scene=NAME | --stress-pcm]");
+        int baselineCount = sharedCount;
+        bool stress = false;
+        std::string selected;
+        for (int i = 5; i < argc; ++i) {
+            const std::string option = argv[i];
+            if (option == "--current-baseline") baselineCount = xs::Count;
+            else if (option == "--stress-pcm") stress = true;
+            else if (option.rfind("--scene=", 0) == 0) {
+                selected = option.substr(8);
+                require(std::any_of(std::begin(scenes), std::end(scenes),
+                                    [&](const Scene& scene) { return selected == scene.name; }), "unknown scene");
+            } else throw std::runtime_error("unknown option: " + option);
+        }
+        require(!stress || selected.empty(), "--stress-pcm and --scene are separate modes");
         const std::string helpers = argv[4];
         require(helpers == "0" || helpers == "1", "candidate helper count must be 0 or 1");
         const int candidateHelpers = helpers == "1" ? 1 : 0;
@@ -465,6 +575,9 @@ int main(int argc, char** argv) {
 
         const fs::path out = argv[3];
         fs::create_directories(out / "pcm");
+        HostApplication host;
+        const std::array<Module::Ptr, 2> modules{loadModule(argv[1]), loadModule(argv[2])};
+        if (stress) return stressPcm(modules, host, baselineCount, out) ? 0 : 1;
         std::ofstream audio(out / "pcm.csv"), trials(out / "trials.csv"), callbacks(out / "callbacks.csv");
         require(audio && trials && callbacks, "could not open benchmark CSVs");
         audio << std::setprecision(17)
@@ -472,14 +585,13 @@ int main(int argc, char** argv) {
         trials << std::setprecision(17)
                << "scene,pair,order,version,note_ons,unison,sample_rate,block,warm_blocks,timed_blocks,process_cpu_100ns,process_cycles,mean_callback_us,median_callback_us,p95_callback_us,max_callback_us,overruns,threads_before_activation,threads_active\n";
         callbacks << std::setprecision(17) << "scene,pair,order,version,timed_block,callback_us\n";
-        HostApplication host;
-        const std::array<Module::Ptr, 2> modules{loadModule(argv[1]), loadModule(argv[2])};
         constexpr const char* versions[] = {"baseline", "candidate"};
         bool allPcmPassed = true;
         for (const auto& scene : scenes) {
+            if (!selected.empty() && selected != scene.name) continue;
             auto state = sharedState(scene);
             Input input(scene);
-            const auto baseline = capture(*modules[0], host, scene, input, state, sharedCount);
+            const auto baseline = capture(*modules[0], host, scene, input, state, baselineCount);
             const auto candidate = capture(*modules[1], host, scene, input, state, xs::Count);
             const bool pcmPassed = comparePcm(scene, baseline, candidate, audio);
             allPcmPassed &= pcmPassed;
@@ -489,7 +601,7 @@ int main(int argc, char** argv) {
                 for (int order = 0; order < 2; ++order) {
                     const int version = (pair + order) % 2;
                     const auto timing = timeScene(*modules[version], host, input, state,
-                                                  version == 0 ? sharedCount : xs::Count,
+                                                  version == 0 ? baselineCount : xs::Count,
                                                   version == 0 ? 0 : candidateHelpers);
                     reportTiming(scene, pair + 1, order + 1, versions[version], timing, trials, callbacks);
                 }
