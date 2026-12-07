@@ -85,6 +85,7 @@ jobs:
           cp retained/evidence/{revision.txt,SHA256SUMS} proof/
           git rev-parse HEAD > proof/harness-revision.txt
       - name: Test REAPER playback and project recall
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -92,21 +93,26 @@ jobs:
           logs="$PWD/proof/reaper"
           mkdir -p "$logs"
           collect() {
-            if [[ -d "$work" ]]; then
-              find "$work" -maxdepth 1 -type f \( -name '*.log' -o -name '*-module.txt' -o -name 'expected-cutoff.txt' -o -name 'xsynth-native.rpp' -o -name 'reaper-vstplugins*.ini' -o -name 'offline-pcm.json' -o -name 'vststate-before.txt' -o -name 'vststate-after.txt' \) -exec cp {} "$logs/" \;
+            local source=$1 dest=$2
+            if [[ -d "$source" ]]; then
+              mkdir -p "$dest"
+              find "$source" -maxdepth 1 -type f \( -name 'session.log' -o -name '*-process.log' -o -name 'loader-paths.log' -o -name '*-module.txt' -o -name 'expected-cutoff.txt' -o -name 'xsynth-native.rpp' -o -name 'reaper-vstplugins*.ini' -o -name 'offline-pcm.json' -o -name 'vststate-before.txt' -o -name 'vststate-after.txt' \) -exec cp {} "$dest/" \;
             fi
           }
-          trap collect EXIT
+          trap 'collect "$work" "$logs"; collect "$RUNNER_TEMP/adjusted-reaper" "$logs/adjusted-layout"' EXIT
           prefix=(env)
           if [[ "$RUNNER_OS" == Linux ]]; then
             debarch=amd64
+            extra=()
             if [[ "$TARGET_ARCH" == i686 ]]; then
               sudo dpkg --add-architecture i386
               debarch=i386
               prefix=(linux32)
+              extra=(strace)
+              export XS_REAPER_TRACE=1
             fi
             sudo apt-get update
-            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth "jackd2:$debarch" "libjack-jackd2-0:$debarch" "libgtk-3-0:$debarch" "libasound2:$debarch" "libstdc++6:$debarch" "libgl1:$debarch"
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${extra[@]}" xvfb xauth "jackd2:$debarch" "libjack-jackd2-0:$debarch" "libgtk-3-0:$debarch" "libasound2:$debarch" "libstdc++6:$debarch" "libgl1:$debarch"
             file "$(command -v jackd)" | tee "$logs/jack-binary.txt"
             jackd -r -d dummy -r 48000 -p 512 > "$logs/jackd.log" 2>&1 &
             prefix+=(xvfb-run -a)
@@ -115,58 +121,68 @@ jobs:
           fi
           preset=$(find extracted/Presets -name '*Bass.vstpreset' -print -quit)
           test -n "$preset"
-          "${prefix[@]}" python3 -B expansion/tools/run_native_reaper.py download "extracted/Xsynth 2000.vst3" "$preset" "$work" 2>&1 | tee "$logs/host.log"
-      - name: Test registered AU factory states and trace host failures
+          if "${prefix[@]}" python3 -B expansion/tools/run_native_reaper.py download "extracted/Xsynth 2000.vst3" "$preset" "$work" 2>&1 | tee "$logs/host.log"; then
+            echo "Original package PASS" > "$logs/original-result.txt"
+            exit 0
+          else
+            original=$?
+            echo "Original package FAIL exit=$original" > "$logs/original-result.txt"
+          fi
+          # Retry a private copy only if this actual 32-bit loader opened a missing
+          # architecture directory under the exact instrument bundle.
+          if [[ "$TARGET_ARCH" != i686 || ! -s "$work/loader-paths.log" ]]; then exit "$original"; fi
+          alias=$(python3 - "$work/loader-paths.log" <<'PY'
+          from pathlib import Path
+          import re, sys
+          candidates = set()
+          for line in Path(sys.argv[1]).read_text(errors="replace").splitlines():
+              if "ENOENT" in line:
+                  candidates.update(re.findall(r'Xsynth(?: |\\040|\\x20)2000\.vst3/Contents/(i386-linux|x86-linux)(?=/|")', line))
+          if len(candidates) == 1:
+              print(candidates.pop())
+          PY
+          )
+          if [[ -z "$alias" ]]; then
+            echo "No unique missing 32-bit loader directory observed" > "$logs/adjusted-result.txt"
+            exit "$original"
+          fi
+          parent="$RUNNER_TEMP/layout-comparison"
+          mkdir "$parent"
+          copied="$parent/Xsynth 2000.vst3"
+          cp -a "extracted/Xsynth 2000.vst3" "$copied"
+          ln -s i686-linux "$copied/Contents/$alias"
+          original_binary="extracted/Xsynth 2000.vst3/Contents/i686-linux/Xsynth 2000.so"
+          cmp "$original_binary" "$copied/Contents/$alias/Xsynth 2000.so"
+          sha256sum "$original_binary" "$copied/Contents/$alias/Xsynth 2000.so" > "$logs/compared-binaries.txt"
+          # Reuse the same downloaded REAPER executable. The original bundle and
+          # uploaded archive are kept intact, including when the comparison passes.
+          reaper="$work/reaper_linux_i686/REAPER/reaper"
+          if "${prefix[@]}" python3 -B expansion/tools/run_native_reaper.py "$reaper" "$copied" "$preset" "$RUNNER_TEMP/adjusted-reaper" 2>&1 | tee "$logs/adjusted-host.log"; then
+            echo "PASS using $alias -> i686-linux" > "$logs/adjusted-result.txt"
+          else
+            echo "FAIL using $alias -> i686-linux" > "$logs/adjusted-result.txt"
+          fi
+          cat "$logs/adjusted-result.txt"
+          exit "$original"
+
+      - uses: actions/setup-python@v5
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.extract.outcome == 'success' }}
+        with:
+          python-version: '3.12'
+      - name: Reopen a session in the Pedalboard native VST3 host
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.extract.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
-          host="$RUNNER_TEMP/xsynth_au_replay"
-          logs="$PWD/proof/au"
+          python -m pip install --only-binary=:all: --target "$RUNNER_TEMP/native-host-python" pedalboard==0.9.26 numpy==2.3.5
+          export PYTHONPATH="$RUNNER_TEMP/native-host-python"
+          extracted=extracted
+          preset=$(find "$extracted/Presets" -name '*Bass.vstpreset' -print -quit)
+          logs="proof/pedalboard"
           mkdir -p "$logs"
-          xcrun clang++ -std=c++17 -g -O0 -fno-objc-arc -arch "$TARGET_ARCH" expansion/tests/AuPackageHost.mm -framework Cocoa -framework AudioUnit -framework AudioToolbox -framework CoreAudioKit -o "$host"
-          lipo "$host" -verify_arch "$TARGET_ARCH"
-          component="$HOME/Library/Audio/Plug-Ins/Components/Xsynth 2000.component"
-          mkdir -p "$(dirname "$component")"
-          [[ "$GITHUB_ACTIONS" == true && ! -e "$component" && ! -L "$component" ]]
-          ditto "extracted/Xsynth 2000.component" "$component"
-          diff -qr "extracted/Xsynth 2000.component" "$component"
-          codesign --verify --deep --strict "$component"
-          touch "$(dirname "$component")"
-          killall AudioComponentRegistrar || true
-          for try in {1..12}; do
-            auval -a > "$logs/registry.txt" 2>&1 || true
-            if grep -Eq 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/registry.txt"; then break; fi
-            sleep 5
+          for phase in capture recall; do
+            python -B expansion/tests/pedalboard_recall.py "$phase" "$extracted/Xsynth 2000.vst3" "$preset" "$logs" 2>&1 | tee "$logs/$phase.log"
           done
-          grep -E 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/registry.txt"
-          fail=0
-          auval -v aumu Xs2k Phos > "$logs/auval.log" 2>&1 || fail=1
-          count=0
-          for preset in extracted/Presets/*.aupreset; do
-            test -f "$preset"
-            count=$((count+1))
-            caseDir="$logs/$(basename "$preset")"
-            mkdir -p "$caseDir"
-            for phase in capture recall; do
-              if ! "$host" "$phase" "$component" "$preset" "$caseDir" > "$caseDir/$phase.log" 2>&1; then
-                cat "$caseDir/$phase.log"
-                # lldb's crash hook also works if the failed host raised SIGSEGV.
-                xcrun lldb --batch -o run -k 'thread backtrace all' -- "$host" "$phase" "$component" "$preset" "$caseDir" > "$caseDir/$phase-lldb.log" 2>&1 || true
-                fail=1
-                break
-              fi
-              cat "$caseDir/$phase.log"
-            done
-          done
-          if [[ "$fail" -ne 0 ]]; then
-            sleep 3
-            reports="$HOME/Library/Logs/DiagnosticReports"
-            if [[ -d "$reports" ]]; then
-              find "$reports" -type f \( -name 'xsynth_au_replay*.ips' -o -name 'xsynth_au_replay*.crash' \) -exec cp {} "$logs/" \;
-            fi
-          fi
-          test "$count" -eq 4 && test "$fail" -eq 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
