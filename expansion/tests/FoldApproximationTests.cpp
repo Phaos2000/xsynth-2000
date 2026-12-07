@@ -48,7 +48,7 @@ double previousFoldSin(double x){
 }
 bool expectCrtFold(const Round& round){
 #if defined(_MSC_VER) && defined(_WIN32)
- return round.mx!=_MM_ROUND_NEAREST;
+ (void)round;return true;
 #else
  (void)round;return false;
 #endif
@@ -58,18 +58,20 @@ void checkAngles(const Round& round,double& peak){
  std::vector<Angle> measured;
  const bool native=expectCrtFold(round);
  check(candidate::foldUsesCrtSine()==native,"wrong host rounding policy for fold sine");
- if(!native)measured.reserve(250000);
+ const bool checkPolynomial=!native||round.mx==_MM_ROUND_NEAREST;
+ if(checkPolynomial)measured.reserve(250000);
  auto angle=[&](double x){
-  const double out=candidate::foldSin(x);
+  double out=candidate::foldSin(x);
   check(std::isfinite(out),"nonfinite finite-angle sine");
   if(native){
    volatile double argument=x;
    const double ref=std::sin(argument);
    if(!exact(out,ref)){
     std::cerr<<std::setprecision(17)<<"round="<<round.name<<" angle="<<x<<" UCRT="<<ref<<" candidate="<<out<<'\n';
-    throw std::runtime_error("directed Windows fold differs from the original UCRT sine");
+    throw std::runtime_error("Windows fold differs from the original UCRT sine");
    }
-   return;
+   if(!checkPolynomial)return;
+   out=candidate::foldSin(x,false); // keep independent nearest-mode polynomial gate
   }
   const double previous=previousFoldSin(x);
   if(!exact(out,previous)){
@@ -115,7 +117,7 @@ void checkAngles(const Round& round,double& peak){
  // 1.31e-10, larger than the unchanged bound on mathematical sine error.
  // Switch once for the oracle, then restore both x87 and MXCSR before the
  // independent per-mode PCM comparison with the original kernel.
- if(native)return;
+ if(!checkPolynomial)return;
  RestoreRounding restore;
  setRound(rounds[0]);
  for(const auto& sample:measured){
