@@ -37,6 +37,68 @@ void check(bool b, const char *m) {
   if (!b)
     throw std::runtime_error(m);
 }
+// The host may choose mono/stereo and either sample precision; null individual
+// channel buffers on inactive buses must not change the synth's timeline.
+static void outputBindingHostTest(IComponent* component, IAudioProcessor* processor, ProcessSetup original){
+  constexpr int block=128,blocks=24;
+  MemoryStream prior;check(component->getState(&prior)==kResultOk,"save before output binding test");
+  struct Result{std::vector<float> left,right;};
+  auto render=[&](bool mono,bool useDouble,int skipChannel){
+    SpeakerArrangement arrangement=mono?SpeakerArr::kMono:SpeakerArr::kStereo;
+    check(processor->setBusArrangements(nullptr,0,&arrangement,1)==kResultOk,"output arrangement");
+    auto setup=original;setup.symbolicSampleSize=useDouble?kSample64:kSample32;setup.maxSamplesPerBlock=block;
+    check(processor->setupProcessing(setup)==kResultOk,"output setup");
+    auto state=xs::defaults();state[xs::VoiceMode]=1.;state[xs::Voices]=1.;state[xs::Unison]=1.;state[xs::Width]=.6;state[xs::Detune]=.3;
+    state[23]=.25;
+    auto bytes=xs::protect::encodeHost(state,{},false);MemoryStream in(bytes.data(),bytes.size());
+    check(component->setState(&in)==kResultOk&&component->setActive(true)==kResultOk&&processor->setProcessing(true)==kResultOk,"output activate");
+    float l[block]{},r[block]{};double dl[block]{},dr[block]{};
+    float* f[2]={l,r};double* d[2]={dl,dr};
+    AudioBusBuffers bus{};bus.numChannels=mono?1:2;
+    ProcessData data{};data.processMode=kOffline;data.symbolicSampleSize=setup.symbolicSampleSize;
+    data.numOutputs=1;data.outputs=&bus;
+    // A zero-frame parameter flush may carry zero channels and no arrays.
+    bus.numChannels=0;data.numSamples=0;
+    check(processor->process(data)==kResultOk,"zero-channel flush");
+    bus.numChannels=mono?1:2;data.numSamples=block;
+    if(useDouble)bus.channelBuffers64=d;else bus.channelBuffers32=f;
+    EventList notes;for(int pitch:{48,55,60,67}){Event e{};e.type=Event::kNoteOnEvent;e.noteOn.pitch=pitch;e.noteOn.noteId=pitch;e.noteOn.velocity=.75f;notes.addEvent(e);}
+    Result result;
+    for(int b=0;b<blocks;++b){
+      f[0]=l;f[1]=r;d[0]=dl;d[1]=dr;
+      if(b==4&&skipChannel>=0){f[skipChannel]=nullptr;d[skipChannel]=nullptr;}
+      data.inputEvents=b==0?&notes:nullptr;
+      check(processor->process(data)==kResultOk,"output processing");
+      for(int i=0;i<block;++i){
+        const bool skipL=b==4&&skipChannel==0,skipR=b==4&&skipChannel==1;
+        if(useDouble){
+          if(!skipL)check(dl[i]==double(float(dl[i]))&&std::isfinite(dl[i]),"double left exact float widening");
+          if(!mono&&!skipR)check(dr[i]==double(float(dr[i]))&&std::isfinite(dr[i]),"double right exact float widening");
+        }
+        result.left.push_back(skipL?0.f:useDouble?float(dl[i]):l[i]);
+        result.right.push_back(mono||skipR?0.f:useDouble?float(dr[i]):r[i]);
+      }
+    }
+    check(processor->setProcessing(false)==kResultOk&&component->setActive(false)==kResultOk,"output deactivate");
+    return result;
+  };
+  const auto stereo=render(false,false,-1),wide=render(false,true,-1);
+  const auto mono=render(true,false,-1),monoWide=render(true,true,-1);
+  check(stereo.left==wide.left&&stereo.right==wide.right,"64-bit stereo PCM differs");
+  check(stereo.left!=stereo.right&&mono.left==monoWide.left,"mono precision/stereo fixture");
+  for(size_t i=0;i<mono.left.size();++i)check(mono.left[i]==(stereo.left[i]+stereo.right[i])*.5f,"mono downmix differs");
+  for(bool useDouble:{false,true})for(int skip:{0,1}){
+    const auto omitted=render(false,useDouble,skip);
+    for(size_t i=0;i<stereo.left.size();++i){
+      if(i/block!=4||skip!=0)check(omitted.left[i]==stereo.left[i],"null channel changed left timeline");
+      if(i/block!=4||skip!=1)check(omitted.right[i]==stereo.right[i],"null channel changed right timeline");
+    }
+  }
+  SpeakerArrangement arrangement=SpeakerArr::kStereo;
+  check(processor->setBusArrangements(nullptr,0,&arrangement,1)==kResultOk&&processor->setupProcessing(original)==kResultOk,"restore output setup");
+  prior.seek(0,IBStream::kIBSeekSet,nullptr);check(component->setState(&prior)==kResultOk,"restore after output binding test");
+  std::cout<<"PASS host output binding: mono/stereo 32/64, zero-channel flush and null sample buffers\n";
+}
 static void clockFallbackHostTest(IComponent* component, IAudioProcessor* processor, IConnectionPoint* processorLink,
                                   IConnectionPoint* controllerLink, double sampleRate) {
   struct ClockProbe : IConnectionPoint {
@@ -1354,6 +1416,7 @@ int main(int argc, char **argv) {
     view->release();
     controller->setComponentHandler(nullptr);
     clockFallbackHostTest(component,processor,processorLink,controllerLink,setup.sampleRate);
+    outputBindingHostTest(component,processor,setup);
     controllerLink->disconnect(processorLink);processorLink->disconnect(controllerLink);controllerLink->release();processorLink->release();
     controller->terminate();
     controller->release();

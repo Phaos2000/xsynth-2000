@@ -306,18 +306,28 @@ public:
     morph.setAudition(morphAuditionPoint.load(std::memory_order_relaxed));morph.setTempo(editorTempo.load(std::memory_order_relaxed));
     bool silent=true;
     const bool protecting=protectEnabled.load(std::memory_order_relaxed);
+    // VST3 bus arrangement, buffer addresses and precision stay fixed for
+    // the callback. Inactive buses may have null per-channel sample buffers.
+    auto* output=data.numOutputs>0?data.outputs:nullptr;
+    const int channels=output?std::clamp(output[0].numChannels,0,2):0;
+    const bool mono=channels==1, floatOutput=data.symbolicSampleSize==kSample32;
+    float *l32=nullptr,*r32=nullptr;double *l64=nullptr,*r64=nullptr;
+    if(channels&&floatOutput&&output[0].channelBuffers32){
+      l32=output[0].channelBuffers32[0];
+      if(channels==2)r32=output[0].channelBuffers32[1];
+    }else if(channels&&!floatOutput&&output[0].channelBuffers64){
+      l64=output[0].channelBuffers64[0];
+      if(channels==2)r64=output[0].channelBuffers64[1];
+    }
     auto audio=[&](int i,float left,float right) {
       protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
-      if(data.numOutputs>0 && data.outputs)
-        for(int c=0;c<data.outputs[0].numChannels;++c) {
-          float y=data.outputs[0].numChannels==1?(left+right)*.5f:c==0?left:right;
-          if(data.symbolicSampleSize==kSample32) { if(data.outputs[0].channelBuffers32[c])data.outputs[0].channelBuffers32[c][i]=y; }
-          else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
-        }
+      const float y=mono?(left+right)*.5f:left;
+      if(floatOutput){if(l32)l32[i]=y;if(r32)r32[i]=right;}
+      else {if(l64)l64[i]=y;if(r64)r64[i]=right;}
     };
     if(renderPerformance(data.numSamples,arpClock,lanes.data(),active,apply,gather,announce,audio,eventCount))numericChanged=true;
     if(data.numSamples==0){publishState();return kResultOk;}
-    if(data.numOutputs>0 && data.outputs)data.outputs[0].silenceFlags=silent?((uint64(1)<<data.outputs[0].numChannels)-1):0;
+    if(output)output[0].silenceFlags=silent?((uint64(1)<<channels)-1):0;
     publishState();
     morphShown.store(morph.isActive()?morph.position():-1.,std::memory_order_relaxed);morphShownY.store(morph.positionY(),std::memory_order_relaxed);
     return kResultOk;
