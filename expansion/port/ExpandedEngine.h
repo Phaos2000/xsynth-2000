@@ -152,6 +152,10 @@ class Engine : public LegacyEngine {
   float lfoIncrement=0,lfoIncrementStep=0,lfoFactor=1;
   struct Route {int source=0,destination=0;float amount=0;};
   std::array<Route,12> activeRoutes{};
+  struct BKeytrackRoute {float amount; uint8_t source;};
+  std::array<BKeytrackRoute,MatrixSlots> bKeytrackRoutes{};
+  int bKeytrackRouteCount=0;
+  bool bKeytrackMayExist=false; // retain pending note ramps when a route is removed
   // Routes to LFO2..4 Rate/Phase/Polarity: global targets, averaged over sounding notes.
   struct LfoTargetRoutes {
     struct Entry {float amount;uint8_t source,parameter;};
@@ -343,7 +347,7 @@ class Engine : public LegacyEngine {
     bool connected=v.active && v.gate;if(!v.active&&distortionControl.live())clearDistortion(v);v.retiring=false;v.audibility=1;
     float oldHz=v.hz>0?v.hz:lastHz;
     if(!connected || !legato) {v.syncedEg2={}; v.eg[0].stage=v.eg[1].stage=0; v.eg[0].progress=v.eg[1].progress=0; v.eg[0].start=v.eg[0].value; v.eg[1].start=v.eg[1].value; }
-    if(!v.active){v.dual.route=filterRoute;v.dual.remaining=0;}
+    if(!v.active){v.dual.route=filterRoute;v.dual.remaining=0;v.dual.keytrack={};}
     v.quietSamples=0;v.note=n; v.noteId=id; v.keyDown=true;v.pedalLatched=false;v.targetHz=440*std::exp2((n-69)/12.f);
     lastHz=v.targetHz;
     int mode=discrete(GlideMode,state[GlideMode]);
@@ -450,6 +454,7 @@ class Engine : public LegacyEngine {
     loopKind=discrete(Loop2,state[Loop2]);lfoKind=discrete(26,state[26]);randomKind=discrete(LfoRandom,state[LfoRandom]);phaseKind=discrete(LfoPhase,state[LfoPhase]);
     if(routesDirty) {
       clearDistortionRoutes();
+      bKeytrackRouteCount=0;
       routeCount=0;routeDestinations=0;lfoRateRouted=false;lfoRouteCount=0;
       for(auto&target:lfoTargets)target.count=0;
       for(int i=0;i<MatrixSlots;++i) {
@@ -457,6 +462,11 @@ class Engine : public LegacyEngine {
         float amount=float(state[id+2]*2-1);
         if(source && amount!=0) {
           int destination=effectiveRouteDestination(routeDestination(state,i),matrixTargets[i]);
+          if(destination==VcfBKeytrackDestination){
+            bKeytrackRoutes[bKeytrackRouteCount++]={amount,uint8_t(source)};
+            bKeytrackMayExist=true;
+            continue;
+          }
           if(distortionDestination(destination)){addDistortionRoute(source,destination,state[id+2]*2-1);continue;}
           if(arpDestination(destination))continue; // global ARP scheduling, not a voice or LFO route
           if(lfoGlobalDestination(destination)){
@@ -697,7 +707,40 @@ class Engine : public LegacyEngine {
   // take the same time. Snaps to the target within 0.002 cents so the steady state is exact.
   static float glideStep(float hz,float target,float rate){if(hz==target||!(hz>0))return target;
     float next=hz+hz*std::expm1(rate*std::log(target/hz));return std::abs(next-target)<=target*1.e-6f?target:next;}
-  void control(Voice&v,float lfoSample){controlBase(v,lfoSample);secondaryControl(v);}
+  // Match the voice matrix's polarities and eight-sample stepped-source ramp.
+  // The workers read LFO/ARP values from this sample's frozen frame.
+  bool advanceBKeytrack(Voice&v,float lfoSample){
+    if(!bKeytrackMayExist||(!filterRoute&&!XS_DUALFRAMES(v)))return false;
+    auto& motion=v.dual.keytrack;
+    if(!bKeytrackRouteCount&&!motion.active())return false;
+    float continuous=0,stepped=0;
+    for(int i=0;i<bKeytrackRouteCount;++i){
+      const auto& route=bKeytrackRoutes[i];
+      const int source=route.source;
+      const float signal=source==1?lfoSample:source>=11?XS_LFOV(v,source-10):routeSource(v,source);
+      if((source>=1&&source<=3)||source>=11)continuous+=signal*route.amount;
+      else stepped+=signal*route.amount;
+    }
+    if(stepped!=motion.stepTarget){
+      motion.stepTarget=stepped;motion.remaining=8;motion.stepDelta=(stepped-motion.stepValue)*.125f;
+    }
+    if(motion.remaining){
+      motion.stepValue+=motion.stepDelta;
+      if(!--motion.remaining)motion.stepValue=motion.stepTarget;
+    }
+    const float previous=motion.offset;
+    motion.offset=std::clamp(continuous+motion.stepValue,-4.f,4.f);
+    return previous!=motion.offset;
+  }
+  float effectiveBKeytrack(const Voice&v)const{
+    const float offset=v.dual.keytrack.offset;
+    return offset==0?bTrackingBase:std::clamp(bTrackingBase+offset,0.f,1.f);
+  }
+  void control(Voice&v,float lfoSample){
+    advanceBKeytrack(v,lfoSample);
+    controlBase(v,lfoSample);
+    secondaryControl(v,bKeytrackMayExist?effectiveBKeytrack(v):bTrackingBase);
+  }
   // CPU cut 2026-12-04: with matrix routes active the full control evaluation
   // runs on the existing eight-sample ticks only; between ticks every routed
   // destination moves linearly toward the value computed at the tick. Pitch,
@@ -710,8 +753,10 @@ class Engine : public LegacyEngine {
   bool controlRateMatrix=XSYNTH_CONTROL_RATE_DEFAULT;
   void controlTick(Voice&v){
     if(v.control==0||v.modSmoothing){control(v,XS_LFO0(v));return;}
-    if(!sampleControl)return;
-    if(controlRateMatrix&&matrixActive&&!v.firstSample&&v.choicesGeneration==choicesGeneration&&v.controlDestinations==routeDestinations){
+    if(sampleControl){
+      if(!(controlRateMatrix&&matrixActive&&!v.firstSample&&v.choicesGeneration==choicesGeneration&&v.controlDestinations==routeDestinations)){
+        control(v,XS_LFO0(v));return;
+      }
       uint64_t bits=routeDestinations;
       while(bits){
 #if defined(_MSC_VER)
@@ -720,9 +765,9 @@ class Engine : public LegacyEngine {
         int i=__builtin_ctzll(bits);
 #endif
         bits&=bits-1;v.mod[i]+=v.modStep[i];}
-      return;
     }
-    control(v,XS_LFO0(v));
+    // Only B needs new coefficients between ordinary ticks when its offset moves.
+    if(advanceBKeytrack(v,XS_LFO0(v)))secondaryControl(v,effectiveBKeytrack(v));
   }
   void controlBase(Voice &v,float lfoSample) {
     XS_DISCRETE_COUNT(0,1);
@@ -1502,6 +1547,7 @@ public:
   void setMatrixTargets(const std::array<uint8_t,MatrixSlots>&targets){if(matrixTargets==targets)return;matrixTargets=targets;refreshArpMatrixMask();changed=true;routesDirty=true;}
   unsigned assetOwners()const{unsigned mask=documentOwner<0?0:1u<<documentOwner;for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active)for(const auto&t:v.tables)mask|=t.owners();return mask|retireOwners()|topologyOwners();}
   void reset(double rate) {
+    bKeytrackMayExist=false;
     LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;dcPole=float(std::exp(-2*3.14159265358979*5/rate));for(int c=0;c<3;++c)outputDcX[c]=outputDcY[c]=0;
     resetDistortion();distortionSources=0;distortionRouteCount=0;distortionInputsDirty=false;
     filterRoute=0;dualEverUsed=false;dualControlFrames=0;eg2Tempo=120;

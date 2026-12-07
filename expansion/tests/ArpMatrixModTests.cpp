@@ -29,12 +29,12 @@ static void model(){
   check(ArpGateDestination==73&&ArpChanceDestination==74&&ArpAccentDestination==75,"old identities shifted");
   check(DestinationCount==64&&LfoGlobalDestinationEnd==73,"voice mask or old global LFO space changed");
   for(int d=-1;d<=255;++d){
-    bool valid=d==0||(d>=48&&d<=63)||(d>=73&&d<=78);
+    bool valid=d==0||(d>=48&&d<=63)||(d>=73&&d<=79);
     check(validDocumentMatrixTarget(d)==valid,"document target validation domain");
     check(effectiveRouteDestination(8,d)==(valid&&d!=0?d:8),"invalid override escaped");
   }
   for(int d=64;d<73;++d){check(lfoGlobalDestination(d)&&lfoTargetIndex(d)>=1&&lfoTargetIndex(d)<=3&&routeTargetParam(d)>=0,"historical LFO route identity");}
-  for(int d=73;d<79;++d)check(lfoTargetIndex(d)==0&&lfoTargetBase(d)==d&&routeTargetParam(d)==-1,"global document target leaked into LFO helpers");
+  for(int d=73;d<RouteDestinationCount;++d)check(lfoTargetIndex(d)==0&&lfoTargetBase(d)==d&&routeTargetParam(d)==-1,"document target leaked into LFO helpers");
   auto s=init();am::Targets targets{};targets[0]=ArpGateDestination;
   auto mask=am::targetMask(targets);check(mask==1,"target mask");
   std::array<double,4> lf{-.75,-.5,.5,.75};

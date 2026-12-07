@@ -10,11 +10,12 @@
     to.highG=from.highG;to.highStep=from.highStep;to.damping=from.damping;to.dampingStep=from.dampingStep;to.resonanceStrength=from.resonanceStrength;to.resonanceStep=from.resonanceStep;
     to.cachedCutoff=from.cachedCutoff;to.cachedHighCoefficient=from.cachedHighCoefficient;to.cachedDamping=from.cachedDamping;to.cachedCalibration=from.cachedCalibration;to.cachedFilterType=from.cachedFilterType;to.cachedFilterStages=from.cachedFilterStages;to.types=from.types;to.slope=from.slope;
   }
-  void secondaryControl(Voice&v){
+  void secondaryControl(Voice&v){secondaryControl(v,bTrackingBase);}
+  void secondaryControl(Voice&v,float tracking){
     if(!filterRoute&&!XS_DUALFRAMES(v))return;
     auto&b=v.dual.b;int type=bTypeKind,stages=bFilterStages;
     b.types.select(type,transitionSamples);b.slope.select(stages-1,transitionSamples);
-    float tracking=bTrackingBase,hz=v.hz*tuneBend*v.tune;
+    float hz=v.hz*tuneBend*v.tune;
     float tracked=tracking==1?hz:tracking==0?440:440*std::pow(std::max(.01f,hz/440),tracking);
     float matrix=v.mod[44]!=0?std::exp2(v.mod[44]*4):1.f;
     float cutoff=!bFollow?std::clamp(tracked*bCutoffBase*matrix,0.f,.49f*sr)

@@ -7,7 +7,14 @@ struct SecondaryFilter {
  int cachedFilterType=-1,cachedFilterStages=0;
  SignalBlend<4> types;SignalBlend<2> slope;
 };
+// Normalized offset for B's independent per-note tracking law.
+struct BKeytrackMotion {
+ float offset=0,stepValue=0,stepTarget=0,stepDelta=0;
+ unsigned char remaining=0;
+ bool active() const {return offset!=0||stepValue!=0||remaining!=0;}
+};
 struct DualFilterState {
+ BKeytrackMotion keytrack;
  SecondaryFilter b;float oldA[4]{},oldB[4]{};
  int route=0,from=0,remaining=0;
 };

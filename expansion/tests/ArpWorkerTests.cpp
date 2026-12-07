@@ -49,11 +49,20 @@ struct Fixture {
     s[21]=.45;s[22]=.6;s[12]=.9;s[13]=.3;s[14]=.5;s[VcfRoute]=.5;s[VcfBCutoff]=.5;
     s[ArpState]=0;s[ArpRate]=11./11;s[ArpRestart]=1.;s[ArpGate]=(.75-.01)/1.99;s[ArpOrder]=13./14;
     for(int l=0;l<4;++l){s[lfoParam(l,0)]=.55+.1*l;s[lfoParam(l,1)]=.03;s[lfoParam(l,2)]=.2;}
+    std::array<uint8_t,MatrixSlots> targets{};
     for(int slot=0;slot<2;++slot){
       writeSource([&](int id,double v){s[id]=v;},slot,14+slot);
-      if(target==42||target==43)s[PositionRouteFirst+slot]=(target-41)/2.;
+      if(target==VcfBKeytrackDestination)targets[slot]=uint8_t(target);
+      else if(target==42||target==43)s[PositionRouteFirst+slot]=(target-41)/2.;
       else s[ExpandedDestinationFirst+slot]=(target+1)/41.;
       s[matrixId(slot,2)]=slot?.275:.85; // opposite signs
+    }
+    if(target==VcfBKeytrackDestination){
+      s[VcfBKeytrack]=.5;s[VcfBCutoff]=.1;
+      // The worker frame's LFO2 changes inside a span while both ARP lanes
+      // change on generated events. Reading the last frame's LFO alters audio.
+      writeSource([&](int id,double n){s[id]=n;},2,11);
+      s[matrixId(2,2)]=.7;targets[2]=VcfBKeytrackDestination;
     }
     if(morphActive){
       s[MorphSnapshots]=1;s[MorphDepth]=.5;s[MorphPosition]=s[MorphYPosition]=.5;
@@ -63,7 +72,9 @@ struct Fixture {
     synth->setAssets(&xs::table::factoryBank());synth->reset(48000);
     for(int id=0;id<Count;++id)synth->set(id,s[id]);
     require(effectiveSource(synth->state,0)==14&&effectiveSource(synth->state,1)==15,"ARP sources not selected");
-    require(routeDestination(synth->state,0)==target&&routeDestination(synth->state,1)==target,"ARP route destination not selected");
+    synth->setMatrixTargets(targets);
+    for(int slot=0;slot<2;++slot)
+      require(effectiveRouteDestination(routeDestination(synth->state,slot),synth->arpMatrixTargets()[slot])==target,"ARP route destination not selected");
     morph::Set overlays;
     if(morphActive){overlays.overlays[0].put(21,.9);overlays.overlays[1].put(21,.25);}
     morphing.install(overlays,synth->state.data(),*synth);
@@ -237,7 +248,8 @@ void distortionWorkerTransitions(int helpers){
 int main(){try{
   _mm_setcsr(_mm_getcsr()|0x8040);
   uint64_t totalParallel=0;int cases=0;
-  for(int block:{7,17,63,64,65,127,256})for(int target:{6,8,42}){
+  for(int block:{7,17,63,64,65,127,256})for(int target:{6,8,42,int(VcfBKeytrackDestination)}){
+    if(target==VcfBKeytrackDestination&&block!=63)continue;
     const bool morphActive=target==8;
     Fixture serial(target,morphActive);const auto a=serial.run(block,false);
     std::cout<<block<<' '<<target<<' '<<std::hex<<a.audio<<' '<<a.state<<' '<<a.events<<std::dec<<' '<<a.transitions<<' '<<a.modsA<<' '<<a.modsB<<' '<<a.outNotes<<'\n';
@@ -251,6 +263,7 @@ int main(){try{
       Fixture parallel(target,morphActive);parallel.synth->attachWorkers(&workers);
       const auto b=parallel.run(block,true);
       require(a.audio==b.audio&&a.state==b.state&&a.events==b.events,"ARP worker audio, state or event trace differed");
+      if(target==VcfBKeytrackDestination)require(b.parallel>0,"VCF B keytrack fixture never used workers");
       totalParallel+=b.parallel;
       std::cerr<<"block "<<block<<" target "<<target<<" helpers "<<helpers<<" parallel "<<b.parallel<<'\n';
     }
