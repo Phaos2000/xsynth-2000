@@ -93,7 +93,7 @@ struct Editor::Impl {
   std::array<Control,std::size(mainControls)> controls=[] {std::array<Control,std::size(mainControls)> a{};std::copy(std::begin(mainControls),std::end(mainControls),a.begin());return a;}();
   int selectedLfo=0,wheelPitchId=-1,wheelPitchRemainder=0,wheelPitchDestination=-1;
   bool wheelPitchFine=false;
-  void refreshControls(){for(size_t i=0;i<controls.size();++i){controls[i]=mainControls[i];int field=lfoField(controls[i].id);if(field>=0)controls[i].id=lfoParam(selectedLfo,field);else if(controls[i].id>=LfoFeaturesFirst&&controls[i].id<Count)controls[i].id=lfoFeature(selectedLfo,(controls[i].id-LfoFeaturesFirst)%5);controls[i].id=features::filterId(controls[i].id,owner->selectedFilter);}}
+  void refreshControls(){for(size_t i=0;i<controls.size();++i){controls[i]=mainControls[i];int field=lfoField(controls[i].id);if(field>=0)controls[i].id=lfoParam(selectedLfo,field);else if(controls[i].id>=LfoFeaturesFirst&&controls[i].id<LfoFeaturesEnd)controls[i].id=lfoFeature(selectedLfo,(controls[i].id-LfoFeaturesFirst)%5);controls[i].id=features::filterId(controls[i].id,owner->selectedFilter);}}
   void selectLfo(int index){finishPointer();selectedLfo=index;refreshControls();background.clear();if(window)InvalidateRect(window,nullptr,FALSE);}
   int filterTab(int x,int y)const{for(int i=0;i<2;++i)if(vcoGrid::contains(vcfTabs::hit(i),x,y))return i;return -1;}
   void selectFilter(int index){finishPointer();owner->selectedFilter=index;refreshControls();background.clear();if(window)InvalidateRect(window,nullptr,FALSE);}
@@ -407,7 +407,7 @@ struct Editor::Impl {
   }
   int matrixRouteDestination(const State&s,int slot)const{auto doc=owner->readAssets?owner->readAssets():table::Document{};return effectiveRouteDestination(routeDestination(s,slot),doc.matrixTargets[slot]);}
   void valueText(int id,const State &s,char *out,size_t size) {
-    if(id>=LfoFeaturesFirst&&(id-LfoFeaturesFirst)%5<2&&s[lfoParam((id-LfoFeaturesFirst)/5,4)]>=.5){lfoTimeRatioText(s[id],out,size);return;}
+    if(id>=LfoFeaturesFirst&&id<LfoFeaturesEnd&&(id-LfoFeaturesFirst)%5<2&&s[lfoParam((id-LfoFeaturesFirst)/5,4)]>=.5){lfoTimeRatioText(s[id],out,size);return;}
     if(lfoBase(id)==LfoPhase){std::snprintf(out,size,"%s",LfoRunNames[lfoRunChoice(s,lfoOwner(id))]);return;}
     if(id==DistDrive){std::snprintf(out,size,"%.1f%%",effectiveDrive(s)*100);return;}
     if(id==Voices){std::snprintf(out,size,"%d",voiceCount(s));return;}
@@ -620,14 +620,14 @@ struct Editor::Impl {
       if(destination&&result==destinationMenu::OffCommand){
         // Disconnect through the existing OFF source representation. Preserve
         // the last target/amount for re-enabling; no new saved destination ID.
-        for(int sourceId:{SourceExtensionFirst+slot,matrixId(slot)}){owner->begin(sourceId);edit(sourceId,0);owner->end(sourceId);}return;
+        writeSource([&](int p,double v){owner->begin(p);edit(p,v);owner->end(p);},slot,0);return;
       }
       chosen=int(result)-1;
     }
     auto change=[&](int p,double value){owner->begin(p);edit(p,value);owner->end(p);};
     if(id==Voices)chooseVoices(chosen);
     else if(wave)chooseLfoShape(id,chosen);
-    else if(source){int sourceId=sourceMenu::identity(chosen);if(sourceId<LegacySourceCount){change(SourceExtensionFirst+slot,0);change(id,sourceId/10.);}else change(SourceExtensionFirst+slot,(sourceId-10)/3.);}
+    else if(source){writeSource([&](int p,double v){change(p,v);},slot,sourceMenu::identity(chosen));}
     else if(destination){
       wheelPitchId=-1;wheelPitchDestination=-1;wheelPitchRemainder=0;
       if(chosen>=LfoModifierDestinationFirst&&chosen<DestinationCount){if(owner->setMatrixDestination)owner->setMatrixDestination(slot,chosen);return;}
@@ -1352,7 +1352,7 @@ struct Editor::Impl {
     }
     for(int i=0;i<Count;++i) {
       if(i==30||i==31||i==AllNotesOff||i==AllSoundsOff||i==Pressure)continue;
-      if(transaction && (legacyDestination(i)||expandedDestination(i)||(i>=DetuneRouteFirst&&i<PreFourLfoCount)||matrixSource(i)||sourceExtension(i)))continue;
+      if(transaction && (legacyDestination(i)||expandedDestination(i)||(i>=DetuneRouteFirst&&i<PreFourLfoCount)||matrixSource(i)||sourceExtension(i)||arpSourceExtension(i)))continue;
       owner->begin(i);edit(i,patch[i]);owner->end(i);
     }
     // Only the active representation becomes a host automation edit. Inactive
@@ -1362,7 +1362,7 @@ struct Editor::Impl {
         patch[ExpandedDestinationFirst+slot]>0?ExpandedDestinationFirst+slot:legacyDestinationId(slot);
       owner->begin(id);edit(id,patch[id]);owner->end(id);
     }
-    if(transaction)for(int slot=0;slot<MatrixSlots;++slot){int id=patch[SourceExtensionFirst+slot]>0?SourceExtensionFirst+slot:matrixId(slot);owner->begin(id);edit(id,patch[id]);owner->end(id);}
+    if(transaction)for(int slot=0;slot<MatrixSlots;++slot){int id=patch[ArpSourceFirst+slot]>0?ArpSourceFirst+slot:patch[SourceExtensionFirst+slot]>0?SourceExtensionFirst+slot:matrixId(slot);owner->begin(id);edit(id,patch[id]);owner->end(id);}
     return true;
   }
   void importDssi() {
@@ -1633,7 +1633,7 @@ struct Editor::Impl {
         double value = self->startValue +
             (self->draggingAmount && self->amountAxis==1 ? dx : dy) /
             ((self->draggingAmount ? 200 : 150)*self->scale*((wp & MK_SHIFT) ? 10 : 1));
-        if(self->drag>=LfoFeaturesFirst&&(self->drag-LfoFeaturesFirst)%5<2&&self->owner->read()[lfoParam((self->drag-LfoFeaturesFirst)/5,4)]>=.5&&!(wp&MK_SHIFT))value=std::round(value*30)/30.;
+        if(self->drag>=LfoFeaturesFirst&&self->drag<LfoFeaturesEnd&&(self->drag-LfoFeaturesFirst)%5<2&&self->owner->read()[lfoParam((self->drag-LfoFeaturesFirst)/5,4)]>=.5&&!(wp&MK_SHIFT))value=std::round(value*30)/30.;
         double amountPitch=amountInput::range(self->owner->read(),self->drag);
         if(self->draggingAmount&&amountPitch)value=amountInput::drag(self->startValue,self->amountAxis==1?dx:dy,self->scale,bool(wp&MK_SHIFT),amountPitch);
         // Manual coarse Pitch edits only: 48 semitones span normalized [0,1].
@@ -1694,7 +1694,7 @@ struct Editor::Impl {
       if (id >= 0) {
         if(features::isFeatureSelector(id)){const auto*c=self->controlAt(self->unscaled(pt.x),self->unscaled(pt.y)-48);self->featureSelect(*c,selectorStep,true);InvalidateRect(w,nullptr,FALSE);return 0;}
         if(id==Voices){auto state=self->shown();if(selectorStep)self->chooseVoices(std::clamp(voiceChoice(state)+selectorStep,0,5));return 0;}
-        if(id>=LfoFeaturesFirst&&(id-LfoFeaturesFirst)%5<2&&self->shown()[lfoParam((id-LfoFeaturesFirst)/5,4)]>=.5){auto s=self->shown();self->owner->begin(id);self->edit(id,std::clamp(std::round(s[id]*30)+double(wheelDelta)/WHEEL_DELTA,0.,30.)/30.);self->owner->end(id);return 0;}
+        if(id>=LfoFeaturesFirst&&id<LfoFeaturesEnd&&(id-LfoFeaturesFirst)%5<2&&self->shown()[lfoParam((id-LfoFeaturesFirst)/5,4)]>=.5){auto s=self->shown();self->owner->begin(id);self->edit(id,std::clamp(std::round(s[id]*30)+double(wheelDelta)/WHEEL_DELTA,0.,30.)/30.);self->owner->end(id);return 0;}
         if(lfoBase(id)==LfoPhase){auto s=self->shown();self->chooseLfoRun(id,std::clamp(lfoRunChoice(s,lfoOwner(id))+selectorStep,0,6));return 0;}
         if(lfoBase(id)==26){
           const auto *control=self->controlAt(self->unscaled(pt.x),self->unscaled(pt.y)-48);
@@ -1705,7 +1705,7 @@ struct Editor::Impl {
         if(matrixSource(id)){
           auto state=self->shown();int slot=matrixSlot(id),position=std::clamp(sourceMenu::position(effectiveSource(state,slot))+selectorStep,0,SourceCount-1),next=sourceMenu::identity(position);
           auto change=[&](int p,double v){self->owner->begin(p);self->edit(p,v);self->owner->end(p);};
-          if(next<LegacySourceCount){change(SourceExtensionFirst+slot,0);change(id,next/10.);}else change(SourceExtensionFirst+slot,(next-10)/3.);return 0;
+          writeSource([&](int p,double v){change(p,v);},slot,next);return 0;
         }
         if(matrixDestination(id)){
           self->wheelPitchId=-1;self->wheelPitchDestination=-1;self->wheelPitchRemainder=0;
@@ -1725,7 +1725,7 @@ struct Editor::Impl {
         double value=self->manualValue(id),direction=GET_WHEEL_DELTA_WPARAM(wp)/double(WHEEL_DELTA);
         const auto*wheelControl=self->controlAt(self->unscaled(pt.x),self->unscaled(pt.y)-48);
         if(wheelControl&&(wheelControl->kind==ControlKind::Selector||wheelControl->kind==ControlKind::Toggle))direction=-direction;
-        if(self->drag>=LfoFeaturesFirst&&(self->drag-LfoFeaturesFirst)%5<2&&self->owner->read()[lfoParam((self->drag-LfoFeaturesFirst)/5,4)]>=.5&&!(wp&MK_SHIFT))value=std::round(value*30)/30.;
+        if(self->drag>=LfoFeaturesFirst&&self->drag<LfoFeaturesEnd&&(self->drag-LfoFeaturesFirst)%5<2&&self->owner->read()[lfoParam((self->drag-LfoFeaturesFirst)/5,4)]>=.5&&!(wp&MK_SHIFT))value=std::round(value*30)/30.;
         double amountPitch=amountInput::range(self->owner->read(),id);
         if(amountPitch){auto state=self->owner->read();int destination=routeDestination(state,matrixSlot(id));bool fine=bool(GET_KEYSTATE_WPARAM(wp)&MK_SHIFT);
           if(self->wheelPitchId!=id||self->wheelPitchDestination!=destination||self->wheelPitchFine!=fine){self->wheelPitchId=id;self->wheelPitchDestination=destination;self->wheelPitchFine=fine;self->wheelPitchRemainder=0;}

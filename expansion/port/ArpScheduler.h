@@ -1,0 +1,45 @@
+// GPL-2.0-or-later. Sample-accurate boundaries for the plug-in's bounded ARP chunks.
+#pragma once
+#include "ExpansionParameters.h"
+#include "Arp.h"
+#include <algorithm>
+namespace xs::arp {
+inline constexpr bool chunkRelevant(int id) {
+  return arpParameter(id)||id==Sustain||id==AllNotesOff||id==AllSoundsOff||id==MorphSnapshots; // may activate a MORPH plan targeting ARP settings
+}
+// Input gathering must never silently discard a later NoteOff. Keep the normal
+// capacity and reserve one additional item for a safety panic at the first
+// unrepresentable note event; subsequent input in this pathological chunk is
+// discarded and the next chunk starts with an empty key/voice ledger.
+inline constexpr int MaxHostInputs=512;
+using HostInputs=std::array<Input,MaxHostInputs+1>;
+inline void appendHostInput(HostInputs&buffer,int&count,const Input&item){
+  if(count<MaxHostInputs)buffer[count++]=item;
+  else if(count==MaxHostInputs)buffer[count++]={item.offset,0,false,0.f,-1,Input::Panic};
+}
+// One physical pedal, routed to exactly one consumer. On ARP -> direct
+// the new direct pedal becomes active only after generated notes are released.
+struct SustainRouter {
+  bool physical=false,arpDown=false;
+  void reset(bool down=false){physical=down;arpDown=false;}
+  struct Route {bool arpChanged,arpValue,directValue,deferDirect;};
+  Route prepare(bool enabled,bool enteringDirect){
+    const bool arpValue=enabled&&physical;
+    const Route route{arpDown!=arpValue,arpValue,!enabled&&physical,enteringDirect};
+    arpDown=arpValue;
+    return route;
+  }
+};
+// Called after applying automation at sample. Split before future ARP-affecting
+// events; continuous ramps must be sampled until their next point.
+template<class Lane> int chunkSamples(const Lane*lanes,int count,int sample,int remaining) {
+  int n=std::min(64,remaining);
+  for(int i=0;i<count;++i){
+    const auto&lane=lanes[i];
+    if(!lane.available||!chunkRelevant(lane.id))continue;
+    if(lane.continuous)n=std::min(n,1);
+    else n=std::min(n,std::max(1,lane.offset-sample));
+  }
+  return n;
+}
+}

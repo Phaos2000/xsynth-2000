@@ -14,7 +14,7 @@ namespace xs { struct LfoFeatureProbe {
 static std::unique_ptr<xs::Engine> engine(double sr=48000){auto e=std::make_unique<xs::Engine>();e->state=xs::defaults();e->reset(sr);e->prepare();return e;}
 static float sample(Engine&e,int l=0){if(e.changed)e.prepare();return e.lfo(l);}
 static int run(int argc,char**argv){try{using namespace xs;
- check(LfoFeaturesFirst==246&&Count==266,"Stable append-only parameter space");
+ check(LfoFeaturesFirst==246&&LfoFeaturesEnd==266,"Stable append-only parameter space");
  auto s=defaults();for(int l=0;l<4;++l)for(int f=0;f<5;++f)check(s[lfoFeature(l,f)]==(f==2?.5:0.),"Legacy defaults");
  auto legacy=encode(s);check(documentState::u32(legacy.data()+16)==Count,"Default saves store the full parameter count");State recalled;check(decode(legacy.data(),legacy.size(),recalled)&&recalled==s,"Old default state recall");
  for(int l=0;l<4;++l)for(int f=0;f<5;++f)for(double value:{0.,.137159265358979,.5,1.}){auto state=s;state[lfoFeature(l,f)]=value;auto bytes=encode(state);State roundtrip;check(decode(bytes.data(),bytes.size(),roundtrip)&&roundtrip==state,"New/hidden parameter roundtrip changed a value");}

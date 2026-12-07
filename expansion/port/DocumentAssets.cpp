@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. All routines in this file run outside process().
 #include "Core.h"
 #include "Morph.h"
+#include "ArpState.h"
 #include <complex>
 #include <mutex>
 #include <sstream>
@@ -69,4 +70,8 @@ std::shared_ptr<const UserTable> prepareUser(std::vector<float>samples,int lengt
 namespace xs { namespace morph {
 std::vector<uint8_t> encodePayload(const Set&s){return s.empty()?std::vector<uint8_t>{}:encode(s);}
 bool decodePayload(const uint8_t*p,size_t n,uint16_t version,std::shared_ptr<const Set>&out){Set s;if(!decode(p,n,version,s)){out.reset();return false;}out=s.empty()?nullptr:std::make_shared<const Set>(s);return true;}
+}}
+namespace xs { namespace arp {
+std::vector<uint8_t> encodePayload(const Patch&p){return state::encode(p);}
+bool decodePayload(const uint8_t*p,size_t n,uint16_t version,std::shared_ptr<const Patch>&out){Patch value;if(!state::decode(p,n,version,value)){out.reset();return false;}out=std::make_shared<const Patch>(value);return true;}
 }}

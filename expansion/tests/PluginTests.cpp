@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Exercise the built VST3 through its public interfaces.
 #define NOMINMAX
 #include "Core.h"
+#include "ArpState.h"
 #include "ProtectState.h"
 #include <deque>
 #include "ProductIdentity.h"
@@ -108,6 +109,11 @@ int main(int argc, char **argv) {
     check(component->queryInterface(IAudioProcessor::iid.toTUID(),
                                     reinterpret_cast<void **>(&processor)) == kResultOk,
           "audio interface");
+    IProcessContextRequirements *contextRequirements{};
+    check(component->queryInterface(IProcessContextRequirements::iid.toTUID(),reinterpret_cast<void**>(&contextRequirements))==kResultOk,"process context requirements");
+    constexpr auto meterFlags=IProcessContextRequirements::kNeedBarPositionMusic|IProcessContextRequirements::kNeedTimeSignature;
+    check((contextRequirements->getProcessContextRequirements()&meterFlags)==meterFlags,"ARP needs bar position and time signature");
+    contextRequirements->release();
     factory->getClassInfo(1, &info);
     check(std::strcmp(info.name,"Xsynth 2000 Controller")==0,"Xsynth 2000 controller name");
     IEditController *controller{};
@@ -350,12 +356,13 @@ int main(int argc, char **argv) {
       ParameterChanges changes;int32 point=0;int sourceId=xs::matrixId(slot),extension=xs::SourceExtensionFirst+slot;
       auto legacy=[&]{changes.addParameterData(xs::hostId(sourceId),point)->addPoint(0,source<11?source/10.:.1,point);};
       auto ext=[&]{changes.addParameterData(xs::hostId(extension),point)->addPoint(0,source<11?1.:(source-10)/3.,point);};
-      if(source<11){if(order){legacy();ext();}else{ext();legacy();}}else ext();
+      auto arp=[&]{changes.addParameterData(xs::hostId(xs::ArpSourceFirst+slot),point)->addPoint(0,(source-13)/2.,point);};
+      if(source<11){if(order){legacy();ext();}else{ext();legacy();}}else if(source<14)ext();else {auto clearExt=[&]{changes.addParameterData(xs::hostId(extension),point)->addPoint(0,0.,point);};if(order){arp();clearExt();}else{clearExt();arp();}}
       float l[32]{},r[32]{};float *channels[]={l,r};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;ProcessData data{};data.numSamples=32;data.symbolicSampleSize=kSample32;data.numOutputs=1;data.outputs=&bus;data.inputParameterChanges=&changes;check(processor->process(data)==kResultOk,"Source queue processing");
       MemoryStream saved;component->getState(&saved);xs::State actual{};check(xs::decode(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),actual),"Source queue state");check(xs::effectiveSource(actual,slot)==source,"Historical source /10 or extension precedence changed");
-      controller->setParamNormalized(xs::hostId(extension),1);controller->setParamNormalized(xs::hostId(sourceId),.1);check(controller->getParamNormalized(xs::hostId(extension))==0,"Controller source takeover");processor->setProcessing(false);component->setActive(false);
+      controller->setParamNormalized(xs::hostId(extension),1);controller->setParamNormalized(xs::hostId(xs::ArpSourceFirst+slot),1);controller->setParamNormalized(xs::hostId(sourceId),.1);check(controller->getParamNormalized(xs::hostId(extension))==0&&controller->getParamNormalized(xs::hostId(xs::ArpSourceFirst+slot))==0,"Controller source takeover");processor->setProcessing(false);component->setActive(false);
     }
-    std::cout<<"PASS public source queues: 12 slots x 14 sources, both insertion orders, historical /10 writes take precedence including repeats\n";
+    std::cout<<"PASS public source queues: 12 slots x 16 sources, both insertion orders, historical /10 writes take precedence including repeats\n";
     {
       auto initial=xs::defaults();initial[xs::VoiceMode]=1.;initial[xs::matrixId(0)]=.1;
       xs::table::Document emptyDocument;auto bytes=xs::encodeDocument(initial,emptyDocument);MemoryStream restored(bytes.data(),bytes.size());check(component->setState(&restored)==kResultOk,"restore modifier-message fixture");
@@ -373,6 +380,77 @@ int main(int argc, char **argv) {
       processor->setProcessing(false);component->setActive(false);
     }
     std::cout<<"PASS live VST3 modifier destination handoff, LFMX state save and same-block host automation precedence\n";
+    { // ARPS: the public host state restores the selected pattern immediately, without disturbing PARM.
+      MemoryStream prior; check(component->getState(&prior) == kResultOk, "save state before ARPS test");
+      auto fixture=xs::defaults(); fixture[27]=1.; fixture[xs::ArpState]=.5;
+      xs::table::Document document;
+      auto arpPatch=std::make_shared<xs::arp::Patch>();
+      for(auto &step:arpPatch->slots[1].steps) step.on=false;
+      arpPatch->chords[7]={2,{0,127}};
+      document.arp=arpPatch;
+      const auto expected=xs::arp::state::encode(*arpPatch);
+      auto renderSlot=[&](int slot,int enableAt=-1,int blockSize=64) {
+        fixture[xs::ArpSlot]=slot/3.;fixture[xs::ArpState]=enableAt<0?.5:0.;
+        auto bytes=xs::protect::encodeHost(fixture,document,false);
+        MemoryStream input(bytes.data(),bytes.size());
+        check(component->setState(&input)==kResultOk,"restore host ARPS");
+        check(component->setActive(true)==kResultOk && processor->setProcessing(true)==kResultOk,"activate ARPS");
+        float l[512]{},r[512]{};float *channels[]={l,r};
+        AudioBusBuffers output{};output.numChannels=2;output.channelBuffers32=channels;
+        double sum=0.;
+        for(int offset=0;offset<4096;offset+=blockSize){
+          int n=std::min(blockSize,4096-offset);
+          EventList notes;Event e{};e.type=Event::kNoteOnEvent;e.noteOn.pitch=60;e.noteOn.velocity=1.;
+          ParameterChanges changes;int32 index=0;
+          const int noteAt=std::max(0,enableAt);
+          if(offset<=noteAt && noteAt<offset+n){
+            e.sampleOffset=noteAt-offset;notes.addEvent(e);
+            if(enableAt>=0){auto q=changes.addParameterData(xs::hostId(xs::ArpState),index);q->addPoint(e.sampleOffset,.5,index);}
+          }
+          ProcessData data{};data.processMode=kOffline;data.symbolicSampleSize=kSample32;
+          data.numSamples=n;data.numOutputs=1;data.outputs=&output;data.inputEvents=&notes;data.inputParameterChanges=&changes;
+          check(processor->process(data)==kResultOk,"process restored ARPS");
+          for(int i=0;i<n;++i)sum+=double(l[i])*l[i];
+        }
+        processor->setProcessing(false);component->setActive(false);
+        MemoryStream after;check(component->getState(&after)==kResultOk,"save host ARPS");
+        xs::State actual{};xs::table::Document assets;
+        check(xs::decodeDocument(reinterpret_cast<const uint8_t*>(after.getData()),after.getSize(),actual,assets)
+          && actual[xs::ArpSlot]==fixture[xs::ArpSlot] && assets.arp
+          && xs::arp::state::encode(*assets.arp)==expected,"host ARPS changed after playback");
+        return sum;
+      };
+      check(renderSlot(1)==0. && renderSlot(2)>0.,"restored inactive/active ARPS slots must produce different playback");
+      // Enabling the silent slot and a MIDI note at the same sample must never leak a direct note.
+      for(int at:{0,17,63})for(int block:{7,17,64,127})
+        check(renderSlot(1,at,block)==0.,"same-sample ARP activation leaked direct MIDI");
+      prior.seek(0,IBStream::kIBSeekSet,nullptr);
+      check(component->setState(&prior)==kResultOk,"restore state after ARPS test");
+      std::cout<<"PASS host ARPS state, selected slot playback and roundtrip\n";
+    }
+    { // Pathological host burst: the dropped note-off must trigger an exact-sample safety release.
+      MemoryStream prior;check(component->getState(&prior)==kResultOk,"save before overflow");
+      auto fixture=xs::defaults();fixture[xs::VoiceMode]=1.;fixture[xs::ArpState]=0.;
+      auto bytes=xs::protect::encodeHost(fixture,{},false);MemoryStream input(bytes.data(),bytes.size());
+      check(component->setState(&input)==kResultOk,"restore overflow fixture");
+      component->setActive(true);processor->setProcessing(true);
+      EventList events(1024);Event on{};on.type=Event::kNoteOnEvent;on.noteOn.pitch=48;on.noteOn.velocity=1;on.noteOn.noteId=731;
+      check(events.addEvent(on)==kResultOk,"overflow note on");
+      Event dummy{};dummy.type=Event::kNoteOffEvent;dummy.sampleOffset=17;dummy.noteOff.pitch=80;
+      for(int i=0;i<511;++i){dummy.noteOff.noteId=i;check(events.addEvent(dummy)==kResultOk,"overflow dummy release");}
+      Event release{};release.type=Event::kNoteOffEvent;release.sampleOffset=37;release.noteOff.pitch=48;release.noteOff.noteId=731;
+      check(events.addEvent(release)==kResultOk,"overflow matching release");
+      ParameterChanges changes;int32 q=0;auto pedal=changes.addParameterData(xs::hostId(xs::Sustain),q);pedal->addPoint(0,1.,q);
+      float l[64]{},r[64]{};float*channels[]={l,r};AudioBusBuffers output{};output.numChannels=2;output.channelBuffers32=channels;
+      ProcessData data{};data.processMode=kOffline;data.symbolicSampleSize=kSample32;data.numSamples=64;data.numOutputs=1;data.outputs=&output;data.inputEvents=&events;data.inputParameterChanges=&changes;
+      check(processor->process(data)==kResultOk,"process overflow burst");
+      MemoryStream after;check(component->getState(&after)==kResultOk,"save overflow state");
+      xs::State actual{};xs::table::Document assets;
+      check(xs::decodeDocument(reinterpret_cast<const uint8_t*>(after.getData()),after.getSize(),actual,assets)&&actual[xs::Sustain]==0.,"overflow left a held pedal");
+      processor->setProcessing(false);component->setActive(false);prior.seek(0,IBStream::kIBSeekSet,nullptr);
+      check(component->setState(&prior)==kResultOk,"restore after overflow");
+      std::cout<<"PASS host event overflow safety release\n";
+    }
     auto view = controller->createView(ViewType::kEditor);
     check(view != nullptr, "editor interface");
     EditHandler handler;

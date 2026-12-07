@@ -56,7 +56,7 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
   if(size<8)return false;
   if(std::memcmp(b,"XSED\7\0\0\0",8)){State s;if(!decodeHistorical(b,size,s))return false;out=s;assets={};return true;}
   try{
-    if(size<32||size>table::MaxStateBytes||u32(b+8)!=32||u32(b+12)!=size||(u32(b+16)!=Count&&u32(b+16)!=PreMatrixLineCount&&u32(b+16)!=PreMorphCount&&u32(b+16)!=PreAuditCount&&u32(b+16)!=PreVoicesCount&&u32(b+16)!=PreDistortionCount&&u32(b+16)!=PreWidthCount&&u32(b+16)!=PrePedalCount&&u32(b+16)!=PreDualCount)||u32(b+24)||u32(b+28))return false;
+    if(size<32||size>table::MaxStateBytes||u32(b+8)!=32||u32(b+12)!=size||(u32(b+16)!=Count&&u32(b+16)!=LfoFeaturesEnd&&u32(b+16)!=PreMatrixLineCount&&u32(b+16)!=PreMorphCount&&u32(b+16)!=PreAuditCount&&u32(b+16)!=PreVoicesCount&&u32(b+16)!=PreDistortionCount&&u32(b+16)!=PreWidthCount&&u32(b+16)!=PrePedalCount&&u32(b+16)!=PreDualCount)||u32(b+24)||u32(b+28))return false;
     const int parameterCount=int(u32(b+16)); // Original XSED7 defaults appended WIDTH to0.
     //16 unique USER tables + PARM/UMAP + optional ancillary chunks (PROTECT,
     // DRAW, LFMX matrix targets and future high-bit authoring data). Shipped versions accept 20.

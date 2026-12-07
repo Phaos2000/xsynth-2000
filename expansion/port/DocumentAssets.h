@@ -7,6 +7,9 @@
 namespace xs { namespace morph { struct Set;
 std::vector<uint8_t> encodePayload(const Set&);
 bool decodePayload(const uint8_t*p,size_t n,uint16_t version,std::shared_ptr<const Set>&out); }
+namespace arp { struct Patch;
+std::vector<uint8_t> encodePayload(const Patch&);
+bool decodePayload(const uint8_t*p,size_t n,uint16_t version,std::shared_ptr<const Patch>&out); }
 namespace table {
 constexpr size_t UserSlots=16,MaxCanonicalBytes=8*1024*1024,MaxStateBytes=8519680;
 inline bool validUtf8(const std::string&text){
@@ -29,6 +32,7 @@ struct Document {
   std::shared_ptr<const DrawDocument> draw;
   std::array<uint8_t,MatrixSlots> matrixTargets{}; // LFO modifier destination per matrix slot (0 = parameter route)
   std::shared_ptr<const morph::Set> morph; // MRPH sub-chunk (EDT container); null = no morph
+  std::shared_ptr<const arp::Patch> arp; // ARPS sub-chunk; null = default slots and user chords
 };
 const Bank& factoryBank(); // Constructed before audio starts; never lazy-called by render.
 // positions: optional ADAPTIVE FRAMES map (see Table::positions); empty = even.
