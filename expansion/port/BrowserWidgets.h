@@ -57,8 +57,8 @@ inline void listRowBackground(Painter &p, const Palette &c, Rect r, bool selecte
 inline void facetRow(Painter &p, const Palette &c, Rect r, const std::string &label, int count, bool on) {
   using namespace presets::layout;
   if (on) p.fill(r, c.accentFill);
-  p.textOnBaseline(r.x + Pad, r.y + r.h / 2, label, Text11, false, on ? 0xFFFFFF : c.text, Align::Left, r.w - 40);
-  p.textOnBaseline(r.r() - Pad, r.y + r.h / 2, std::to_string(count), Text9, false, on ? 0xFFFFFF : c.dim, Align::Right);
+  p.textOnBaseline(r.x + Pad, r.y + r.h / 2, label, Text11, false, on ? presets::activeInk(c) : c.text, Align::Left, r.w - 40);
+  p.textOnBaseline(r.r() - Pad, r.y + r.h / 2, std::to_string(count), Text9, false, on ? presets::activeInk(c) : c.dim, Align::Right);
 }
 struct Column { int x; const char *title; };
 inline void listHeader(Painter &p, const Palette &c, Rect header, const std::vector<Column> &columns, int starX = -1) {

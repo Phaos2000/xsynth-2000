@@ -3,7 +3,9 @@
 // Shared by the preset browser, themed menus, the arp pattern browser. Windows-free.
 #pragma once
 #include "PresetBrowserLayout.h"
+#include <algorithm>
 #include <cstdint>
+#include <cmath>
 #include <string>
 namespace xs::presets {
 using layout::Rect;
@@ -12,6 +14,21 @@ struct Palette { // theme roles, 0xRRGGBB; filled from theme::Style by the edito
   uint32_t panelTop, panelBottom, barTop, barBottom, field, buttonTop, buttonBottom, bevelLight, bevelDark;
   uint32_t text, dim, barText, readout, accent, accentFill, selectedRow, altRow, star;
 };
+// Contrast for filled, active controls: favour the theme's own text/field roles
+// when legible, falling back to black/white only when neither reaches 4.5:1.
+inline double luminance(uint32_t rgb) {
+  auto linear = [](unsigned channel) { double v = channel / 255.0; return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+  return .2126 * linear((rgb >> 16) & 255) + .7152 * linear((rgb >> 8) & 255) + .0722 * linear(rgb & 255);
+}
+inline double contrast(uint32_t a, uint32_t b) {
+  double x = luminance(a), y = luminance(b);
+  return (std::max(x, y) + .05) / (std::min(x, y) + .05);
+}
+inline uint32_t activeInk(const Palette &c) {
+  if (contrast(c.text, c.accentFill) >= 4.5) return c.text;
+  if (contrast(c.field, c.accentFill) >= 4.5) return c.field;
+  return contrast(0, c.accentFill) >= contrast(0xFFFFFF, c.accentFill) ? 0 : 0xFFFFFF;
+}
 struct Painter {
   virtual ~Painter() = default;
   virtual void fill(Rect r, uint32_t rgb) = 0;
@@ -59,7 +76,7 @@ inline void chip(Painter &p, const Palette &c, Rect r, const std::string &label,
   p.fill(r, on ? c.accentFill : c.buttonBottom);
   uint32_t edge = on ? c.accent : c.bevelDark;
   outline(p, r, edge);
-  p.text(r.x + r.w / 2, r.y + r.h / 2, label, layout::Text9, false, on ? 0xFFFFFF : c.text, Align::Center, r.w - 4);
+  p.text(r.x + r.w / 2, r.y + r.h / 2, label, layout::Text9, false, on ? activeInk(c) : c.text, Align::Center, r.w - 4);
 }
 // An action at chip size (e.g. "+ custom" in the tag grid): the button role (raised, bevelled)
 // at the chip's 64x16 and 9 px type, so it reads as an action, not as one more tag.

@@ -228,7 +228,7 @@ inline BrowserOutcome browserKey(BrowserState &s, Library &lib, Key k, char32_t 
     s.keyboardFocus = nextFocus(browserStops(lib, s), prior, k == Key::BackTab);
     s.searchFocused = sameRect(s.keyboardFocus, layout::Search); return redraw;
   }
-  if (k == Key::Char && ch == U' ' && s.keyboardFocus.w && !s.searchFocused) {
+  if ((k == Key::Enter || (k == Key::Char && ch == U' ')) && s.keyboardFocus.w && !s.searchFocused) {
     Rect r = s.keyboardFocus; auto stops = browserStops(lib, s);
     if (std::none_of(stops.begin(), stops.end(), [&](Rect x) { return sameRect(x, r); })) { s.keyboardFocus = {}; return redraw; }
     auto action = browserClick(s, lib, r.x + r.w / 2, r.y + r.h / 2); s.keyboardFocus = r; return action;
@@ -388,7 +388,7 @@ inline SheetOutcome sheetKey(SaveSheetState &s, Painter &measure, Key k, char32_
     else if (sameRect(s.keyboardFocus, SheetNotes)) s.focus = SheetField::Notes;
     return redraw;
   }
-  if ((k == Key::Char && ch == U' ') && s.focus == SheetField::None && s.keyboardFocus.w) {
+  if ((k == Key::Enter || (k == Key::Char && ch == U' ')) && s.focus == SheetField::None && s.keyboardFocus.w) {
     Rect r = s.keyboardFocus; auto stops = sheetStops(s);
     if (std::none_of(stops.begin(), stops.end(), [&](Rect x) { return sameRect(x, r); })) { s.keyboardFocus = {}; return redraw; }
     auto action = sheetClick(s, r.x + r.w / 2, r.y + r.h / 2); s.keyboardFocus = r; return action;

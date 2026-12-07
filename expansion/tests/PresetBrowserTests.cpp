@@ -110,6 +110,13 @@ int main() {
     check(kb.query.text == " ", "Space remains text in the search field");
     kb.keyboardFocus = Keep; kb.searchFocused = false;
     check(browserKey(kb, lib, Key::Char, U' ').kind == BrowserOutcome::Keep, "Space activates KEEP");
+    kb.keyboardFocus = Cancel;
+    check(browserKey(kb, lib, Key::Enter).kind == BrowserOutcome::Cancel, "Enter activates focused CANCEL instead of KEEP");
+    kb.keyboardFocus = SortButton;
+    check(browserKey(kb, lib, Key::Enter).kind == BrowserOutcome::SortMenu, "Enter opens focused SORT menu");
+    kb.keyboardFocus = {};
+    check(browserKey(kb, lib, Key::Enter).kind == BrowserOutcome::Keep, "Enter keeps by default without an explicit control focus");
+
   }
 
   // ---- Save sheet
@@ -165,6 +172,14 @@ int main() {
     sheetKey(kb, r2, Key::BackTab); check(kb.focus == SheetField::Author, "Shift+Tab reverses");
     kb.focus = SheetField::None; kb.keyboardFocus = SheetCancel;
     check(sheetKey(kb, r2, Key::Char, U' ').kind == SheetOutcome::Cancel, "Space cancels save sheet");
+    check(sheetKey(kb, r2, Key::Enter).kind == SheetOutcome::Cancel, "Enter cancels instead of saving when CANCEL has focus");
+    kb.keyboardFocus = SheetNewFolder;
+    check(sheetKey(kb, r2, Key::Enter).kind == SheetOutcome::NewFolder, "Enter activates focused NEW folder");
+    kb.keyboardFocus = SheetFolder;
+    check(sheetKey(kb, r2, Key::Enter).kind == SheetOutcome::FolderMenu, "Enter opens focused folder menu");
+    kb.keyboardFocus = {}; kb.focus = SheetField::Author;
+    check(sheetKey(kb, r2, Key::Enter).kind == SheetOutcome::Save, "Enter from a text field keeps the default save action");
+
   }
   if (failures) { std::cerr << failures << " failure(s)\n"; return 1; }
   std::cout << "preset browser tests passed\n"; return 0;

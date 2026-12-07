@@ -219,7 +219,7 @@ inline Outcome key(State &s, Key k, char32_t ch = 0) {
     Rect prior = s.keyboardFocus.w ? s.keyboardFocus : s.seedFocused ? MutSeed : Rect{};
     s.keyboardFocus = nextFocus(stops(s), prior, k == Key::BackTab); s.seedFocused = sameRect(s.keyboardFocus, MutSeed); return redraw;
   }
-  if (k == Key::Char && ch == U' ' && s.keyboardFocus.w && !s.seedFocused) {
+  if ((k == Key::Enter || (k == Key::Char && ch == U' ')) && s.keyboardFocus.w && !s.seedFocused) {
     Rect r = s.keyboardFocus; auto all = stops(s);
     if (std::none_of(all.begin(), all.end(), [&](Rect x) { return sameRect(x, r); })) { s.keyboardFocus = {}; return redraw; }
     if (sameRect(r, MutStrength)) return redraw;

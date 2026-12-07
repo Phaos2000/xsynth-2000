@@ -1,17 +1,18 @@
 // GPL-2.0-or-later. Reusable browser widgets (BrowserWidgets.h) at the arp pattern
 // browser's sizes: "◀ 22 | 202 | ▶ 22" strip, list helpers, tag paging, search. No Windows.
 #include "BrowserWidgets.h"
+#include "Theme.h"
 #include <iostream>
 using namespace xs::widgets;
 static int failures = 0;
 static void check(bool ok, const char *what) { if (!ok) { std::cerr << "FAIL: " << what << '\n'; ++failures; } }
 struct Recorder final : Painter {
-  std::vector<Rect> fills; int texts = 0; Rect bounds{0, 0, 992, 568}; bool outside = false;
+  std::vector<Rect> fills; std::vector<uint32_t> inks; int texts = 0; Rect bounds{0, 0, 992, 568}; bool outside = false;
   void note(Rect r) { if (r.x < bounds.x || r.y < bounds.y || r.r() > bounds.r() || r.b() > bounds.b()) outside = true; }
   void fill(Rect r, uint32_t) override { fills.push_back(r); note(r); }
   void gradient(Rect r, uint32_t, uint32_t) override { note(r); }
   void bevel(Rect r, bool) override { note(r); }
-  void text(int, int, const std::string &, int, bool, uint32_t, Align, int) override { ++texts; }
+  void text(int, int, const std::string &, int, bool, uint32_t ink, Align, int) override { ++texts; inks.push_back(ink); }
   int textWidth(const std::string &s, int px, bool) override { return int(s.size()) * (px >= 11 ? 6 : 5); }
   void star(int, int, int, bool, uint32_t) override {}
   void dim(Rect, double) override {}
@@ -37,6 +38,17 @@ int main() {
   Recorder d; xs::presets::disabledButton(d, c, {0, 0, 100, 24}, "UNDO"); check(d.fills.size() == 1, "disabled action is flat without off-chip border");
   Recorder off; xs::presets::chip(off, c, {0, 0, 64, 16}, "PAD", false); check(off.fills.size() == 5, "off chip retains a distinct border");
   Recorder r2; listRowBackground(r2, c, {0, 0, 100, 20}, false, 1); check(r2.fills.size() == 1, "odd row tinted");
+  // Use the same palette roles as presets::win::palette() across all supported themes.
+  for (unsigned i = 0; i < xs::theme::Count; ++i) {
+    auto &style = xs::theme::Styles[i];
+    Palette themed{}; themed.text = style.primaryText; themed.field = style.fieldFace; themed.accentFill = style.activeSecondary;
+    Recorder chipInk, facetInk;
+    xs::presets::chip(chipInk, themed, {0, 0, 64, 16}, "PAD", true);
+    facetRow(facetInk, themed, {0, 0, 100, 20}, "Pad", 3, true);
+    check(chipInk.inks.size() == 1 && facetInk.inks.size() == 2 &&
+      chipInk.inks[0] == facetInk.inks[0] && facetInk.inks[0] == facetInk.inks[1] &&
+      xs::presets::contrast(chipInk.inks[0], themed.accentFill) >= 4.5, "active chip and facet label/count use matching readable ink in every theme");
+  }
   // Tag paging
   std::vector<std::string> tags; for (int i = 0; i < 20; ++i) tags.push_back("t" + std::to_string(i));
   int pages = 0; auto page = tagPage(tags, 8, 0, pages); check(pages == 3 && page.size() == 7 && page[0] == "t0", "7 tags + more per page");

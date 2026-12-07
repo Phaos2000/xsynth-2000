@@ -79,8 +79,19 @@ int main() {
     kb.keyboardFocus = mutButton(MutGenerate); ms::key(kb, Key::BackTab);
     check(sameRect(kb.keyboardFocus, mutButton(MutCancel)), "Tab skips unavailable Keep and Undo");
     check(ms::key(kb, Key::Char, U' ').kind == ms::Outcome::Cancel, "Space cancels");
+    check(ms::key(kb, Key::Enter).kind == ms::Outcome::Cancel, "Enter cancels instead of generating when CANCEL is focused");
+    kb.keyboardFocus = mutMode(2); ms::key(kb, Key::Enter); check(kb.mode == ms::Mode::Breed, "Enter selects focused mode");
+    kb.keyboardFocus = MutOption; check(ms::key(kb, Key::Enter).kind == ms::Outcome::PartnerMenu, "Enter opens focused partner menu");
+    kb.keyboardFocus = MutStrength; int strength = kb.strength;
+    check(ms::key(kb, Key::Enter).kind == ms::Outcome::Redraw && kb.strength == strength, "Enter on strength does not generate or alter its value");
+    kb.keyboardFocus = mutButton(MutCancel);
+
     kb.busy = true; ms::key(kb, Key::Tab);
     check(ms::key(kb, Key::Char, U' ').kind == ms::Outcome::Stop, "Space can stop the busy operation");
+    check(ms::key(kb, Key::Enter).kind == ms::Outcome::Stop, "Enter can stop the busy operation");
+    kb.keyboardFocus = mutButton(MutUndo);
+    check(ms::key(kb, Key::Enter).kind == ms::Outcome::Redraw, "Stale disabled focus cannot trigger a default action");
+
   }
   if (failures) { std::cerr << failures << " mutate sheet check(s) failed\n"; return 1; }
   std::cout << "mutate sheet tests passed\n"; return 0;

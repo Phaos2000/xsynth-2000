@@ -138,7 +138,7 @@ private:
     case WM_KEYDOWN: {
       menu::MenuKey k;
       switch (wp) { case VK_UP: k = menu::MenuKey::Up; break; case VK_DOWN: k = menu::MenuKey::Down; break; case VK_LEFT: k = menu::MenuKey::Left; break;
-                    case VK_RIGHT: k = menu::MenuKey::Right; break; case VK_RETURN: k = menu::MenuKey::Enter; break; case VK_ESCAPE: k = menu::MenuKey::Escape; break; default: return true; }
+                    case VK_RIGHT: k = menu::MenuKey::Right; break; case VK_RETURN: case VK_SPACE: k = menu::MenuKey::Enter; break; case VK_ESCAPE: k = menu::MenuKey::Escape; break; default: return true; }
       r = module.key(p, k); break;
     }
     case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_MOUSEWHEEL: case WM_MOUSELEAVE: case WM_KEYUP: case WM_CHAR: case WM_SYSCHAR: return true;
