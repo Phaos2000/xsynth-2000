@@ -80,6 +80,11 @@ class Processor : public AudioEffect, private xs::PerformanceRenderer {
 public:
   Processor() { setControllerClass(ControllerID);engine.state=xs::newInstanceState();states.restore(engine.state);engine.setAssets(&xs::table::factoryBank());protection.prepare(44100,1,20,-1,true); }
   uint32 PLUGIN_API getLatencySamples() override {return uint32(protection.latency);}
+  // A host may cache this result before any note or automation arrives.
+  // ARP Latch, sustained notes, and legal release modulation cannot be
+  // described by a fixed finite upper bound. Do not advertise zero or
+  // a transient voice-count-dependent value that can truncate a bounce.
+  uint32 PLUGIN_API getTailSamples() override {return kInfiniteTail;}
   uint32 PLUGIN_API getProcessContextRequirements() override {
     return IProcessContextRequirements::kNeedTempo | IProcessContextRequirements::kNeedProjectTimeMusic |
            IProcessContextRequirements::kNeedTransportState | IProcessContextRequirements::kNeedBarPositionMusic |

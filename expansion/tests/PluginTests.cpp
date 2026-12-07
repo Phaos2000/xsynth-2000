@@ -54,6 +54,7 @@ static void tailHostDiagnostic(IComponent* component, IAudioProcessor* processor
     MemoryStream input(bytes.data(),bytes.size());
     check(component->setState(&input)==kResultOk,"tail state restore");
     const auto cached=processor->getTailSamples();
+    check(cached==kInfiniteTail,"cached tail declaration must cover future latch and release automation");
     check(component->setActive(true)==kResultOk&&processor->setProcessing(true)==kResultOk,"tail activate");
     float left[block]{},right[block]{};float* channels[]={left,right};
     AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
@@ -88,6 +89,7 @@ static void tailHostDiagnostic(IComponent* component, IAudioProcessor* processor
     EventList off;Event o{};o.type=Event::kNoteOffEvent;o.noteOff.pitch=60;o.noteOff.noteId=61;off.addEvent(o);
     const auto released=render(int(std::ceil(3.*sampleRate/block)),&off,mode==1?&pedal:nullptr);
     const auto queried=processor->getTailSamples();
+    check(queried==cached,"tail policy changed during live processing");
     // The direct fixture must have real post-note-off audio. Report rather
     // than assert its exact duration: decay depends on the authored patch.
     check(released.last>=int64_t(processor->getLatencySamples()),"tail fixture had no post-latency release");
@@ -101,6 +103,7 @@ static void tailHostDiagnostic(IComponent* component, IAudioProcessor* processor
     const auto stopped=render(int(std::ceil(sampleRate/block)));
     ParameterChanges panic;panic.addParameterData(xs::hostId(xs::AllSoundsOff),index)->addPoint(0,1.,index);
     const auto killed=render(8,nullptr,&panic);check(killed.last==-1&&killed.silentBlocks==8,"all sounds off did not clear tail");
+    check(processor->getTailSamples()==cached,"panic changed cache-safe tail policy");
     std::cout<<"TAIL mode="<<mode<<" rate="<<sampleRate<<" cached="<<cached<<" requery="<<queried
       <<" releaseLast="<<released.last<<" releaseSilentBlocks="<<released.silentBlocks
       <<" stopLast="<<stopped.last<<" panicLast="<<killed.last<<'\n';

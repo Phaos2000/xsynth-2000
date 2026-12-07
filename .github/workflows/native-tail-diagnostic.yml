@@ -1,7 +1,7 @@
-name: Native tail and silence diagnostic (Windows)
+name: Native tail policy experiment (Windows)
 on:
   push:
-    branches: [validation/native-tail-diagnostic]
+    branches: [validation/native-tail-policy]
 permissions:
   contents: read
 jobs:
