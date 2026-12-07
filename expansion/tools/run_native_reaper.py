@@ -238,6 +238,10 @@ def qualification(args):
     project = root / "xsynth-native.rpp"
     common = [str(app), "-newinst", "-nosplash", "-ignoreerrors", "-cfgfile", str(config)]
     offline_only = system == "Darwin" and not mac_output_available()
+    inspector = root / "inspect-reaper"
+    if system == "Darwin":
+        source = Path(__file__).with_name("inspect_native_reaper.swift")
+        subprocess.run(["xcrun", "swiftc", str(source), "-o", str(inspector)], check=True)
     for phase in ("create", "reopen"):
         arguments = ["-new"] if phase == "create" else [str(project)]
         env = dict(os.environ, XS_REAPER_ROOT=str(root), XS_REAPER_PHASE=phase, XS_REAPER_PRESET=str(preset), XS_REAPER_PRESET_CUTOFF=str(cutoff),
@@ -258,10 +262,25 @@ def qualification(args):
                                        stderr=subprocess.STDOUT, env=env)
             try:
                 mapped = False
-                deadline = time.monotonic() + 120
+                started = time.monotonic()
+                deadline = started + 120
+                next_inspection = started + 12
+                sampled = False
                 while process.poll() is None:
                     session = root / "session.log"
                     log = session.read_text(errors="replace") if session.exists() else ""
+                    if system == "Darwin" and time.monotonic() >= next_inspection:
+                        next_inspection = time.monotonic() + 24
+                        with (root / (phase + "-windows.log")).open("a") as windows:
+                            try:
+                                subprocess.run([str(inspector), str(process.pid)], stdout=windows,
+                                               stderr=subprocess.STDOUT, timeout=12)
+                            except subprocess.TimeoutExpired:
+                                print("window inspection timed out", file=windows)
+                        if not sampled:
+                            sampled = True
+                            subprocess.run(["/usr/bin/sample", str(process.pid), "1", "1", "-file",
+                                            str(root / (phase + "-sample.log"))], capture_output=True, timeout=12)
                     if phase + " FAIL " in log:
                         raise RuntimeError(log)
                     if not mapped and phase + " version=" in log:

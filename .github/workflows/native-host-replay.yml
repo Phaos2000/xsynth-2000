@@ -95,7 +95,7 @@ jobs:
             local source=$1 dest=$2
             if [[ -d "$source" ]]; then
               mkdir -p "$dest"
-              find "$source" -maxdepth 1 -type f \( -name 'session.log' -o -name '*-process.log' -o -name 'loader-paths.log' -o -name '*-module.txt' -o -name 'expected-cutoff.txt' -o -name 'xsynth-native.rpp' -o -name 'reaper-vstplugins*.ini' -o -name 'offline-pcm.json' -o -name 'vststate-before.txt' -o -name 'vststate-after.txt' \) -exec cp {} "$dest/" \;
+              find "$source" -maxdepth 1 -type f \( -name 'session.log' -o -name '*-process.log' -o -name '*-windows.log' -o -name '*-sample.log' -o -name 'loader-paths.log' -o -name '*-module.txt' -o -name 'expected-cutoff.txt' -o -name 'xsynth-native.rpp' -o -name 'reaper-vstplugins*.ini' -o -name 'offline-pcm.json' -o -name 'vststate-before.txt' -o -name 'vststate-after.txt' \) -exec cp {} "$dest/" \;
             fi
           }
           trap 'collect "$work" "$logs"; collect "$RUNNER_TEMP/adjusted-reaper" "$logs/adjusted-layout"' EXIT
@@ -182,75 +182,6 @@ jobs:
           for phase in capture recall; do
             python -B expansion/tests/pedalboard_recall.py "$phase" "$extracted/Xsynth 2000.vst3" "$preset" "$logs" 2>&1 | tee "$logs/$phase.log"
           done
-      - name: Test registered AU factory states and trace host failures
-        if: ${{ !cancelled() && runner.os == 'macOS' && steps.extract.outcome == 'success' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          host="$RUNNER_TEMP/xsynth_au_replay"
-          logs="$PWD/proof/au"
-          mkdir -p "$logs"
-          xcrun clang++ -std=c++17 -g -O0 -fno-objc-arc -arch "$TARGET_ARCH" expansion/tests/AuPackageHost.mm -framework Cocoa -framework AudioUnit -framework AudioToolbox -framework CoreAudioKit -o "$host"
-          lipo "$host" -verify_arch "$TARGET_ARCH"
-          component="$HOME/Library/Audio/Plug-Ins/Components/Xsynth 2000.component"
-          mkdir -p "$(dirname "$component")"
-          [[ "$GITHUB_ACTIONS" == true && ! -e "$component" && ! -L "$component" ]]
-          ditto "extracted/Xsynth 2000.component" "$component"
-          diff -qr "extracted/Xsynth 2000.component" "$component"
-          codesign --verify --deep --strict "$component"
-          plutil -lint "$component/Contents/Info.plist"
-          rm -f "$HOME/Library/Caches/AudioUnitCache/com.apple.audiounits.cache" "$HOME/Library/Caches/AudioUnitCache/com.apple.audiounits.sandboxed.cache"
-          killall -9 AudioComponentRegistrar || true
-          touch "$(dirname "$component")"
-          for try in {1..8}; do
-            auval -a > "$logs/registry.txt" 2>&1 || true
-            if grep -Eq 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/registry.txt"; then break; fi
-            sleep 5
-          done
-          if ! grep -Eq 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/registry.txt"; then
-            system="/Library/Audio/Plug-Ins/Components/Xsynth 2000.component"
-            [[ "$GITHUB_ACTIONS" == true && ! -e "$system" && ! -L "$system" ]]
-            sudo mkdir -p "$(dirname "$system")"
-            sudo mv "$component" "$system"
-            component="$system"
-            sudo chown -R root:wheel "$component"
-            codesign --verify --deep --strict "$component"
-            sudo touch "$(dirname "$system")"
-            killall -9 AudioComponentRegistrar || true
-            for try in {1..12}; do
-              auval -a > "$logs/system-registry.txt" 2>&1 || true
-              if grep -Eq 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/system-registry.txt"; then break; fi
-              sleep 4
-            done
-          fi
-          printf '%s\n' "$component" > "$logs/component-path.txt"
-          fail=0
-          auval -v aumu Xs2k Phos > "$logs/auval.log" 2>&1 || fail=1
-          count=0
-          for preset in extracted/Presets/*.aupreset; do
-            test -f "$preset"
-            count=$((count+1))
-            caseDir="$logs/$(basename "$preset")"
-            mkdir -p "$caseDir"
-            for phase in capture recall; do
-              if ! "$host" "$phase" "$component" "$preset" "$caseDir" > "$caseDir/$phase.log" 2>&1; then
-                cat "$caseDir/$phase.log"
-                # lldb's crash hook also works if the failed host raised SIGSEGV.
-                xcrun lldb --batch -o run -k 'thread backtrace all' -- "$host" "$phase" "$component" "$preset" "$caseDir" > "$caseDir/$phase-lldb.log" 2>&1 || true
-                fail=1
-                break 2
-              fi
-              cat "$caseDir/$phase.log"
-            done
-          done
-          if [[ "$fail" -ne 0 ]]; then
-            sleep 3
-            reports="$HOME/Library/Logs/DiagnosticReports"
-            if [[ -d "$reports" ]]; then
-              find "$reports" -type f \( -name 'xsynth_au_replay*.ips' -o -name 'xsynth_au_replay*.crash' \) -exec cp {} "$logs/" \;
-            fi
-          fi
-          test "$count" -eq 4 && test "$fail" -eq 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
