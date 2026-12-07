@@ -3,6 +3,7 @@
 #pragma once
 #include "MutateGuard.h"
 #include "ArpState.h"
+#include "WaveBake.h"
 
 namespace xs::mutate {
 enum class BConflict { None, OscSource, RomTable, UserTable, Routing, Structure, DiscretePolicy, SeedMorph, ArpPattern, Overlay, EngineEffect, Unavailable };
@@ -56,9 +57,8 @@ inline bool sameActiveRoutes(const Patch &a, const Patch &b) {
   }
   return true;
 }
-// Same preparation/order as the quality guard's real offline render. A
-// parameter-only receiver is insufficient: e.g. Engine::set(LfoPhase)
-// clears the corresponding run mode. Always prove the actual engine state.
+// Prepare the scalar endpoints on a real engine before checking a snapshot.
+// Setting the LFO phase can also clear the corresponding run mode.
 inline std::unique_ptr<Engine> bEngine(const Patch &p) {
   auto e = std::make_unique<Engine>();
   e->state = p.state; e->setAssets(&table::factoryBank(), &p.doc, 0); e->reset(48000);

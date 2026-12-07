@@ -1,10 +1,12 @@
 // GPL-2.0-or-later. Exercise the built VST3 through its public interfaces.
 #define NOMINMAX
 #include "Core.h"
+#include "Morph.h"
 #include "ArpState.h"
 #include "ArpSlotHost.h"
 #include "ArpEdit.h"
 #include "ProtectState.h"
+#include "MutateRender.h"
 #include <deque>
 #include <limits>
 #include <initializer_list>
@@ -453,6 +455,59 @@ static void checks(IPluginFactory& factory,FUnknown& host){
 }
 } // namespace morph_timing_host
 
+// Drive the guard gesture independently through the public DLL. PROTECT OFF
+// retains its fixed latency. Compare after exactly the published delay.
+static void mutationGuardHostParity(IPluginFactory *factory, HostApplication &host) {
+  using namespace xs;
+  auto fixture=newInstanceState();
+  fixture[ArpState]=.5;fixture[ArpSlot]=2./3;fixture[ArpRate]=1;fixture[ArpRestart]=1;fixture[ArpChance]=1;fixture[ArpGate]=.24;
+  fixture[24]=.2;fixture[21]=.67;fixture[VoiceMode]=1;
+  fixture[MorphSnapshots]=1;fixture[MorphPosition]=.46;fixture[MorphYPosition]=.12;
+  fixture[MorphDepth]=.85;fixture[MorphGlide]=.16;fixture[MorphSourceExtension]=.5;
+  fixture[MorphYSource]=double(morph::NoteRandom)/(MorphHostSourceCount-1);
+  writeSource([&](int id,double v){fixture[id]=v;},0,1);fixture[matrixId(0,2)]=.67;
+  table::Document doc;doc.matrixTargets[0]=ArpGateDestination;
+  auto arpPatch=std::make_shared<arp::Patch>();auto&pattern=arpPatch->slots[2];pattern.length=3;
+  pattern.steps[0].modA=80;pattern.steps[0].ratch=2;pattern.steps[1].modA=-75;pattern.steps[1].note=12;
+  pattern.steps[2].modA=40;pattern.steps[2].note=-5;doc.arp=arpPatch;
+  auto snapshots=std::make_shared<morph::Set>();snapshots->overlays[0].put(21,.23);snapshots->overlays[1].put(21,.9);
+  snapshots->overlays[2].put(21,.41);doc.morph=snapshots;
+  mutate::RenderSpec spec;spec.rate=44100;spec.bpm=137;spec.hold=4621./44100;spec.tail=3401./44100;
+  const auto expected=mutate::render(fixture,doc,spec);
+  check(expected.size()==8022&&std::any_of(expected.begin(),expected.end(),[](float v){return std::abs(v)>1.e-5f;}),"audible mutation guard reference");
+  auto packed=protect::encodeHost(fixture,doc,false);
+  PClassInfo info{};check(factory->getClassInfo(0,&info)==kResultOk,"guard parity class");
+  for(int block:{17,64,127}) {
+    IComponent *component=nullptr;IAudioProcessor *processor=nullptr;
+    check(factory->createInstance(info.cid,IComponent::iid.toTUID(),reinterpret_cast<void**>(&component))==kResultOk&&
+          component->initialize(&host)==kResultOk&&component->queryInterface(IAudioProcessor::iid.toTUID(),reinterpret_cast<void**>(&processor))==kResultOk,"fresh guard parity processor");
+    ProcessSetup setup{};setup.processMode=kOffline;setup.symbolicSampleSize=kSample32;setup.maxSamplesPerBlock=block;setup.sampleRate=44100;
+    MemoryStream stream(packed.data(),packed.size());
+    check(processor->setupProcessing(setup)==kResultOk&&component->setState(&stream)==kResultOk&&
+          component->activateBus(kAudio,kOutput,0,true)==kResultOk&&component->activateBus(kEvent,kInput,0,true)==kResultOk&&
+          component->setActive(true)==kResultOk&&processor->setProcessing(true)==kResultOk,"prepare guard parity processor");
+    const int latency=int(processor->getLatencySamples()),on=2205,off=on+4621,total=on+8022+latency;
+    std::vector<float> actual;actual.reserve(expected.size());
+    for(int at=0;at<total;at+=block){
+      const int n=std::min(block,total-at);EventList notes;
+      if(on>=at&&on<at+n){Event e{};e.sampleOffset=on-at;e.type=Event::kNoteOnEvent;e.noteOn.pitch=48;e.noteOn.noteId=1;e.noteOn.velocity=.8f;check(notes.addEvent(e)==kResultOk,"guard key down");}
+      if(off>=at&&off<at+n){Event e{};e.sampleOffset=off-at;e.type=Event::kNoteOffEvent;e.noteOff.pitch=48;e.noteOff.noteId=1;check(notes.addEvent(e)==kResultOk,"guard key up");}
+      ProcessContext context{};context.state=ProcessContext::kPlaying|ProcessContext::kTempoValid|ProcessContext::kProjectTimeMusicValid|
+        ProcessContext::kBarPositionValid|ProcessContext::kTimeSigValid;
+      context.sampleRate=44100;context.tempo=137;context.timeSigNumerator=context.timeSigDenominator=4;
+      context.projectTimeMusic=(at-on)*137./(60.*44100);context.barPositionMusic=4.*std::floor(context.projectTimeMusic/4.);
+      float l[127]{},r[127]{};float *channels[]={l,r};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
+      ProcessData data{};data.processMode=kOffline;data.symbolicSampleSize=kSample32;data.numSamples=n;data.processContext=&context;
+      data.numOutputs=1;data.outputs=&bus;data.inputEvents=&notes;check(processor->process(data)==kResultOk,"render host mutation gesture");
+      for(int i=0;i<n;++i)if(at+i>=on+latency)actual.push_back(.5f*(l[i]+r[i]));
+    }
+    check(actual==expected,"native host and mutation guard samples differ");
+    check(processor->setProcessing(false)==kResultOk&&component->setActive(false)==kResultOk,"stop guard parity processor");
+    processor->release();component->terminate();component->release();
+  }
+}
+
+
 int main(int argc, char **argv) {
   try {
     const bool arpParity=argc==4&&!std::strcmp(argv[2],"--arp-worker-parity");
@@ -531,6 +586,7 @@ int main(int argc, char **argv) {
       controller->terminate();controller->release();processor->release();component->terminate();component->release();factory->release();
       auto exit=reinterpret_cast<bool (*)()>(GetProcAddress(dll,"ExitDll"));if(exit)exit();FreeLibrary(dll);return 0;
     }
+    mutationGuardHostParity(factory,host);
     auto render = [&](int blockSize) {
       component->setActive(true);
       processor->setProcessing(true);

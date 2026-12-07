@@ -7,11 +7,7 @@
 #include <algorithm>
 #endif
 #include "Core.h"
-#include "Morph.h"
-#include "Arp.h"
-#include "ArpScheduler.h"
-#include "ArpSlotHost.h"
-#include "ArpMatrixModulation.h"
+#include "PerformanceRenderer.h"
 #include "NewInstanceDefaults.h"
 #include "OutputProtect.h"
 #include "ProtectState.h"
@@ -63,58 +59,16 @@ bool load(IBStream *stream,xs::State&state,xs::table::Document* assets=nullptr,b
   if(assets)*assets=std::move(doc);return true;
 }catch(...){return false;}
 }
-struct DenormalGuard {
- unsigned previous=_mm_getcsr();
- DenormalGuard(){_mm_setcsr(previous|0x8040);}
- ~DenormalGuard(){_mm_setcsr(previous);}
-};
-class Processor : public AudioEffect {
-  xs::Engine engine;
-  xs::morph::Runtime morph; // MORPH layer between host writes and the engine (inert with no snapshots)
-  xs::morph::TickClock morphTick;
-  uint32_t morphNoise=0x6d6f7270;
+class Processor : public AudioEffect, private xs::PerformanceRenderer {
   std::atomic<double> morphShown{-1},morphShownY{0};       // live position for the editor (-1 = inactive)
   std::atomic<int> morphAuditionPoint{-1};  // editor EDIT: snapshot 0..3; HOLD: 4..7 (impulse glide); -1 = live
   xs::protect::Engine protection;
-  // ARP between note input and the engine: pass-through when OFF. Runs in chunks of <= 64 samples
-  // (Arp.h contract), so its output never exceeds MinOutCapacity events per chunk.
-  xs::arp::Engine arp;
-  std::array<xs::arp::Out,xs::arp::MinOutCapacity> arpOut{};
-  xs::arp::HostInputs arpIn{};
-  int arpOutCount=0,arpOutNext=0,arpChunkStart=0,arpChunkEnd=0;
-  xs::arp::SlotTransition slotTransition;
-  xs::arp::SlotSelection slotSelection;
   std::atomic<uint32_t> arpMonitor{xs::arp::MonitorSnapshot{}.pack()};
   uint16_t arpMonitorSequence=0;
   xs::arp::learn::Capture arpLearnCapture;uint64_t learnRevision=uint64_t(-1),learnGeneration=uint64_t(-1);
   void invalidateArpMonitor(){auto m=xs::arp::MonitorSnapshot::unpack(arpMonitor.load(std::memory_order_relaxed));m.unavailable();arpMonitor.store(m.pack(),std::memory_order_relaxed);}
   static_assert(std::atomic<uint32_t>::is_always_lock_free,"ARP slot telemetry must remain lock-free");
-  unsigned slotExplicitWrites=0;
-  xs::arp::SustainRouter sustainRouter;
-  void arpReset(){invalidateArpMonitor();arpLearnCapture.publish(0,{});learnRevision=learnGeneration=uint64_t(-1);arp.panic();arpOutCount=arpOutNext=0;arpChunkStart=arpChunkEnd=0;slotTransition.reset();sustainRouter.reset();engine.setArpMods(0,0);}
-  xs::arp::matrix::Values arpMatrixValues;
-  void arpSettings(){
-    using namespace xs; const auto &s=engine.state; auto &a=arp.settings;
-    a.state=arp::State(discrete(ArpState,s[ArpState]));
-    arpMatrixValues={};
-    if(a.state!=arp::State::Off&&engine.arpMatrixSlots())arpMatrixValues=arp::matrix::evaluate(s,engine.arpMatrixTargets(),engine.arpMatrixSlots(),[&](int l){return engine.morphLfo(l);});
-    a.order=arp::Order(discrete(ArpOrder,s[ArpOrder]));
-    a.stepBeats=ArpRateBeats[discrete(ArpRate,s[ArpRate])];a.octaves=1+discrete(ArpOctaves,s[ArpOctaves]);
-    a.octOrder=arp::OctOrder(discrete(ArpOctOrder,s[ArpOctOrder]));a.gate=arpGate(arpMatrixValues.effective(ArpGate,s[ArpGate]));a.swing=arpSwing(s[ArpSwing]);
-    a.chance=arpMatrixValues.effective(ArpChance,s[ArpChance]);a.velocity=arp::VelSource(discrete(ArpVelocity,s[ArpVelocity]));a.restart=arp::Restart(discrete(ArpRestart,s[ArpRestart]));
-    a.fill=s[ArpFill]>=.5;a.transpose=discrete(ArpTranspose,s[ArpTranspose])-24;a.scaleRoot=discrete(ArpScaleRoot,s[ArpScaleRoot]);
-    a.scale=arp::Scale(discrete(ArpScale,s[ArpScale]));a.degrees=s[ArpNoteMode]>=.5;a.accent=arpMatrixValues.effective(ArpAccent,s[ArpAccent]);
-    a.chord=discrete(ArpChord,s[ArpChord])-1;a.chordMode=arp::chords::Mode(discrete(ArpChordMode,s[ArpChordMode]));a.chordShape=discrete(ArpChordShape,s[ArpChordShape]);
-    a.chordVoice=arp::chords::Voicing(discrete(ArpChordVoice,s[ArpChordVoice]));a.chordInv=discrete(ArpChordInv,s[ArpChordInv]);
-  }
-  static void onArpSlot(void* context,int offset,int slot,const xs::arp::Pattern::Play*play,const xs::arp::Settings&before,xs::arp::Settings&after){
-    auto&self=*static_cast<Processor*>(context);
-    self.slotTransition.prepare(offset,slot,play,offset==0?self.slotExplicitWrites:0,before,after,[&](int id,double value){
-      // ARP may precompute future samples. MORPH position is constant across
-      // each chunk; preview the effective value without changing live state.
-      return self.arpMatrixValues.effective(id,self.morph.previewBaseWrite(id,value));
-    });
-  }
+  void arpReset(){invalidateArpMonitor();arpLearnCapture.publish(0,{});learnRevision=learnGeneration=uint64_t(-1);resetArp();}
   std::atomic<bool> protectEnabled{true}; // New instances ON; old host states without metadata restore OFF.
   const xs::table::Bank* factory=&xs::table::factoryBank();
   std::atomic<double> editorTempo{120},editorRate{44100};
@@ -124,7 +78,7 @@ class Processor : public AudioEffect {
   uint64_t stateGeneration=0;
 
 public:
-  Processor() { arp.setSlotHook({this,onArpSlot});setControllerClass(ControllerID);engine.state=xs::newInstanceState();states.restore(engine.state);engine.setAssets(&xs::table::factoryBank());protection.prepare(44100,1,20,-1,true); }
+  Processor() { setControllerClass(ControllerID);engine.state=xs::newInstanceState();states.restore(engine.state);engine.setAssets(&xs::table::factoryBank());protection.prepare(44100,1,20,-1,true); }
   uint32 PLUGIN_API getLatencySamples() override {return uint32(protection.latency);}
   uint32 PLUGIN_API getProcessContextRequirements() override {
     return IProcessContextRequirements::kNeedTempo | IProcessContextRequirements::kNeedProjectTimeMusic |
@@ -262,17 +216,12 @@ public:
                                                                                  : kResultFalse;
   }
   tresult PLUGIN_API process(ProcessData &data) override {
-    DenormalGuard denormals;
+    xs::PerformanceDenormals denormals;
     bool numericChanged=false;
     xs::StateMessage restored;
     const xs::table::Document* restoredAssets=nullptr;int assetOwner=-1;
     if(states.audioRestore(restored,restoredAssets,assetOwner)) {
-      if(restored.applyParameters){engine.setAssets(factory,restoredAssets,assetOwner);for(int i=0;i<xs::Count;++i)if(!restored.preservePerformance || (i!=30&&i!=31&&i!=xs::AllNotesOff&&i!=xs::AllSoundsOff&&i!=xs::Pressure&&i!=xs::Sustain&&i!=xs::Sostenuto))engine.set(i,restored.value[i]);
-        if(!restored.preservePerformance)morph.resetExpression();
-        morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);morphTick.reset();
-        const int arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);sustainRouter.reset(restored.preservePerformance?sustainRouter.physical:restored.value[xs::Sustain]>=.5);
-        if(restoredAssets&&restoredAssets->arp)arp.restorePatch(*restoredAssets->arp,arpSlot);
-        else arp.restorePatch(xs::arp::Patch{},arpSlot);slotSelection.restore(arp);}
+      if(restored.applyParameters)restoreSound(restored.value,factory,restoredAssets,assetOwner,restored.preservePerformance);
       else if(restoredAssets){
         engine.setMatrixTargets(restoredAssets->matrixTargets);
         if(restoredAssets->arp&&(restored.arpEditSlots||restored.arpEditKeep||restored.arpEditChords))
@@ -294,11 +243,10 @@ public:
       engine.transport(c.tempo,(c.state&ProcessContext::kTempoValid)!=0,
         c.projectTimeMusic,(c.state&ProcessContext::kProjectTimeMusicValid)!=0,playing);
     } else {engine.transport(0,false,0,false,false);arpClock.valid=false;}
-    struct Lane {
+    struct Lane : xs::PerformanceLane {
       IParamValueQueue *queue;
-      int id,index,count,offset,previousOffset,priority;
+      int index,count,priority;
       double value,previousValue;
-      bool available,continuous;
       void advance() {
         available=index<count && queue->getPoint(index,offset,value)==kResultOk;
         ++index;
@@ -339,16 +287,7 @@ public:
       }
       (void)sample;
     };
-    // ARP chunk: host note events in [start, start + n) go through the arp; its output is applied per sample.
-    auto runArp=[&](int start,int n) {
-      slotTransition.reset();arpSettings();
-      int inCount=0;
-      const auto route=sustainRouter.prepare(arp.settings.state!=xs::arp::State::Off,arp.enteringDirect());
-      if(route.arpChanged)arpIn[inCount++]={0,0,route.arpValue,0.f,-1,xs::arp::Input::Sustain};
-      // Never let a held direct pedal catch generated note-offs. On ARP -> direct
-      // the ToDirect barrier re-engages the pedal after releasing generated notes.
-      const bool directDown=route.directValue&&!route.deferDirect;
-      if((engine.state[xs::Sustain]>=.5)!=directDown)engine.set(xs::Sustain,directDown?1.:0.);
+    auto gather=[&](int start,int n,xs::arp::HostInputs&arpIn,int&inCount) {
       while(eventReady && (n==0 || event.sampleOffset<start+n || start+n>=data.numSamples)) {
         const int off=std::clamp(int(event.sampleOffset)-start,0,std::max(0,n-1));
         if(event.type==Event::kNoteOnEvent)xs::arp::appendHostNoteOn(arpIn,inCount,off,event.noteOn.pitch,event.noteOn.channel,event.noteOn.velocity,event.noteOn.noteId);
@@ -356,33 +295,11 @@ public:
         ++eventIndex;
         eventReady=eventIndex<eventCount && data.inputEvents->getEvent(eventIndex,event)==kResultOk;
       }
-      xs::arp::stableSort(arpIn.begin(),arpIn.begin()+inCount,[](const xs::arp::Input&a,const xs::arp::Input&b){return a.offset<b.offset;});
-      xs::arp::Clock c=xs::arp::offsetClock(arpClock,start,arp.settings.freeBpm);
-      arpOutCount=arp.process(c,n,arpIn.data(),inCount,arpOut.data(),int(arpOut.size()));arpOutNext=0;arpChunkStart=start;arpChunkEnd=start+n;
     };
-    auto applyArp=[&](int sample) {
-      if(slotTransition.offset>=0&&arpChunkStart+slotTransition.offset==sample){
-        auto announce=[&](int id,double v){
-          const bool changed=morph.hostValue(engine.state.data(),id)!=v;
-          if(!morph.write(id,v,engine))engine.set(id,v);
-          if(changed&&data.outputParameterChanges){int32 qIndex=0,pIndex=0;auto*q=data.outputParameterChanges->addParameterData(xs::hostId(id),qIndex);if(q)q->addPoint(sample,v,pIndex);}
-        };
-        for(unsigned k=0;k<xs::arp::SlotPlayIds.size();++k)if(slotTransition.changed&(1u<<k))announce(xs::arp::SlotPlayIds[k],slotTransition.base[k]);
-        announce(xs::ArpSlot,slotTransition.slot/3.);numericChanged=true;slotTransition.reset();
-      }
-      while(arpOutNext<arpOutCount && arpChunkStart+arpOut[arpOutNext].offset<=sample) {
-        const auto &o=arpOut[arpOutNext++];
-        switch(o.kind) {
-          case xs::arp::Out::NoteOn:
-            if(morph.isActive()){morphNoise=morphNoise*1664525u+1013904223u;morph.noteOn(o.value,o.pitch,(morphNoise>>8)/16777216.,engine);}
-            engine.note(o.pitch,true,o.value,o.noteId);break;
-          case xs::arp::Out::NoteOff:engine.note(o.pitch,false,0,o.noteId,(o.flags&xs::arp::Out::KeepPitch)!=0);break;
-          case xs::arp::Out::ModA:engine.setArpMods(o.value,engine.arpMod(1));break;
-          case xs::arp::Out::ModB:engine.setArpMods(engine.arpMod(0),o.value);break;
-          case xs::arp::Out::ToDirect:if((engine.state[xs::Sustain]>=.5)!=sustainRouter.physical)engine.set(xs::Sustain,sustainRouter.physical?1.:0.);break;
-          case xs::arp::Out::Panic:engine.allOff();sustainRouter.reset();numericChanged=true;break;
-        }
-      }
+    auto announce=[&](int sample,int id,double value) {
+      if(!data.outputParameterChanges)return;
+      int32 qIndex=0,pIndex=0;auto*q=data.outputParameterChanges->addParameterData(xs::hostId(id),qIndex);
+      if(q)q->addPoint(sample,value,pIndex);
     };
     auto publishState=[&]{
       if(learnRevision!=arp.heldChordRevision()||learnGeneration!=stateGeneration){
@@ -394,43 +311,19 @@ public:
       else states.audioPublish(engine.state,stateGeneration,engine.assetOwners(),numericChanged);
     };
     morph.setAudition(morphAuditionPoint.load(std::memory_order_relaxed));morph.setTempo(editorTempo.load(std::memory_order_relaxed));
-    if(data.numSamples==0){apply(0);runArp(0,0);applyArp(0);publishState();return kResultOk;}
     bool silent=true;
     const bool protecting=protectEnabled.load(std::memory_order_relaxed);
-    arpChunkEnd=0;arpOutCount=arpOutNext=0;
-    float blockLeft[64],blockRight[64];
-    for(int i=0;i<data.numSamples;) {
-      if(active)apply(i);else slotExplicitWrites=0;
-      if(i==arpChunkEnd){
-        int n=xs::arp::chunkSamples(lanes.data(),active,i,data.numSamples-i);
-        n=xs::arp::matrix::limitedChunk(n,engine.state,engine.arpMatrixSlots(),lanes.data(),active,i);
-        if(morph.isActive())n=std::min(n,morphTick.arpSpan());
-        runArp(i,n);
-      }
-      applyArp(i);
-      if(morph.isActive()&&morphTick.due())morph.tick(engine,morph.inputs(engine));
-      int span=1;
-#ifdef XSYNTH_WORKER_THREADS
-      // Host note events are already consumed by runArp. Bound the render by
-      // its pending outputs AND the independent slot writeback marker.
-      const int nextOut=arpOutNext<arpOutCount?arpChunkStart+arpOut[arpOutNext].offset:-1;
-      const int nextSlot=slotTransition.offset>=0?arpChunkStart+slotTransition.offset:-1;
-      const int untilMorph=morph.isActive()?morphTick.untilTick():64;
-      span=xs::arp::renderSpan(lanes.data(),active,i,data.numSamples-i,arpChunkEnd,nextOut,nextSlot,untilMorph);
-#endif
-      const int rendered=engine.nextBlock(blockLeft,blockRight,span);
-      if(morph.isActive())morphTick.advance(rendered);else morphTick.reset();
-      for(int k=0;k<rendered;++k,++i) {
-        float left=blockLeft[k],right=blockRight[k];
-        protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
-        if(data.numOutputs>0 && data.outputs)
-          for(int c=0;c<data.outputs[0].numChannels;++c) {
-            float y=data.outputs[0].numChannels==1?(left+right)*.5f:c==0?left:right;
-            if(data.symbolicSampleSize==kSample32) { if(data.outputs[0].channelBuffers32[c])data.outputs[0].channelBuffers32[c][i]=y; }
-            else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
-          }
-      }
-    }
+    auto audio=[&](int i,float left,float right) {
+      protection.sample(left,right,left,right,protecting);silent&=left==0&&right==0;
+      if(data.numOutputs>0 && data.outputs)
+        for(int c=0;c<data.outputs[0].numChannels;++c) {
+          float y=data.outputs[0].numChannels==1?(left+right)*.5f:c==0?left:right;
+          if(data.symbolicSampleSize==kSample32) { if(data.outputs[0].channelBuffers32[c])data.outputs[0].channelBuffers32[c][i]=y; }
+          else if(data.outputs[0].channelBuffers64[c])data.outputs[0].channelBuffers64[c][i]=y;
+        }
+    };
+    if(renderPerformance(data.numSamples,arpClock,lanes.data(),active,apply,gather,announce,audio))numericChanged=true;
+    if(data.numSamples==0){publishState();return kResultOk;}
     if(data.numOutputs>0 && data.outputs)data.outputs[0].silenceFlags=silent?((uint64(1)<<data.outputs[0].numChannels)-1):0;
     publishState();
     morphShown.store(morph.isActive()?morph.position():-1.,std::memory_order_relaxed);morphShownY.store(morph.positionY(),std::memory_order_relaxed);

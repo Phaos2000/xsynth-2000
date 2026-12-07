@@ -226,6 +226,10 @@ private:
       }
     }
     auto request = mutation.start(); mutate::GenerateSpec spec; presets::mutatectl::toSpec(request, spec);
+    if(editor.owner->readTempo) {
+      const double bpm = editor.owner->readTempo();
+      if(std::isfinite(bpm) && bpm > 0) spec.render.bpm = bpm;
+    }
     cancel = false; const WPARAM ticket = generation; std::optional<State> partner = partnerState; HWND window = editor.window;
     worker = std::thread([this, origin=std::move(origin), base=std::move(base), spec, partner, window, ticket]() mutable {
       SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);

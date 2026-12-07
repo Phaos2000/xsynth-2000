@@ -1,5 +1,6 @@
 // Mutation phase 2: the quality guard rejects duds, keeps good candidates, is reproducible and fast.
 #include "MutateGuard.h"
+#include "WaveBake.h"
 #include "NewInstanceDefaults.h"
 #include <chrono>
 #include <cmath>
@@ -15,6 +16,41 @@ int main(){
   table::Document users;RenderSpec spec;
   const auto srcAudio=render(init,users,spec);const Features src=measure(srcAudio,rate,hold);
   CHECK(src.valid&&src.rmsDb>-40&&src.peakDb<0,"factory init renders: rms "<<src.rmsDb<<" peak "<<src.peakDb);
+  {
+    RenderSpec r; r.rate=44100; r.bpm=137; r.hold=4621./r.rate; r.tail=3401./r.rate;
+    auto gated=init; gated[ArpState]=.5; gated[ArpSlot]=2./3; gated[ArpRate]=1;
+    auto pattern=std::make_shared<arp::Patch>();
+    for(auto&step:pattern->slots[2].steps)step.on=false;
+    table::Document doc; doc.arp=pattern;
+    const auto rested=render(gated,doc,r);
+    CHECK(rested.size()==8022&&std::all_of(rested.begin(),rested.end(),[](float v){return v==0;}),"selected all-rest pattern yields exact silent duration");
+    CHECK(judge(measure(rested,r.rate,r.hold),src,g,Mode::Mutate)==Silent,"all rests are counted by SILENT");
+    CHECK(!table::renderPatch(gated,doc,r.note,r.velocity,.1,r.rate,table::CapturePoint::Output,{}).empty(),"TABLE capture still excites the patch directly");
+    auto playing=std::make_shared<arp::Patch>(*pattern); auto&slot=playing->slots[2];
+    slot.length=2;slot.steps[0].on=true;slot.steps[0].ratch=2;slot.steps[0].modA=90;slot.steps[1].modA=-75;
+    doc.arp=playing;
+    auto snapshots=std::make_shared<morph::Set>();snapshots->overlays[0].put(21,.17);
+    doc.morph=snapshots;gated[MorphPosition]=.4;gated[MorphDepth]=1;gated[MorphSourceExtension]=.5;gated[MorphGlide]=.16;
+    auto phrase=render(gated,doc,r);
+    CHECK(phrase.size()==rested.size()&&phrase!=rested,"authored ratcheted ARP is audible");
+    for(int block:{1,17,63,127}){auto other=r;other.blockSize=block;CHECK(render(gated,doc,other)==phrase,"combined ARP/MORPH is invariant across host partitions");}
+    auto noMorph=doc;noMorph.morph.reset();CHECK(render(gated,noMorph,r)!=phrase,"ARP MOD A drives audible MORPH");
+    auto tempo=r;tempo.bpm=91;CHECK(render(gated,doc,tempo)!=phrase,"captured transport BPM affects the test note");
+    auto dirty=gated;dirty[30]=.9;dirty[31]=dirty[Pressure]=dirty[Sustain]=dirty[Sostenuto]=1;
+    CHECK(render(dirty,doc,r)==phrase,"held performance controllers are neutralized");
+    auto shortNote=r;shortNote.hold=4619./r.rate;shortNote.tail=3403./r.rate;
+    auto direct=init;direct[19]=0;direct[20]=0;
+    const auto shortAudio=render(direct,{},shortNote),longAudio=render(direct,{},r);
+    CHECK(shortAudio.size()==8022&&longAudio.size()==8022&&std::equal(shortAudio.begin(),shortAudio.begin()+4619,longAudio.begin())&&shortAudio!=longAudio,"two key-up samples in the same control interval produce distinct release audio");
+    auto invalid=r;invalid.rate=std::numeric_limits<double>::quiet_NaN();CHECK(render(gated,doc,invalid).empty(),"invalid render spec fails without allocating audio");
+    GenerateSpec rejected;rejected.count=rejected.maxTries=1;rejected.seconds=10;
+    rejected.options.locks=(1u<<SectionCount)-1;rejected.render=r;rejected.partner=&gated;
+    table::Document resting;resting.arp=pattern;
+    for(auto mode:{Mode::Mutate,Mode::Nearby,Mode::Breed,Mode::Random}){
+      rejected.mode=mode;const auto result=generate(gated,resting,rejected);
+      CHECK(result.tried==1&&result.kept.empty()&&result.rejected[Silent]==1,"guard rejects the emitted all-rest performance in every generation mode");
+    }
+  }
   // Synthetic duds.
   CHECK(judge(measure(tone(220,1e-5,0),rate,hold),src,g,Mode::Mutate)==Silent,"silence");
   CHECK(judge(measure(tone(220,1.4,0),rate,hold),src,g,Mode::Mutate)==Clipping,"clipping");

@@ -103,11 +103,24 @@ static Render render(const Preset&p,int root,double rate,double beats,bool wheel
   auto notes=custom?*custom:phrase(p.phrase,root);const double spb=60.0/p.bpm*rate;const size_t total=size_t((beats+4*(60.0/p.bpm>0?1:1))*spb);
   struct Ev{size_t t;int key;bool on;float v;};std::vector<Ev>ev;for(auto&n:notes){if(n.at>=beats)continue;ev.push_back({size_t(n.at*spb),n.key,true,std::min(1.f,n.vel*velScale)});ev.push_back({size_t((n.at+n.len)*spb),n.key,false,0});}
   std::stable_sort(ev.begin(),ev.end(),[](const Ev&a,const Ev&b){return a.t<b.t||(a.t==b.t&&!a.on&&b.on);});
-  Render out;out.l.resize(total);out.r.resize(total);size_t k=0;morph::Inputs in;
+  Render out;out.l.resize(total);out.r.resize(total);size_t k=0;
   for(size_t i=0;i<total;++i){
-    while(k<ev.size()&&ev[k].t<=i){if(ev[k].on){e->note(ev[k].key,true,ev[k].v);rt.noteOn(ev[k].v,ev[k].key,(i*2654435761u%1000)/1000.);}else e->note(ev[k].key,false);++k;}
-    if((i&15)==0){double w=0;if(wheelRamp){double t=i/(beats*spb);w=std::clamp((t-.4)/.5,0.,1.);}else if(!p.wheel.empty())w=p.wheel[0].second;
-      e->set(31,w);in.wheel=w;in.pressure=e->state[Pressure];in.bend=e->state[30];for(int l=0;l<4;++l)in.lfo[l]=e->morphLfo(l);if(rt.wantsEnvelope()){in.eg[0]=e->morphEnvelope(0);in.eg[1]=e->morphEnvelope(1);}if(p.hasMorph)rt.tick(*e,in);}
+    const bool controlTick = i % morph::TickSamples == 0;
+    if(controlTick){
+      double wheel = 0;
+      if(wheelRamp)wheel=std::clamp((i/(beats*spb)-.4)/.5,0.,1.);
+      else if(!p.wheel.empty())wheel=p.wheel[0].second;
+      e->set(31,wheel);
+    }
+    while(k<ev.size()&&ev[k].t<=i){
+      const auto& event=ev[k++];
+      if(event.on){
+        // The note latches this sample's controllers before the voice starts.
+        if(rt.isActive())rt.noteOn(event.v,event.key,(i*2654435761u%1000)/1000.,*e);
+        e->note(event.key,true,event.v);
+      }else e->note(event.key,false);
+    }
+    if(controlTick&&rt.isActive())rt.tick(*e,rt.inputs(*e));
     e->next();out.l[i]=e->outputLeft();out.r[i]=e->outputRight();}
   return out;}
 struct Stats{double peak=0,rms=0,dc=0,centroid=0,hf=0;bool nan=false;};

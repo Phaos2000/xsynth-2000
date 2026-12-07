@@ -1,10 +1,10 @@
 // GPL-2.0-or-later. Intelligent preset mutation, phase 2: the quality guard (design: mutation/MUTATION-DESIGN.md §3-§4).
-// Every candidate renders one note on a private offline Engine (table::renderPatch, the bake path);
+// Every candidate renders the same MIDI gesture on a private copy of the processor scheduler;
 // the live engine is never touched. Features are measured on the render, rules reject duds,
 // and a sound distance labels survivors near / mid / far. Worker thread only.
 #pragma once
 #include "Mutate.h"
-#include "WaveBake.h"
+#include "MutateRender.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -44,8 +44,9 @@ inline double db(double x) { return 20 * std::log10(std::max(x, 1e-10)); }
 // `hold` = seconds the key is held inside `x` (the rest is the release tail).
 inline Features measure(const std::vector<float> &x, double rate, double hold) {
   Features f; if(x.size() < 4096) return f;
-  double sum = 0, sq = 0, peak = 0; for(float v : x) { sum += v; sq += double(v) * v; peak = std::max(peak, double(std::abs(v))); }
+  double sum = 0, sq = 0, peak = 0; for(float v : x) { if(!std::isfinite(v)) return f; sum += v; sq += double(v) * v; peak = std::max(peak, double(std::abs(v))); }
   const double rms = std::sqrt(sq / x.size()); f.peakDb = detail::db(peak); f.rmsDb = detail::db(rms); f.dc = rms > 0 ? std::abs(sum / x.size()) / rms : 0;
+  if(peak == 0) { f.valid = true; return f; } // all-rest performance: allow SILENT to count it
   constexpr size_t N = 2048; std::vector<std::complex<double>> b(N); std::vector<double> frameDb, frameCentroid;
   double eAll = 0, eHigh = 0, flatSum = 0, cSum = 0, wSum = 0;
   for(size_t at = 0; at + N <= x.size(); at += N) {
@@ -56,7 +57,7 @@ inline Features measure(const std::vector<float> &x, double rate, double hold) {
     const double c = e > 0 ? ec / e : 0; frameDb.push_back(detail::db(std::sqrt(frameSq / N))); frameCentroid.push_back(c);
     if(e > 1e-12) { eAll += e; eHigh += eh; cSum += c * e; wSum += e; flatSum += e * std::exp(logSum / bins) / (e / bins); }
   }
-  if(frameDb.empty() || !(wSum > 0)) return f;
+  if(!(wSum > 0)) { f.valid = true; return f; }
   f.centroid = cSum / wSum; f.high = eHigh / eAll; f.flatness = flatSum / wSum;
   const double top = *std::max_element(frameDb.begin(), frameDb.end()); const double hop = double(N) / rate;
   size_t a = 0; while(a < frameDb.size() && frameDb[a] < top - 3) ++a; f.attack = a * hop;
@@ -100,16 +101,6 @@ inline Reject judge(const Features &f, const Features &source, const Guard &g, M
   if(g.tooClose && mode != Mode::Random && d < l.close) return TooClose;
   if(g.tooFar && mode == Mode::Nearby && d > g.nearbyBand) return TooFar;
   return Accepted;
-}
-
-struct RenderSpec { int note = 48; float velocity = .8f; double hold = 1.5, tail = .5, rate = 48000; };
-// Renders one held note (released after `hold`) on a private engine; empty on silence/failure.
-inline std::vector<float> render(const State &patch, const table::Document &users, const RenderSpec &r, const std::atomic<bool> *cancel = nullptr) {
-  table::ResynthControl control; control.cancel = cancel;
-  const int note = r.note;
-  auto hook = [&](Engine &e, double t) { if(t >= r.hold && t < r.hold + 16 / r.rate) e.note(note, false); };
-  try { return table::renderPatch(patch, users, note, r.velocity, r.hold + r.tail, r.rate, table::CapturePoint::Output, control, nullptr, hook); }
-  catch(const std::exception &) { return {}; }
 }
 
 // A candidate's parameters and immutable USER assets are one sound. Never

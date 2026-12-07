@@ -102,23 +102,11 @@ int main() {
           !compatible.audition.doc.morph, "compatible B uses original source, no slot copy, new scalar overlay");
     check(mutate::render(compatible.audition.state, compatible.audition.doc, assetSpec.render) ==
           mutate::render(match.state, match.doc, assetSpec.render), "compatible flattened B preview renders exact desired audio");
-    // Independently exercise the real engine + runtime at saved B (not
-    // just the helper's flattened parameter receiver).
-    auto liveMorph = std::make_unique<morph::Runtime>(); bool installed = false;
-    auto endpointHook = [&](Engine &engine, double time) {
-      if (!installed) {
-        liveMorph->install(*compatible.kept.doc.morph, compatible.kept.state.data(), engine);
-        liveMorph->setAudition(1); installed = true;
-      }
-      liveMorph->tick(engine, morph::Inputs{}, true);
-      if (time >= assetSpec.render.hold && time < assetSpec.render.hold + 16 / assetSpec.render.rate)
-        engine.note(assetSpec.render.note, false);
-    };
-    auto endpointAudio = table::renderPatch(compatible.kept.state, compatible.kept.doc,
-      assetSpec.render.note, assetSpec.render.velocity, assetSpec.render.hold + assetSpec.render.tail,
-      assetSpec.render.rate, table::CapturePoint::Output, {}, nullptr, endpointHook);
+    // Drive the stored two-point morph to B through the performance scheduler.
+    auto endpoint = compatible.kept.state; endpoint[MorphPosition] = 1;
+    auto endpointAudio = mutate::render(endpoint, compatible.kept.doc, assetSpec.render);
     auto previewAudio = mutate::render(compatible.audition.state, compatible.audition.doc, assetSpec.render);
-    check(endpointAudio == previewAudio, "saved B rendered by real runtime equals flattened audition audio");
+    check(!endpointAudio.empty() && endpointAudio == previewAudio, "saved B rendered by real runtime equals flattened audition audio");
     auto adaptiveA = original, adaptiveB = original;
     std::vector<float> adaptivePCM; for (int frame = 0; frame < 3; ++frame) adaptivePCM.insert(adaptivePCM.end(), pcmA.begin(), pcmA.end());
     adaptiveA.doc.slots[4] = table::prepareUser(adaptivePCM, 256, 3, "Adaptive A", 0, 0, {0.f, .3f, 1.f});
@@ -152,7 +140,24 @@ int main() {
           switched.audition.state[FilterType] == discreteB.state[FilterType], "AT 50% makes same discrete change representable without changing policy");
     auto notePolicy = original; notePolicy.state[MorphSwitch] = 1; notePolicy.state[MorphSnapshots] = 2. / 3;
     notePolicy.state[MorphCurve] = 1. / 3; // exponential at a three-segment B
-    check(mutate::morphBTransfer(notePolicy, discreteB).conflict == BC::DiscretePolicy, "AT NOTE-ON with nonlinear intermediate B must prove actual choice");
+    const auto nonlinear = mutate::morphBTransfer(notePolicy, discreteB);
+    check(nonlinear.conflict == BC::None && nonlinear.audition.state[FilterType] == discreteB.state[FilterType],
+          "AT NOTE-ON exact B audition reaches the stored nonlinear intermediate snapshot");
+    if (nonlinear.conflict == BC::None) {
+      auto playing = nonlinear.kept;
+      playing.state[MorphPosition] = 1. / 3;
+      playing.state[MorphGlide] = 0;
+      auto voice = mutate::bEngine(playing);
+      auto runtime = std::make_unique<morph::Runtime>();
+      runtime->install(*playing.doc.morph, playing.state.data(), *voice);
+      runtime->noteOn(.8, 48, .5, *voice);
+      check(voice->state[FilterType] == notePolicy.state[FilterType],
+            "EXP at raw position one third latches A on a live note");
+      runtime->setAudition(1);
+      runtime->noteOn(.8, 48, .5, *voice);
+      check(voice->state[FilterType] == discreteB.state[FilterType],
+            "EDIT B latches the exact stored filter at the trigger");
+    }
     notePolicy.state[MorphCurve] = 0;
     check(mutate::morphBTransfer(notePolicy, discreteB).conflict == BC::None, "AT NOTE-ON linear intermediate B is compatible");
     auto runA = original; runA.state[lfoFeature(0, 4)] = .25; runA.state[MorphSwitch] = .5;
