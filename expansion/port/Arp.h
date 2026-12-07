@@ -93,6 +93,20 @@ struct Pattern {
   int len(int lane) const { int l = laneLen[lane] ? laneLen[lane] : length; return std::clamp(l, 1, MaxSteps); }
 };
 
+// A queued A-D request already owns the next authored loop boundary. The
+// preview may change the notes inside that loop if its trigger clock agrees.
+inline bool preservesQueuedGrid(const Pattern& authored,const Pattern& candidate,bool keep) {
+  if(!keep && candidate.play.valid) return false;
+  const int length=authored.len(Trig);
+  if(candidate.len(Trig)!=length) return false;
+  for(int i=0;i<length;++i){
+    const int nudge=authored.steps[i].nudge;
+    if(candidate.steps[i].nudge!=nudge) return false;
+    if(nudge && candidate.laneDir[Trig]!=authored.laneDir[Trig]) return false;
+  }
+  return true;
+}
+
 // Immutable preset data; the active slot is the separately saved ArpSlot host parameter.
 struct UserChordMemory {
   uint8_t count = 0;
@@ -196,7 +210,13 @@ class Engine {
   bool keepSettings = false;             // pattern changes keep order, rate, octaves, gate, swing, velocity
 
   // Switch to slot k at the end of the running loop (TRIG lane), or at once when stopped or now = true.
-  void selectSlot(int k, bool now = false) { if(k >= 0 && k < 4) { queuedSlot = k == curSlot ? -1 : k; slotNow = now && queuedSlot>=0; } }
+  void selectSlot(int k, bool now = false) {
+    if(k<0||k>=int(slots.size())) return;
+    queuedSlot=k==curSlot?-1:k;
+    slotNow=now&&queuedSlot>=0;
+    if(queuedSlot>=0&&previewWanted&&!preservesQueuedGrid(slots[curSlot],previewPattern,keepSettings))
+      previewSlot(curSlot,nullptr);
+  }
   void setSlotHook(SlotHook hook) { slotHook=hook; }
   int slot() const { return curSlot; }
   int queued() const { return queuedSlot; }
@@ -205,16 +225,21 @@ class Engine {
 
   // The browser borrows only the sounding slot. The durable pattern stays in
   // slots[] and a queued host switch retains ownership of its destination.
-  void previewSlot(int target,const Pattern* candidate) {
+  bool previewSlot(int target,const Pattern* candidate) {
     if(candidate) {
-      if(target!=curSlot)return;
+      if(target!=curSlot) return false;
+      if(queuedSlot>=0&&!preservesQueuedGrid(authoredPattern(curSlot),*candidate,keepSettings)){
+        if(previewWanted||previewPlaying){previewWanted=false;browserChange=true;}
+        return false;
+      }
       if(!previewWanted&&!previewPlaying&&!patternEditPending&&!browserChange)slots[curSlot]=pattern;
       previewPattern=*candidate;previewWanted=true;
     } else {
-      if(!previewWanted&&!previewPlaying)return;
+      if(!previewWanted&&!previewPlaying) return true;
       previewWanted=false;
     }
     browserChange=true;
+    return true;
   }
   void loadSlot(int target,const Pattern& value){
     if(target<0||target>=int(slots.size()))return;
@@ -312,6 +337,9 @@ class Engine {
     if(c.valid&&c.sigValid&&c.sigDen>0&&c.sigNum>0)beatsPerBar=c.sigNum*4.0/c.sigDen;
     if(c.barValid && std::isfinite(c.barPpq)) { barPpq = c.barPpq; barKnown = true; }
     if(n > 0 && c.valid) clock(c);
+    // KEEP can be unlocked after a grid-safe audition started.
+    if(queuedSlot>=0&&previewWanted&&!keepSettings&&previewPattern.play.valid)
+      previewSlot(curSlot,nullptr);
     const bool changed=browserChange;
     if(changed){
       pattern=previewWanted?previewPattern:slots[curSlot];

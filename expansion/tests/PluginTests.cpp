@@ -685,10 +685,13 @@ static void mutationGuardHostParity(IPluginFactory *factory, HostApplication &ho
 }
 
 
+#include "ArpBrowserHostTest.h"
+
 int main(int argc, char **argv) {
   try {
     const bool arpParity=argc==4&&!std::strcmp(argv[2],"--arp-worker-parity");
-    check(argc==2||arpParity,"plugin argument");
+    const bool arpBrowserOnly=(argc==3||argc==4)&&!std::strcmp(argv[2],"--arp-browser-only");
+    check(argc==2||arpParity||arpBrowserOnly,"plugin argument");
     auto dll = LoadLibraryA(argv[1]);
     check(dll != nullptr, "load DLL");
     auto init = reinterpret_cast<bool (*)()>(GetProcAddress(dll, "InitDll"));
@@ -701,6 +704,13 @@ int main(int argc, char **argv) {
     PFactoryInfo factoryInfo{};
     check(factory->getFactoryInfo(&factoryInfo)==kResultOk && std::strcmp(factoryInfo.vendor,"Phaos")==0,"Phaos vendor identity");
     HostApplication host;
+    if(arpBrowserOnly){
+      arp_browser_host::focused(*factory,host,argc==4?argv[3]:nullptr);
+      factory->release();
+      auto exitDll=reinterpret_cast<bool (*)()>(GetProcAddress(dll,"ExitDll"));
+      if(exitDll)exitDll();
+      FreeLibrary(dll);return 0;
+    }
     PClassInfo info{};
     factory->getClassInfo(0, &info);
     check(std::strcmp(info.name,"Xsynth 2000")==0,"Xsynth 2000 processor name");
@@ -1491,6 +1501,7 @@ int main(int argc, char **argv) {
       controller->setComponentHandler(nullptr);
       std::cout << "PASS morph dirty flag: snapshot edits only; setState/setComponentState never\n";
     }
+    arp_browser_host::run(*factory,host,parent);
     DestroyWindow(parent);
     scaling->release();
     view->release();

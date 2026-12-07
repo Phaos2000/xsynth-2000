@@ -18,7 +18,7 @@ template<class Ui> struct Bridge{
   Ui& ui;
   View view;
   presets::win::CharDecoder chars;
-  int pressed=-1;
+  int pressed=-1,checkedQueue=-1;
   explicit Bridge(Ui& u):ui(u){}
   void refresh(HMODULE module){
     view.factoryFile=pathOverride(L"XSYNTH_ARP_FACTORY_FILE");
@@ -69,6 +69,14 @@ template<class Ui> struct Bridge{
     if(m.available)return m.slot.active==view.slot;
     return !view.observedSlot&&discrete(ArpSlot,ui.owner->read()[ArpSlot])==view.slot;
   }
+  bool mayAudition(const arp::Pattern& candidate,int queued){
+    checkedQueue=queued;
+    if(queued<0)return true;
+    auto v=ui.arpView();
+    if(arp::preservesQueuedGrid(v.authored,candidate,v.assets.arp&&v.assets.arp->keepSettings))return true;
+    silencePreview();view.status="Audition available after queued slot switch";repaint();
+    return false;
+  }
   void preview(int index){
     if(index<0||index>=int(view.filtered.size()))return;
     view.reveal(index);
@@ -76,6 +84,7 @@ template<class Ui> struct Bridge{
     int id=view.filtered[index];
     if(view.previewed!=id){
       auto&e=view.catalog.entries[id];
+      if(!mayAudition(e.pattern,ui.arpMonitor().slot.queued))return;
       if(ui.owner->previewArp&&ui.owner->previewArp(view.slot,&e.pattern)){
         view.previewed=id;view.status=e.name;
       }else{silencePreview();view.status="Audition unavailable";}
@@ -186,7 +195,15 @@ template<class Ui> struct Bridge{
       case WM_KEYDOWN:key(wp);return true;
       case WM_CHAR:character(wchar_t(wp));return true;
       case WM_CANCELMODE:case WM_KILLFOCUS:case WM_DESTROY:close();return false;
-      case WM_TIMER:if(view.previewed>=0&&!current()){silencePreview();view.status="Slot changed. Reopen the browser.";repaint();}return false;
+      case WM_TIMER:
+        if(view.previewed>=0){
+          if(!current()){silencePreview();view.status="Slot changed. Reopen the browser.";repaint();}
+          else{
+            int queued=ui.arpMonitor().slot.queued;
+            if(queued!=checkedQueue)mayAudition(view.catalog.entries[view.previewed].pattern,queued);
+          }
+        }
+        return false;
       case WM_SETCURSOR:{
         if(LOWORD(lp)!=HTCLIENT)return false;
         POINT pt{};GetCursorPos(&pt);ScreenToClient(ui.window,&pt);

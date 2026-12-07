@@ -43,6 +43,7 @@ static void browserWorkflow(const WNDCLASSW& wc, int zoom) {
     extra.pattern.steps[0].note = int8_t(i);
     fixtures.push_back(extra);
   }
+  fixtures[2].pattern.length = 8; // different trigger length from A-D request on the authored slot
   fixtures.back().name = "DOWN-UP INCLUSIVE 1/16 A";
   const auto factoryText = lib::factoryJson(fixtures);
   { std::ofstream out(factory, std::ios::binary); out << factoryText; check(bool(out), "write synthetic pattern set"); }
@@ -129,6 +130,8 @@ static void browserWorkflow(const WNDCLASSW& wc, int zoom) {
   check((SendMessageW(child, WM_GETDLGCODE, 0, 0) & DLGC_WANTALLKEYS) != 0,
         "browser requests keyboard navigation from the host");
   check(!livePreview && edits == 0, "opening must not audition or load");
+  SendMessageW(child, WM_MOUSEMOVE, 0, centre(view::patternRow(2)));
+  check(!livePreview && !previewStarts && !edits, "unsafe audition refused while slot B is queued");
   SendMessageW(child, WM_MOUSEMOVE, 0, centre(view::patternRow(0)));
   check(previewSlot == 2 && livePreview && samePattern(*livePreview, alpha.pattern),
         "mouse hover auditions selected row on audible slot");
@@ -183,6 +186,10 @@ static void browserWorkflow(const WNDCLASSW& wc, int zoom) {
   SendMessageW(child, WM_RBUTTONUP, 0, centre(field));
   key(VK_DOWN); key(VK_RETURN);
   check(!doc.arp->keepSettings && edits == 4, "right-click pattern menu changes KEEP");
+  key(VK_F4); click(view::categoryRow(1)); // OTHER
+  click(view::patternRow(0)); key(VK_RETURN);
+  check(edits==5 && doc.arp->slots[2].length==8 && doc.arpNames[2].text()=="GAMMA",
+        "explicit load remains available for a queued-grid-incompatible preview");
   std::ifstream in(factory, std::ios::binary);
   check(std::string(std::istreambuf_iterator<char>(in), {}) == factoryText,
         "factory file remains byte-identical after native user actions");

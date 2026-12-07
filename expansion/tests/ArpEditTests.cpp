@@ -95,6 +95,50 @@ static void browserGrid(int block,bool keep){
       {18000,60},{24000,60},{32000,60},{40000,60}};
   expect(actual==expected,"audition/cancel dropped, duplicated or moved a note across the host grid");
 }
+static void queuedBrowserGrid(int block){
+  Host h;
+  ar::Patch saved;saved.keepSettings=true;
+  auto& authored=saved.slots[0];authored.length=8;
+  for(auto& step:saved.slots[1].steps)step.note=19;
+  h.arp.restorePatch(saved,0);h.selection.restore(h.arp);
+  ar::Input down{0,60,true,.8f,42};
+  h.run(1301,block,&down);
+  h.selection.request(h.arp,1);
+  expect(h.arp.queued()==1,"queued-browser fixture needs pending slot B");
+  auto candidate=authored;
+  for(auto& step:candidate.steps)step.note=7;
+  candidate.play.valid=true;
+  candidate.play.stepBeats=.5f;
+  candidate.length=4;
+  expect(!h.arp.previewSlot(0,&candidate),"shorter audition advanced a queued loop boundary");
+  h.run(7500,block);
+  candidate.length=32;
+  expect(!h.arp.previewSlot(0,&candidate),"longer audition delayed a queued loop boundary");
+  candidate.length=8;candidate.steps[0].nudge=-8;
+  expect(!h.arp.previewSlot(0,&candidate),"different nudge admitted during queued transition");
+  candidate.steps[0].nudge=0;
+  expect(h.arp.previewSlot(0,&candidate),"matching trigger grid should still audition with KEEP");
+  h.run(16000,block);
+  expect(h.arp.pattern.steps[0].note==7&&h.arp.patch().slots[0].steps[0].note==0,
+         "same-grid audition should sound while retaining original slot");
+  h.arp.previewSlot(0,nullptr);
+  h.arp.keepSettings=false;
+  expect(!h.arp.previewSlot(0,&candidate),"transient rate could displace queued switch with KEEP off");
+  candidate.play.valid=false;
+  expect(h.arp.previewSlot(0,&candidate),"no saved settings means same-grid audition may proceed");
+  h.run(22000,block);
+  h.arp.previewSlot(0,nullptr);
+  h.run(48000,block);
+  expect(h.arp.slot()==0&&h.arp.queued()==1,"browser altered audible slot before original deadline");
+  h.run(48001,block);
+  expect(h.arp.slot()==1&&h.arp.queued()<0,"browser missed original queue deadline");
+  std::vector<std::pair<int,int>> ons;
+  for(const auto&e:h.events)if(e.kind==ar::Out::NoteOn)ons.emplace_back(e.offset,e.pitch);
+  expect(ons==std::vector<std::pair<int,int>>{{0,60},{6000,60},{12000,67},{18000,67},
+         {24000,60},{30000,60},{36000,60},{42000,60},{48000,79}},
+         "queued slot changed on wrong sample, patterned events missing or duplicated");
+}
+
 static void pendingLibraryLoad(){
   DocumentExchange exchange;auto values=defaults();values[ArpRate]=7./11;
   table::Document doc;expect(exchange.restore(values,doc),"initial library fixture restore");
@@ -162,6 +206,7 @@ static void learnChords(){
 }
 int main(){try{
   learnChords();pendingLibraryLoad();
+  for(int block:{17,33,64,127,511})queuedBrowserGrid(block);
   for(int block:{17,33,64,127,511})for(bool keep:{false,true})browserGrid(block,keep);
   for(int block:{1,17,64,127,511})engineEdits(block);
   table::Document doc;auto patch=std::make_shared<ar::Patch>();patch->slots[0].steps[31].note=17;patch->slots[0].play.valid=true;patch->slots[0].play.stepBeats=.3f;patch->slots[2].length=32;doc.arp=patch;
