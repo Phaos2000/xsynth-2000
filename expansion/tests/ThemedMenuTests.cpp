@@ -90,6 +90,11 @@ int main() {
     }
     check(modulationRoutes(state,DriveExtension,targets)==36u&&modulationRoutes(state,DistOutput,targets)==18u,"compound Drive / menu-only Output Trim route map");
     check(!modulated(state,0,targets),"global DIST routes leaked a stale pitch marker");
+    targets[11]=VcfBKeytrackDestination;state[matrixId(11)]=.4;state[matrixId(11,2)]=.75;
+    check(modulationRoutes(state,VcfBKeytrack,targets)==1u<<11,"VCF B Keytrack marker misses its velocity route");
+    check(!modulated(state,Keytrack,targets)&&!modulated(state,0,targets),"B route marks Filter A or the old pitch destination");
+    state[matrixId(11,2)]=.5;check(!modulated(state,VcfBKeytrack,targets),"zero-amount B route still marked");
+    state[matrixId(11,2)]=.75;state[matrixId(11)]=0;check(!modulated(state,VcfBKeytrack,targets),"disabled B route still marked");
     auto hasHeader=[](const Menu&m,const char*label){return std::any_of(m.begin(),m.end(),[&](auto&i){return i.kind==MenuItem::Kind::Header&&i.label==label;});};
     auto trimMenu=[&]{return moduleMenu(5,state,false,modulated(state,DistOutput,targets));};
     check(hasHeader(trimMenu(),"OUTPUT TRIM (MODULATED)"),"routed DIST output menu has no indicator");

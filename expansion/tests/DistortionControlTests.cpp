@@ -5,6 +5,11 @@
 #include <cstring>
 #include <stdexcept>
 #include <string_view>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 namespace {
 using namespace xs::distortion;
@@ -103,30 +108,57 @@ void bankRefresh(){
 template<class C>XS_NOINLINE double tick(C&c,VoiceState&voice,double x){
   c.advance();const double y=voice.sample(x,c);c.finish();return y;
 }
-struct Trial{double nanos,checksum;};
+uint64_t processCpuNanos(){
+#ifdef _WIN32
+  FILETIME created,exited,kernel,user;
+  if(!GetProcessTimes(GetCurrentProcess(),&created,&exited,&kernel,&user))
+    throw std::runtime_error("GetProcessTimes failed");
+  auto ticks=[](const FILETIME&t){return (uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;};
+  return 100ull*(ticks(kernel)+ticks(user));
+#else
+  timespec value{};
+  if(clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&value)!=0)throw std::runtime_error("process CPU clock failed");
+  return uint64_t(value.tv_sec)*1000000000ull+uint64_t(value.tv_nsec);
+#endif
+}
+struct Trial{double nanos,cpuNanos,checksum;};
 template<class C> Trial trial(bool moving){
   constexpr int frames=65536;
   C c;VoiceState voice;
   c.reset(48000,SoftClip,.5,.75,0,NewLaw);
   c.requestMode(FeedbackFold,0,NewLaw,Raw);
   for(int i=0;i<512;++i)tick(c,voice,input(i));
-  double hash=0;const auto t0=std::chrono::steady_clock::now();
+  double hash=0;const auto cpu0=processCpuNanos();const auto t0=std::chrono::steady_clock::now();
   for(int i=0;i<frames;++i){
     if(moving)c.requestLevels((i*29%257)/128.,.75,.5);
     hash+=tick(c,voice,input(i));
   }
   const auto t1=std::chrono::steady_clock::now();
-  return {std::chrono::duration<double,std::nano>(t1-t0).count()/frames,hash};
+  const auto cpu1=processCpuNanos();
+  return {std::chrono::duration<double,std::nano>(t1-t0).count()/frames,double(cpu1-cpu0)/frames,hash};
 }
-void benchmark(bool moving){
+void benchmark(bool moving,FILE*csv){
   constexpr int runs=9;std::array<double,runs> eager{},optimized{},paired{};
+  std::array<Trial,runs> rawEager{},rawOptimized{};
   for(int i=-1;i<runs;++i){
     Trial a{},b{};
     if(i%2==0){a=trial<EagerControl>(moving);b=trial<Control>(moving);}
     else {b=trial<Control>(moving);a=trial<EagerControl>(moving);}
     check(exact(a.checksum,b.checksum),"benchmark checksum differs");
-    if(i>=0){eager[i]=a.nanos;optimized[i]=b.nanos;paired[i]=a.nanos/b.nanos;}
+    if(i>=0){rawEager[i]=a;rawOptimized[i]=b;eager[i]=a.nanos;optimized[i]=b.nanos;paired[i]=a.nanos/b.nanos;}
   }
+  double eagerCpu=0.,optimizedCpu=0.;
+  for(int i=0;i<runs;++i){
+    const auto&a=rawEager[i];const auto&b=rawOptimized[i];eagerCpu+=a.cpuNanos;optimizedCpu+=b.cpuNanos;
+    std::fprintf(csv,"%s,%d,%s,65536,%.9f,%.9f,%.9f,%.9f,%.9f,",moving?"moving":"stable",i+1,
+                 i%2?"optimized-first":"eager-first",a.nanos,b.nanos,paired[i],a.cpuNanos,b.cpuNanos);
+    // Some process clocks have coarser precision than an individual trial.
+    if(a.cpuNanos>0.&&b.cpuNanos>0.)std::fprintf(csv,"%.9f",a.cpuNanos/b.cpuNanos);
+    std::fputc('\n',csv);
+  }
+  if(eagerCpu>0.&&optimizedCpu>0.)
+    std::printf("%s pooled process CPU: eager %.2f ns/frame, optimized %.2f ns/frame, %.3fx\n",
+                moving?"moving Drive":"stable Drive",eagerCpu/runs,optimizedCpu/runs,eagerCpu/optimizedCpu);
   for(auto* values:{&eager,&optimized,&paired})std::sort(values->begin(),values->end());
   std::printf("%s 48000 Hz, 1 voice, 65536 frames, 9 alternating pairs: eager %.2f ns/frame, optimized %.2f ns/frame, median paired ratio %.3fx\n",
               moving?"moving Drive":"stable Drive",eager[runs/2],optimized[runs/2],paired[runs/2]);
@@ -136,6 +168,14 @@ int main(int argc,char**argv){try{
   _mm_setcsr(_mm_getcsr()|0x8040);
   for(double sr:{44100.,48000.,96000.})for(int mode=Off;mode<ModeCount;++mode)lifecycle(sr,mode);
   bankRefresh();
-  if(argc==2&&std::string_view(argv[1])=="--bench"){benchmark(false);benchmark(true);}
+  if(argc>=2&&std::string_view(argv[1])=="--bench"){
+    if(argc>3)throw std::runtime_error("usage: --bench [csv-path]");
+    std::unique_ptr<FILE,decltype(&std::fclose)> file(argc==3?std::fopen(argv[2],"wb"):nullptr,&std::fclose);
+    if(argc==3&&!file)throw std::runtime_error("cannot open benchmark CSV");
+    FILE*csv=file?file.get():stderr;
+    std::fputs("drive,pair,order,frames,eager_wall_ns_per_frame,optimized_wall_ns_per_frame,wall_ratio,eager_process_cpu_ns_per_frame,optimized_process_cpu_ns_per_frame,process_cpu_ratio\n",csv);
+    benchmark(false,csv);benchmark(true,csv);
+    if(std::fflush(csv)!=0||std::ferror(csv))throw std::runtime_error("cannot write benchmark CSV");
+  }
   std::printf("PASS %d distortion coefficient checks\n",checks);return 0;
 }catch(const std::exception&e){std::fprintf(stderr,"FAIL %s\n",e.what());return 1;}}

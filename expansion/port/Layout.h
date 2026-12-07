@@ -213,9 +213,11 @@ inline unsigned modulationRoutes(const State &s,int id,const std::array<uint8_t,
     matches=lfoModifierParameter(destination)==id;
   else if(lfoGlobalDestination(destination))
     matches=routeTargetParam(destination)==(lfoBase(id)==Division?id-8:id);
-  else if((arpDestination(destination)||distortionDestination(destination))&&matrixSourceAllowed(destination,source)){
+  else if(destination==VcfBKeytrackDestination)
+    matches=id==VcfBKeytrack;
+  else if(destination>=ArpDestinationFirst&&destination<=DistDriveDestination&&matrixSourceAllowed(destination,source)){
     constexpr int parameter[]={ArpGate,ArpChance,ArpAccent,DistMix,DistOutput,DistDrive};
-    static_assert(sizeof parameter/sizeof *parameter==RouteDestinationCount-ArpDestinationFirst);
+    static_assert(sizeof parameter/sizeof *parameter==DistDriveDestination+1-ArpDestinationFirst);
     // Both host parameters operate the single visible 0..200% Drive knob.
     matches=parameter[destination-ArpDestinationFirst]==(id==DriveExtension?DistDrive:id);
   }
