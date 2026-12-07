@@ -14,7 +14,7 @@ mkdir -p "$logs"
 vst=$(find "$build/VST3" -type d -name 'Xsynth 2000.vst3' -print -quit)
 test -n "$vst"
 cp -R "$vst" "$stage/"
-cp COPYING AUTHOR CREDITS.md VST3-SDK-LICENSE.txt "$stage/"
+cp COPYING AUTHOR CREDITS.md VST3-SDK-LICENSE.txt expansion/NATIVE-PORTS.md "$stage/"
 python3 -B expansion/tools/export_native_presets.py expansion/presets/factory "$stage/Presets" --format vst3
 if [[ "$os" == Darwin ]]; then
   lipo "$vst/Contents/MacOS/"* -verify_arch "$arch"
@@ -74,6 +74,21 @@ test_format() {
   done < <(find "$unpacked/Presets" -type f -name "*.$suffix" | sort)
   test "$total" -eq 4
 }
+fixture=$(find "$build" -type f -name xsynth_native_session_fixture -perm -100 -print -quit)
+mkdir -p "$out/synthetic/source"
+"$fixture" generate "$out/synthetic/source/NativeSession.XseDev"
+test_session() {
+  local host=$1 bundle=$2 format=$3 suffix=$4 state=$5
+  local proof="$logs/session-$format"
+  mkdir -p "$proof"
+  python3 -B expansion/tools/export_native_presets.py "$out/synthetic/source" "$out/synthetic/$format" --format "$format"
+  local preset
+  preset=$(find "$out/synthetic/$format" -type f -name "*.$suffix" -print -quit)
+  "$host" capture "$bundle" "$preset" "$proof" | tee "$proof/capture.txt"
+  "$host" recall "$bundle" "$preset" "$proof" | tee "$proof/recall.txt"
+  "$fixture" verify "$proof/$state" | tee "$proof/decoded.txt"
+}
+test_session "$vhost" "$unpacked/Xsynth 2000.vst3" vst3 vstpreset vst3-component.bin
 test_format "$vhost" "$unpacked/Xsynth 2000.vst3" vstpreset
 if [[ "$os" == Darwin ]]; then
   dest="$HOME/Library/Audio/Plug-Ins/Components/Xsynth 2000.component"
@@ -92,5 +107,6 @@ if [[ "$os" == Darwin ]]; then
   grep -E 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' "$logs/au-components.txt"
   auval -v aumu Xs2k Phos | tee "$logs/auval.log"
   ahost=$(find "$build" -type f -name xsynth_au_package_host -perm -100 -print -quit)
+  test_session "$ahost" "$dest" au aupreset au-processor.bin
   test_format "$ahost" "$dest" aupreset
 fi

@@ -58,6 +58,37 @@ jobs:
           prefix=(env)
           if [[ "${{ matrix.arch }}" == i686 ]]; then prefix=(linux32); fi
           "${prefix[@]}" bash expansion/tools/test_native_package.sh "${{ matrix.arch }}"
+      - name: Open and recall a real REAPER project
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/xsynth-reaper"
+          logs="$PWD/native-output/evidence/reaper"
+          mkdir -p "$logs"
+          save_proof() {
+            if [[ -d "$proof" ]]; then
+              find "$proof" -maxdepth 1 -type f \( -name '*.log' -o -name '*-module.txt' -o -name 'expected-cutoff.txt' -o -name '*.rpp' -o -name '*.ini' -o -name 'offline-pcm.json' \) -exec cp {} "$logs/" \;
+            fi
+          }
+          trap save_proof EXIT
+          prefix=(env)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            debarch=amd64
+            if [[ "${{ matrix.arch }}" == i686 ]]; then
+              debarch=i386
+              sudo dpkg --add-architecture i386
+              prefix=(linux32)
+            fi
+            sudo apt-get update
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb xauth jackd2 "libgtk-3-0:$debarch" "libasound2:$debarch" "libstdc++6:$debarch" "libgl1:$debarch" "libjack-jackd2-0:$debarch"
+            jackd -r -d dummy -r 48000 -p 512 > "$logs/jackd.log" 2>&1 &
+            prefix+=(xvfb-run -a)
+          else
+            system_profiler SPAudioDataType > "$logs/audio-devices.log"
+          fi
+          extracted=$(find native-output -type d -name 'extracted.*' -print -quit)
+          preset=$(find "$extracted/Presets" -name '*Bass.vstpreset' -print -quit)
+          "${prefix[@]}" python3 -B expansion/tools/run_native_reaper.py download "$extracted/Xsynth 2000.vst3" "$preset" "$proof" 2>&1 | tee "$logs/host.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

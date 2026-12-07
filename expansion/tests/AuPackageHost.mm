@@ -3,7 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <AudioUnit/AUCocoaUIView.h>
-#import <AudioUnit/AUGenericView.h>
+#import <CoreAudioKit/AUGenericView.h>
 
 using namespace package_host;
 namespace {
