@@ -157,6 +157,7 @@ class Engine : public LegacyEngine {
 #ifdef XSYNTH_TEST_EAGER_VOICE_SUMS
   bool useEagerVoiceSums=false;
   void eagerVoiceSums(std::array<float,2*DestinationCount>&sums,const float*source)const;
+  void eagerVoiceTails(Voice&v,uint64_t visited)const;
 #endif
   struct BKeytrackRoute {float amount; uint8_t source;};
   std::array<BKeytrackRoute,MatrixSlots> bKeytrackRoutes{};
@@ -858,16 +859,24 @@ class Engine : public LegacyEngine {
 #else
       i=__builtin_ctzll(pending);
 #endif
-      const uint64_t bit=uint64_t(1)<<i;pending&=~bit;
+      pending&=pending-1;
       if(destinations[i]!=v.stepTarget[i]){
         v.stepTarget[i]=destinations[i];v.stepRemaining[i]=8;v.stepDelta[i]=(destinations[i]-v.stepValue[i])*.125f;
       }
-      if(v.stepRemaining[i]){v.stepValue[i]+=v.stepDelta[i];if(!--v.stepRemaining[i])v.stepValue[i]=v.stepTarget[i];}
-      v.modSmoothing|=v.stepRemaining[i]!=0;
+      if(v.stepRemaining[i]){
+        v.stepValue[i]+=v.stepDelta[i];
+        if(--v.stepRemaining[i]){
+          // Active destinations already have their bit. A removed route has
+          // a zero target, and its last step snaps the value back to zero.
+          v.modSmoothing=true;v.controlDestinations|=uint64_t(1)<<i;
+        }else v.stepValue[i]=v.stepTarget[i];
+      }
       destinations[i]=std::clamp(destinations[DestinationCount+i]+v.stepValue[i],-4.f,4.f);
       if(!controlRateMatrix)v.mod[i]=destinations[i];
-      if(v.stepRemaining[i]||v.stepValue[i]!=0||v.stepTarget[i]!=0)v.controlDestinations|=bit;
     }
+#ifdef XSYNTH_TEST_EAGER_VOICE_SUMS
+    if(useEagerVoiceSums)eagerVoiceTails(v,choiceInputs);
+#endif
     const bool ramp=controlRateMatrix&&matrixActive&&v.control==0&&!v.firstSample&&!v.modSmoothing&&v.controlDestinations==routeDestinations;
     if(controlRateMatrix){uint64_t bits=choiceInputs;
       while(bits){

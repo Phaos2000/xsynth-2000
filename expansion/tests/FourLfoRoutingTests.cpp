@@ -19,6 +19,15 @@ void Engine::eagerVoiceSums(std::array<float,2*DestinationCount>&sums,const floa
   std::copy(stepped.begin(),stepped.end(),sums.begin());
   std::copy(continuous.begin(),continuous.end(),sums.begin()+DestinationCount);
 }
+void Engine::eagerVoiceTails(Voice&v,uint64_t visited)const{
+  v.controlDestinations=routeDestinations;v.modSmoothing=false;
+  for(int i=0;i<DestinationCount;++i){
+    const uint64_t bit=uint64_t(1)<<i;
+    if(!(visited&bit))continue;
+    v.modSmoothing|=v.stepRemaining[i]!=0;
+    if(v.stepRemaining[i]||v.stepValue[i]!=0||v.stepTarget[i]!=0)v.controlDestinations|=bit;
+  }
+}
 int Engine::eagerLfoModulation(int index,float&rate,float&phase,float&polarity) const {
   bool targeted=false;
   for(int r=0;r<lfoRouteCount;++r)targeted|=lfoTargetIndex(eagerLfoRoutes[r].destination)==index;
@@ -50,6 +59,7 @@ namespace xs {struct FourProbe {
    return true;
  }
  static int highTail(const Engine&e){return e.pool[0].stepRemaining[DestinationCount-1];}
+ static bool highPending(const Engine&e){return (e.pool[0].controlDestinations&(uint64_t(1)<<(DestinationCount-1)))!=0;}
  static bool sameVoiceMatrix(const Engine&a,const Engine&b){
    for(size_t i=0;i<a.pool.size();++i){const auto&x=a.pool[i];const auto&y=b.pool[i];
      if(x.active!=y.active||x.controlDestinations!=y.controlDestinations||x.modSmoothing!=y.modSmoothing||
@@ -154,6 +164,8 @@ void voiceRouteDifferential(){
         if(frame==701)for(int slot=0;slot<MatrixSlots;++slot)e->set(matrixId(slot,2),.5);
         if(frame==719)routes(*e,2);
         if(frame==859){e->note(42,false,0,103);e->note(67,true,.83f,901);}
+        if(frame==907||frame==913)routes(*e,1);
+        if(frame==910)for(int slot=0;slot<MatrixSlots;++slot)e->set(matrixId(slot,2),.5);
         if(frame%53==0){e->set(31,(frame%337)/337.);e->set(Pressure,(frame%509)/509.);
           e->setArpMods(float(frame%67)/34.f-1,float(frame%73)/37.f-1);}
       }
@@ -162,7 +174,10 @@ void voiceRouteDifferential(){
       check(std::isfinite(a[1])&&std::isfinite(a[2])&&!std::memcmp(a,b,sizeof a),"Compiled matrix sum changed stereo bits");
       check(FourProbe::sameVoiceMatrix(*current,*eager),"Compiled matrix sum changed modulation or a step tail");
       check(FourProbe::voiceIndices(*current,sources,highStepped,highContinuous),"Compiled matrix sum has an incorrect destination index");
-      if(frame==701)check(FourProbe::highTail(*current)>0,"Highest stepped destination missed its removal tail");
+      if(frame>=701&&frame<=709){
+        check(FourProbe::highTail(*current)==std::max(0,708-frame),"Removed route dropped or extended an eight-sample step");
+        check(FourProbe::highPending(*current)==(frame<708),"Removed route retained the wrong pending mask");
+      }
       sounding|=std::abs(a[1])>1e-6f;
     }
     check(sources==(1u<<SourceCount)-2&&highStepped&&highContinuous&&sounding,"Voice matrix scenario missed a source or sum boundary");
