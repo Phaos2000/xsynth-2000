@@ -1,0 +1,153 @@
+// GPL-2.0-or-later. Differential gate against the immutable pre-optimization kernel.
+// Built beside DistortionTests.cpp; do not edit performance-baseline/Distortion.h.
+#include "Distortion.h"
+#define distortion reference_distortion
+#include "performance-baseline/Distortion.h"
+#undef distortion
+#include "Simd.h"
+#include <cfenv>
+#include <cstring>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace candidate=xs::distortion;
+namespace reference=xs::reference_distortion;
+namespace {
+struct Round {const char*name; int fe; unsigned mx;};
+constexpr Round rounds[]={
+ {"nearest",FE_TONEAREST,_MM_ROUND_NEAREST},
+ {"down",FE_DOWNWARD,_MM_ROUND_DOWN},
+ {"up",FE_UPWARD,_MM_ROUND_UP},
+ {"toward_zero",FE_TOWARDZERO,_MM_ROUND_TOWARD_ZERO}
+};
+struct RestoreRounding {
+ int fe=std::fegetround();
+ unsigned mx=_mm_getcsr();
+ ~RestoreRounding(){std::fesetround(fe);_mm_setcsr(mx);}
+};
+void check(bool b,const char*why){if(!b)throw std::runtime_error(why);}
+void setRound(const Round&r){
+ check(std::fesetround(r.fe)==0,"could not set floating-point rounding");
+ // Match host render FTZ/DAZ, keeping all unrelated MXCSR flags.
+ _mm_setcsr(((_mm_getcsr()|0x8040u)&~_MM_ROUND_MASK)|r.mx);
+ check((_mm_getcsr()&_MM_ROUND_MASK)==r.mx,"MXCSR rounding mismatch");
+}
+bool exact(double a,double b){return std::memcmp(&a,&b,sizeof(a))==0;}
+void angle(double x,double&peak){
+ const double ref=std::sin(x),out=candidate::foldSin(x);
+ check(std::isfinite(out),"nonfinite finite-angle sine");
+ peak=std::max(peak,std::abs(ref-out));
+ check(std::abs(ref-out)<=8.e-12,"bounded sine exceeded absolute error gate");
+}
+void checkAngles(double&peak){
+ // A coarse full-domain sweep plus both sides of every nearest-integer
+ // range-reduction boundary, including signed zeros and tiny normal inputs.
+ for(int i=0;i<=200000;++i)angle(2200.*(2.*i/200000.-1.),peak);
+ for(int i=-701;i<=700;++i){
+  double x=(i+.5)*reference::Pi;
+  if(std::abs(x)>2200.)continue;
+  angle(x,peak);
+  double a=x,b=x;
+  for(int j=0;j<4;++j){
+   a=std::nextafter(a,-std::numeric_limits<double>::infinity());
+   b=std::nextafter(b,std::numeric_limits<double>::infinity());
+   if(std::abs(a)<=2200.)angle(a,peak);
+   if(std::abs(b)<=2200.)angle(b,peak);
+  }
+ }
+ for(double x:{-2200.,2200.,0.,-0.,1.e-200,-1.e-200,1.e-9,-1.e-9})angle(x,peak);
+ // Outside the measured region delegate exactly to the old standard-library
+ // path, notably avoiding undefined/out-of-range integer conversions.
+ for(double x:{std::nextafter(2200.,3000.),std::nextafter(-2200.,-3000.),
+               1.e6,-1.e6,1.e100,-1.e100,
+               std::numeric_limits<double>::max(),-std::numeric_limits<double>::max()}){
+  // Volatile prevents the compiler from folding away extreme libm calls.
+  volatile double arg=x;
+  check(exact(candidate::foldSin(arg),std::sin(arg)),"out-of-domain sine did not fall back exactly");
+ }
+ for(double x:{std::numeric_limits<double>::infinity(),-std::numeric_limits<double>::infinity(),
+               std::numeric_limits<double>::quiet_NaN()})
+  check(std::isnan(candidate::foldSin(x)),"nonfinite sine fallback");
+}
+constexpr int frames=4096;
+double mixedInput(int i,double rate){
+ // Include alternating polarities, quiet samples, ordinary oscillator
+ // levels, and inputs beyond the ±32 clamp used by the shaper.
+ if(i%257==0)return (i&1)?40.:-40.;
+ if(i%127==0)return (i&1)?32.:-32.;
+ if((i%1024)>=960)return (i&1)?1.e-19:-1.e-19;
+ double p=137.*i/rate,s=659.*i/rate;
+ double saw=2.*(p-std::floor(p))-1.;
+ double pulse=(s-std::floor(s))<.23?1.:-1.;
+ return (i<1024?.5:i<2048?2.5:i<3072?31.:.001)*(.66*saw+.34*pulse);
+}
+struct Stats {double peak[3]{},anglePeak=0;uint64_t samples=0;};
+void checkRound(const Round&r){
+ setRound(r);
+ Stats stats;
+ checkAngles(stats.anglePeak);
+ constexpr int modes[]={candidate::SineFold,candidate::FeedbackFold,candidate::Comb};
+ // Two tight double-output envelopes; only Comb has float-backed delay state
+ // which can turn sub-ULP kernel changes into small persistent differences.
+ constexpr double limits[]={3.e-11,3.e-11,3.e-7};
+ for(double rate:{44100.,48000.,96000.}){
+  std::array<double,frames> signal{};
+  for(int i=0;i<frames;++i)signal[i]=mixedInput(i,rate);
+  for(int law:{candidate::LegacyLaw,candidate::NewLaw})
+   for(int quality:{candidate::Raw,candidate::Adaa,candidate::AdaaOversampled}){
+    candidate::Configuration off;off.prepare(candidate::Off,2.,rate,law,quality);
+    candidate::History offHist;offHist.clear(candidate::Off);
+    for(double x:signal)check(exact(candidate::process(x,off,offHist),x),"OFF not bit-exact");
+    for(double x:{0.,-0.,std::numeric_limits<double>::max(),-std::numeric_limits<double>::max()})
+     check(exact(candidate::process(x,off,offHist),x),"OFF lost extreme or signed-zero identity");
+    for(int m=0;m<3;++m)
+     for(double drive:{0.,.000001,.03,.5,1.,1.25,1.5,2.}){
+      const int mode=modes[m];
+      candidate::Configuration a;reference::Configuration b;
+      a.prepare(mode,drive,rate,law,quality);b.prepare(mode,drive,rate,law,quality);
+      candidate::History ah;reference::History bh;ah.clear(mode);bh.clear(mode);
+      for(double x:signal){
+       double av=candidate::process(x,a,ah),bv=reference::process(x,b,bh);
+       check(std::isfinite(av)&&std::isfinite(bv),"nonfinite processed fold sample");
+       if(drive==0.){
+        check(exact(av,x)&&exact(bv,x),"zero-drive fold not bit-exact");
+       }else{
+        const double error=std::abs(av-bv);
+        stats.peak[m]=std::max(stats.peak[m],error);
+        if(error>limits[m]){
+         std::cerr<<std::setprecision(17)<<"round="<<r.name<<" sr="<<rate<<" mode="<<mode
+                  <<" law="<<law<<" quality="<<quality<<" drive="<<drive
+                  <<" input="<<x<<" reference="<<bv<<" optimized="<<av<<" error="<<error<<'\n';
+         throw std::runtime_error("fold differential exceeded per-mode gate");
+        }
+       }
+       ++stats.samples;
+      }
+      // Check ring timing remains exact after every configuration's stream.
+      check(ah.position==bh.position,"fold delay write position changed");
+      check(ah.upPos==bh.upPos&&ah.downPos==bh.downPos,"fold oversampling clock changed");
+     }
+   }
+ }
+ std::cout<<std::scientific<<std::setprecision(5)<<"PASS fold "<<r.name<<" angles "<<stats.anglePeak
+          <<"; "<<stats.samples<<" kernel samples; peak errors sine="<<stats.peak[0]
+          <<" feedback="<<stats.peak[1]<<" comb="<<stats.peak[2]<<'\n';
+}
+}
+int main(int argc,char**argv){
+ RestoreRounding restore;
+ try{
+  // CTest can call the four modes in distinct processes to exercise
+  // calibration table initialization under each rounding mode. No argument
+  // also runs all four modes for quick standalone use (nearest initializes).
+  bool ran=false;
+  for(const auto&r:rounds)if(argc==1||std::string(argv[1])==r.name){
+   checkRound(r);ran=true;
+  }
+  check(ran&&argc<=2,"expected [nearest|down|up|toward_zero]");
+  return 0;
+ }catch(const std::exception&e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
+}

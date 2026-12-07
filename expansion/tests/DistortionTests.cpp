@@ -38,8 +38,15 @@ int main(){try{using namespace xs;_mm_setcsr(_mm_getcsr()|0x8040);int kernels=0,
    // Audit 12-05 (approved): SUB zero-crossing/peak-follower fix changes SUB at every rate;
    // RATE is rate-independent, so it stays exact only at its 48 kHz reference.
    bool approvedChange=mode==distortion::Sub||(mode==distortion::Rate&&sr!=48000);
-   if(mode!=distortion::Comb&&!approvedChange)check(y==z,"approved audition kernel changed");
-   else {check(a.position==b.position&&a.delay==b.delay,"COMB feedback changed");if(!d)check(y==x,"COMB DRIVE0 is not exact dry");}
+   if(mode==distortion::SineFold||mode==distortion::FeedbackFold){
+    // Owner-approved, bounded sine approximation only. Other kernels retain
+    // the original exact oracle; DRIVE 0 remains exactly dry.
+    check(std::abs(y-z)<=3e-11,"fold audition approximation exceeded bound");if(!d)check(y==x,"fold DRIVE0 not exact");
+   }else if(mode==distortion::Comb){check(a.position==b.position,"COMB ring timing changed");
+    if(d){const auto j=(a.position+767)%768;check(std::abs(a.delay[j]-b.delay[j])<=2e-7f,"COMB feedback approximation exceeded bound");}else check(a.delay==b.delay,"COMB DRIVE0 history changed");
+    if(!d)check(y==x,"COMB DRIVE0 is not exact dry");
+   }else if(!approvedChange)check(y==z,"approved audition kernel changed");
+   else check(a.position==b.position&&a.delay==b.delay,"unrelated history changed");
   }watch=false;++kernels;
  }
  // Decode the exact pre-distortion XSED7 schema with appended defaults.

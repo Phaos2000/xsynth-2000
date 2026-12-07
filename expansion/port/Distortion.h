@@ -5,12 +5,26 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include "Simd.h"
 namespace xs::distortion {
 inline constexpr double Pi=3.14159265358979323846;
 enum Mode {Off,SoftClip,SineFold,Harmonic,RectifyDC,Sub,FeedbackFold,Comb,Wrap,Rate,Sculpt,ModeCount};
 inline constexpr const char* Names[]={"OFF","SOFT CLIP","SINE FOLD","HARMONIC","RECTIFY DC","SUB","FEEDBACK FOLD","COMB","WRAP","RATE","SCULPT"};
 inline double zap(double x){return std::abs(x)<1e-20?0:x;}
 inline double blend(double a,double b,double m){return m==0?a:m==1?b:a+(b-a)*m;}
+inline double foldSin(double x){
+ // Legitimate raw and oversampled paths are bounded below 2164 radians
+ // (maximum drive 2, |input| <= 32, interpolation L1 norm < 2.048).
+ // Retain libm for nonfinite or unexpected out-of-range callers.
+ if(!(std::abs(x)<=2200.))return std::sin(x);
+ // The integer conversion truncates regardless of the host's MXCSR rounding.
+ // Round the bounded quotient to nearest, with half ties away from zero.
+ const double q=x*0.31830988618379067154;
+ const int n=_mm_cvttsd_si32(_mm_set_sd(q+std::copysign(.5,q)));
+ const double r=(x-n*3.141592653589793116)-n*1.2246467991473532e-16,z=r*r,z2=z*z,z4=z2*z2;
+ const double poly=(-1./6+z*(1./120))+z2*(-1./5040+z*(1./362880))+z4*((-1./39916800+z*(1./6227020800.))+z2*(-1./1307674368000.));
+ const double s=r+r*z*poly;return n&1?-s:s;
+}
 struct History {
  double previous=0,phase=0,held=0,dcX=0,dcY=0;int position=0;bool armed=false,negative=false;
  // Audit appendix state: ADAA input history, SUB level follower/zero-crossing and
@@ -60,9 +74,9 @@ inline double sculpt(double x){
 inline double wrapUnit(double z){return z-2*std::floor((z+1)/2);}
 inline double harmonicCurve(double u){return 8*u*u*u*u*u-8*u*u*u+u;} // .5*T3+.5*T5
 inline double harmonicIntegral(double u){double a=std::abs(u);if(a>1)return a-7./6;double u2=u*u;return (4./3)*u2*u2*u2-2*u2*u2+.5*u2;}
-inline double sinc(double h){return std::abs(h)<1e-4?1-h*h/6:std::sin(h)/h;}
+inline double sinc(double h){return std::abs(h)<1e-4?1-h*h/6:foldSin(h)/h;}
 // Average of a sine fold over [x0,x]: sin(k*mid)*sinc(k*delta/2).
-inline double foldAverage(double k,double x,double x0){return std::sin(k*.5*(x+x0))*sinc(k*.5*(x-x0));}
+inline double foldAverage(double k,double x,double x0){return foldSin(k*.5*(x+x0))*sinc(k*.5*(x-x0));}
 // Average of z/sqrt(1+z^2) at z=g*x: closed form with no cancellation.
 inline double softAverage(double g,double x,double x0){return g*(x+x0)/(std::sqrt(1+g*g*x*x)+std::sqrt(1+g*g*x0*x0));}
 inline double wrapAverage(double g,double x,double x0){
@@ -92,7 +106,7 @@ inline double shape(double x,const Configuration&p,History&s,double fsScale=1){
  double d=p.drive,y=x;
  switch(p.mode){
  case SoftClip:if(p.law==NewLaw)return p.softNorm*x/std::sqrt(1+p.soft*p.soft*x*x);{double z=x*p.pre;y=z/std::sqrt(1+z*z);break;}
- case SineFold:if(p.law==NewLaw)return p.fold<1e-9?x:std::sin(p.fold*x)/p.foldNorm;y=std::sin(p.k*x);break;
+ case SineFold:if(p.law==NewLaw)return p.fold<1e-9?x:foldSin(p.fold*x)/p.foldNorm;y=foldSin(p.k*x);break;
  case Harmonic:{double u=std::clamp(x*(1+3*d),-1.,1.);double t3=4*u*u*u-3*u,t5=16*std::pow(u,5)-20*u*u*u+5*u;y=.5*t3+.5*t5;break;}
  case RectifyDC:{double a=std::min(1.,2*d);y=d<.5?(1-a)*x+a*std::max(0.,x):(2-2*d)*std::max(0.,x)+(2*d-1)*std::abs(x);double q=y-s.dcX+p.dcPole*s.dcY;s.dcX=y;s.dcY=zap(q);y=q;if(p.law==NewLaw)return y;break;}
  case Sub:{
@@ -103,9 +117,9 @@ inline double shape(double x,const Configuration&p,History&s,double fsScale=1){
   double raw=(s.negative?-1:1)*a,pole=fsScale==1?p.combPole:p.combPole2;double q=(1+pole)*.5*(raw-s.subDcX)+pole*s.subDcY;s.subDcX=raw;s.subDcY=zap(q);y=q;break;}
  case FeedbackFold:{
   double feedback=fsScale==1?s.previous:s.previous2;
-  if(p.law==NewLaw)y=p.fold<1e-9?x:std::sin(p.fold*x+.5*d*feedback)/p.foldNorm;else y=std::sin(p.k*x+.5*feedback);
+  if(p.law==NewLaw)y=p.fold<1e-9?x:foldSin(p.fold*x+.5*d*feedback)/p.foldNorm;else y=foldSin(p.k*x+.5*feedback);
   if(fsScale!=1)s.previous2=s.previous;s.previous=zap(y);if(p.law==NewLaw)return y;break;}
- case Comb:{double core=std::sin((1+5*d)*x+(.15+.65*d)*delayed(s,fsScale==1?p.delay:p.delay2));s.delay[s.position]=float(zap(core));if(++s.position==768)s.position=0;
+ case Comb:{double core=foldSin((1+5*d)*x+(.15+.65*d)*delayed(s,fsScale==1?p.delay:p.delay2));s.delay[s.position]=float(zap(core));if(++s.position==768)s.position=0;
   double pole=fsScale==1?p.combPole:p.combPole2;
   // Explicit COMB-only 1Hz core-output DC removal; raw feedback is unchanged.
   double q=(1+pole)*.5*(core-s.dcX)+pole*s.dcY;s.dcX=core;s.dcY=zap(q);y=q;break;}
