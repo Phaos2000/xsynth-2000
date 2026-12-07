@@ -60,7 +60,8 @@ template<class Lane> int renderSpan(const Lane*lanes,int count,int sample,int re
   if(nextOut>=0)n=std::min(n,std::max(1,nextOut-sample));
   if(nextSlot>=0)n=std::min(n,std::max(1,nextSlot-sample));
   for(int i=0;i<count&&n>1;++i){const auto&lane=lanes[i];if(!lane.available)continue;
-    if(lane.continuous&&lane.offset>lane.previousOffset)n=1;
+    // CC11 is sampled at MORPH ticks and note events; their boundaries already split the span.
+    if(lane.continuous&&lane.id!=MidiExpression&&lane.offset>lane.previousOffset)n=1;
     else n=std::min(n,std::max(1,lane.offset-sample));}
   return n;
 }

@@ -7,6 +7,8 @@
 #include "ProtectState.h"
 #include <deque>
 #include <limits>
+#include <initializer_list>
+#include <string>
 #include "ProductIdentity.h"
 #include "pluginterfaces/base/ipluginbase.h"
 #include "pluginterfaces/base/ustring.h"
@@ -32,6 +34,73 @@ using namespace Steinberg::Vst;
 void check(bool b, const char *m) {
   if (!b)
     throw std::runtime_error(m);
+}
+// Read the live vector position through the same reply the editor receives.
+static void expressionHostTest(IComponent* component, IAudioProcessor* processor, IEditController* controller,
+                              IConnectionPoint* processorLink, IConnectionPoint* controllerLink, IMidiMapping* mapping) {
+  ParamID cc11{};
+  for(int channel=0;channel<16;++channel)
+    check(mapping->getMidiControllerAssignment(0,int16(channel),kCtrlExpression,cc11)==kResultTrue &&
+          cc11==xs::hostId(xs::MidiExpression),"CC11 assignment");
+  check(mapping->getMidiControllerAssignment(1,0,kCtrlExpression,cc11)==kResultFalse &&
+        mapping->getMidiControllerAssignment(0,16,kCtrlExpression,cc11)==kResultFalse,"CC11 bus/channel bounds");
+  ParameterInfo info{};
+  check(controller->getParameterInfo(xs::MidiExpression,info)==kResultOk && info.id==cc11 &&
+        (info.flags&ParameterInfo::kIsHidden) && info.stepCount==0 && info.defaultNormalizedValue==1.,"CC11 descriptor");
+  String128 label{};ParamValue parsed=-1;
+  check(controller->getParamStringByValue(cc11,.375,label)==kResultOk &&
+        controller->getParamValueByString(cc11,label,parsed)==kResultOk && parsed==.375 &&
+        controller->normalizedParamToPlain(cc11,.375)==37.5 && controller->plainParamToNormalized(cc11,37.5)==.375,"CC11 value text");
+
+  struct Probe : IConnectionPoint {
+    double x=-1,y=-1;
+    tresult PLUGIN_API queryInterface(const TUID,void**out)override{*out=nullptr;return kNoInterface;}
+    uint32 PLUGIN_API addRef()override{return 1;}uint32 PLUGIN_API release()override{return 1;}
+    tresult PLUGIN_API connect(IConnectionPoint*)override{return kResultOk;}
+    tresult PLUGIN_API disconnect(IConnectionPoint*)override{return kResultOk;}
+    tresult PLUGIN_API notify(IMessage*message)override{
+      if(!message||!message->getMessageID()||std::strcmp(message->getMessageID(),"XsynthMorphReply"))return kResultFalse;
+      auto* values=message->getAttributes();
+      return values->getFloat("position",x)==kResultOk&&values->getFloat("y",y)==kResultOk?kResultOk:kResultFalse;
+    }
+  } probe;
+  check(processorLink->disconnect(controllerLink)==kResultOk&&processorLink->connect(&probe)==kResultOk,"connect MORPH position probe");
+  auto position=[&](bool yAxis,double expected){
+    HostMessage request;request.setMessageID("XsynthMorphRequest");probe.x=probe.y=-1;
+    check(processorLink->notify(&request)==kResultOk&&probe.x==(yAxis?0.:expected)&&probe.y==(yAxis?expected:0.),"CC11 live MORPH position");
+  };
+  float left[32]{},right[32]{};float* channels[]={left,right};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
+  auto process=[&](int n,IParameterChanges* changes=nullptr){
+    ProcessData data{};data.numSamples=n;data.symbolicSampleSize=kSample32;data.numOutputs=1;data.outputs=&bus;data.inputParameterChanges=changes;
+    check(processor->process(data)==kResultOk,"CC11 processing");
+  };
+  for(bool yAxis:{false,true}){
+    auto state=xs::defaults();state[xs::MorphSnapshots]=1.;state[xs::MorphGlide]=0.;state[xs::MorphSource]=0.;
+    state[yAxis?xs::MorphYSource:xs::MorphSource]=double(xs::morph::Expression)/(xs::MorphHostSourceCount-1);
+    auto overlays=std::make_shared<xs::morph::Set>();overlays->overlays[yAxis?1:0].put(23,.875);
+    xs::table::Document doc;doc.morph=overlays;auto bytes=xs::encodeDocument(state,doc);
+    auto recall=[&]{
+      MemoryStream input(bytes.data(),bytes.size());
+      check(component->setState(&input)==kResultOk,"full performance recall");
+      input.seek(0,IBStream::kIBSeekSet,nullptr);
+      check(controller->setComponentState(&input)==kResultOk&&controller->getParamNormalized(cc11)==1.,"controller CC11 reset");
+    };
+    recall();component->setActive(true);processor->setProcessing(true);process(16);position(yAxis,1.);
+    ParameterChanges changes;int32 index=0;auto* queue=changes.addParameterData(cc11,index);
+    queue->addPoint(0,0.,index);queue->addPoint(31,.96875,index);
+    process(32,&changes);position(yAxis,.5); // last tick in the ramp was at offset 16
+    process(1);position(yAxis,.96875);
+    check(controller->setParamNormalized(cc11,.96875)==kResultOk,"controller CC11 write");
+    HostMessage patch;patch.setMessageID("XsynthPatch");
+    check(patch.getAttributes()->setBinary("state",bytes.data(),uint32(bytes.size()))==kResultOk&&processorLink->notify(&patch)==kResultOk,"editor patch recall");
+    process(1);position(yAxis,.96875);
+    MemoryStream saved;const auto expected=xs::protect::encodeHost(state,doc,false);
+    check(component->getState(&saved)==kResultOk&&saved.getSize()==expected.size()&&
+          !std::memcmp(saved.getData(),expected.data(),expected.size()),"CC11 changed the historical patch or host-state bytes");
+    recall();process(1);position(yAxis,1.);
+    processor->setProcessing(false);component->setActive(false);
+  }
+  check(processorLink->disconnect(&probe)==kResultOk&&processorLink->connect(controllerLink)==kResultOk,"restore controller connection");
 }
 // MORPH: counts IComponentHandler2::setDirty (snapshot edits are document edits, not parameter edits).
 class DirtyHandler : public IComponentHandler, public IComponentHandler2 {
@@ -199,6 +268,191 @@ static void arpWorkerHostParity(IComponent*component,IAudioProcessor*processor,I
   check(processorLink->disconnect(&sink)==kResultOk&&processorLink->connect(controllerLink)==kResultOk,"restore native parity status link");
 }
 
+
+namespace morph_timing_host {
+namespace x = xs;
+struct Note { int sample, pitch; float velocity; }; // zero is a MIDI release
+struct Point {
+  int sample, id;
+  double value;
+  bool operator==(const Point& other) const {return sample==other.sample&&id==other.id&&value==other.value;}
+};
+struct Fixture {
+  x::State parameters=x::defaults();
+  x::table::Document document;
+  std::vector<Note> notes;
+  std::vector<Point> points;
+  int frames=1024;
+};
+struct Result {std::vector<float> audio; std::vector<Point> outputs; x::State saved;};
+
+// Use a new processor for each partition. Note-random, previous inputs and
+// delay/voice memories from a prior comparison cannot become fixture inputs.
+static Result render(IPluginFactory& factory, FUnknown& host, const Fixture& f,
+                     const std::vector<int>& blocks, bool emptyCallbacks=false) {
+  PClassInfo info{};
+  IComponent* component=nullptr;
+  IAudioProcessor* processor=nullptr;
+  check(factory.getClassInfo(0,&info)==kResultOk&&
+        factory.createInstance(info.cid,IComponent::iid.toTUID(),reinterpret_cast<void**>(&component))==kResultOk,
+        "create independent MORPH timing processor");
+  check(component->initialize(&host)==kResultOk&&
+        component->queryInterface(IAudioProcessor::iid.toTUID(),reinterpret_cast<void**>(&processor))==kResultOk,
+        "initialize MORPH timing processor");
+  ProcessSetup setup{};
+  setup.processMode=kOffline; setup.symbolicSampleSize=kSample32;
+  setup.maxSamplesPerBlock=512; setup.sampleRate=48000;
+  check(processor->setupProcessing(setup)==kResultOk,"MORPH timing setup");
+  auto bytes=x::protect::encodeHost(f.parameters,f.document,false);
+  MemoryStream initial(bytes.data(),bytes.size());
+  check(component->setState(&initial)==kResultOk&&component->activateBus(kAudio,kOutput,0,true)==kResultOk&&
+        component->activateBus(kEvent,kInput,0,true)==kResultOk&&component->setActive(true)==kResultOk&&
+        processor->setProcessing(true)==kResultOk,"activate MORPH timing fixture");
+  Result result;
+  result.audio.reserve(2*f.frames);
+  std::array<float,512> left{},right{};
+  float* channels[]={left.data(),right.data()};
+  AudioBusBuffers bus{}; bus.numChannels=2; bus.channelBuffers32=channels;
+  size_t blockIndex=0;
+  for(int start=0;start<f.frames;){
+    const int n=std::min(blocks[blockIndex++%blocks.size()],f.frames-start);
+    ProcessContext clock{};
+    clock.state=ProcessContext::kTempoValid|ProcessContext::kPlaying|ProcessContext::kProjectTimeMusicValid;
+    clock.tempo=240.; clock.sampleRate=setup.sampleRate; clock.projectTimeMusic=start/12000.;
+    ProcessData data{};
+    data.processMode=kOffline; data.symbolicSampleSize=kSample32; data.processContext=&clock;
+    if(emptyCallbacks)check(processor->process(data)==kResultOk,"MORPH empty callback");
+    EventList notes;
+    for(const auto& note:f.notes)if(start<=note.sample&&note.sample<start+n){
+      Event e{}; e.sampleOffset=note.sample-start;
+      if(note.velocity>0){e.type=Event::kNoteOnEvent;e.noteOn.pitch=note.pitch;e.noteOn.noteId=note.pitch;e.noteOn.velocity=note.velocity;}
+      else{e.type=Event::kNoteOffEvent;e.noteOff.pitch=note.pitch;e.noteOff.noteId=note.pitch;}
+      check(notes.addEvent(e)==kResultOk,"MORPH timing input note");
+    }
+    ParameterChanges changes,outputs;
+    for(const auto& point:f.points)if(start<=point.sample&&point.sample<start+n){
+      int32 q=0,p=0;
+      auto* queue=changes.addParameterData(x::hostId(point.id),q);
+      check(queue&&queue->addPoint(point.sample-start,point.value,p)==kResultOk,"MORPH timing input point");
+    }
+    data.numSamples=n; data.numOutputs=1; data.outputs=&bus;
+    data.inputEvents=&notes; data.inputParameterChanges=&changes; data.outputParameterChanges=&outputs;
+    check(processor->process(data)==kResultOk,"render MORPH timing stream");
+    for(int i=0;i<n;++i){
+      check(std::isfinite(left[i])&&std::isfinite(right[i]),"nonfinite MORPH timing audio");
+      result.audio.push_back(left[i]); result.audio.push_back(right[i]);
+    }
+    for(int q=0;q<outputs.getParameterCount();++q){
+      auto* queue=outputs.getParameterData(q);
+      for(int p=0;p<queue->getPointCount();++p){
+        int32 offset; ParamValue v;
+        check(queue->getPoint(p,offset,v)==kResultOk&&offset>=0&&offset<n,"MORPH timing writeback");
+        result.outputs.push_back({start+offset,x::parameterIndex(queue->getParameterId()),v});
+      }
+    }
+    start+=n;
+  }
+  MemoryStream saved;
+  check(component->getState(&saved)==kResultOk&&
+        x::decode(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),result.saved),"MORPH timing final state");
+  check(processor->setProcessing(false)==kResultOk&&component->setActive(false)==kResultOk,"MORPH timing shutdown");
+  processor->release(); component->terminate(); component->release();
+  std::sort(result.outputs.begin(),result.outputs.end(),[](const Point& a,const Point& b){
+    return a.sample==b.sample?a.id<b.id:a.sample<b.sample;
+  });
+  return result;
+}
+static void sameAudio(const Result& actual,const Result& expected,const char* message){
+  check(actual.audio.size()==expected.audio.size(),"MORPH timing output size");
+  for(size_t i=0;i<actual.audio.size();++i)if(std::memcmp(&actual.audio[i],&expected.audio[i],sizeof(float)))
+    throw std::runtime_error(std::string(message)+" at sample "+std::to_string(i/2)+" channel "+std::to_string(i%2));
+}
+static void checks(IPluginFactory& factory,FUnknown& host){
+  auto compareBlocks=[&](const Fixture& fixture){
+    auto one=render(factory,host,fixture,{1});
+    check(std::any_of(one.audio.begin(),one.audio.end(),[](float v){return std::abs(v)>1.e-5f;}),"silent MORPH timing fixture");
+    for(const std::vector<int>& blocks:std::initializer_list<std::vector<int>>{{7},{17},{64},{127},{512},{1,63,5,97,16,3}}){
+      auto actual=render(factory,host,fixture,blocks,blocks.size()>1);
+      sameAudio(actual,one,"MORPH across host partitions");
+      check(actual.outputs==one.outputs&&actual.saved==one.saved,"MORPH partition changed absolute writeback or final host state");
+    }
+    return one;
+  };
+
+  Fixture dry;
+  auto& s=dry.parameters;
+  s[x::VoiceMode]=1.; s[x::VoicesExtension]=1.; s[x::Unison]=2./3.;
+  s[23]=.25; s[8]=.9; s[x::GlideMode]=0.;
+  s[x::MorphDepth]=1.; s[x::MorphSource]=double(x::morph::Velocity)/(x::MorphHostSourceCount-1);
+  s[x::MorphGlide]=.1; s[x::MorphCurve]=0.;
+  dry.notes={{3,45,.125f},{35,78,.875f},{42,69,.125f},{64,81,.875f},{79,52,.125f},{81,74,.875f},
+             {511,45,0},{512,78,0},{519,69,0},{521,81,0},{522,52,0},{523,74,0}};
+  auto empty=compareBlocks(dry);
+  Fixture gliding=dry;
+  auto volume=std::make_shared<x::morph::Set>();
+  check(volume->overlays[0].put(23,.875),"continuous MORPH fixture");
+  gliding.document.morph=volume;
+  auto swept=compareBlocks(gliding);
+  check(swept.audio!=empty.audio&&swept.saved[23]==.25,"continuous MORPH had no effect or published effective volume");
+
+  // Only D has an entry. MORPH starts, stops and restarts at actual host offsets.
+  Fixture toggled=gliding;
+  auto dormant=std::make_shared<x::morph::Set>();dormant->overlays[2].put(23,.875);
+  toggled.document.morph=dormant;
+  toggled.points={{23,x::MorphSnapshots,2./3.},{117,x::MorphSnapshots,0.},{181,x::MorphSnapshots,2./3.}};
+  auto reactivated=compareBlocks(toggled);
+  check(reactivated.audio!=empty.audio&&reactivated.saved[x::MorphSnapshots]==2./3.,"D-only MORPH activation fixture");
+
+
+  // GlideMode is consumed inside the voice trigger. A late update can never
+  // repair that voice's initial pitch. Two onsets interrupt one control period.
+  Fixture latched=dry;
+  latched.parameters[x::MorphSwitch]=1.; latched.parameters[x::MorphGlide]=0.;
+  auto switches=std::make_shared<x::morph::Set>();switches->overlays[0].put(x::GlideMode,1./3.);
+  latched.document.morph=switches;
+  const auto keyed=compareBlocks(latched);
+  Fixture explicitSwitch=latched;
+  explicitSwitch.document.morph.reset();
+  for(const auto& note:explicitSwitch.notes)if(note.velocity>0)
+    explicitSwitch.points.push_back({note.sample,x::GlideMode,note.velocity<.5f?0.:1./3.});
+  const auto keyedReference=render(factory,host,explicitSwitch,{1});
+  check(keyedReference.audio!=empty.audio,"GlideMode reference did not affect new voice pitch");
+  sameAudio(keyed,keyedReference,"AT NOTE-ON before voice initialization");
+
+  Fixture arp=dry;
+  arp.frames=3344; arp.notes={{4,60,.75f},{3265,60,0}};
+  arp.parameters[x::ArpState]=.5; arp.parameters[x::ArpRate]=1.; arp.parameters[x::ArpRestart]=0.;
+  arp.parameters[x::ArpGate]=.125; arp.parameters[x::MorphGlide]=0.;
+  arp.parameters[x::MorphSourceExtension]=.5;
+  auto pattern=std::make_shared<x::arp::Patch>();
+  for(int k=0;k<2;++k){
+    auto& p=pattern->slots[k];p.length=2;p.steps[0].modA=100;p.steps[1].modA=0;
+  }
+  pattern->slots[1].play.valid=true; pattern->slots[1].play.stepBeats=.0625f; pattern->slots[1].play.gate=1.f;
+  arp.document.arp=pattern; arp.points={{31,x::ArpSlot,1./3.}};
+  auto overlay=std::make_shared<x::morph::Set>();overlay->overlays[0].put(23,.875);overlay->overlays[0].put(x::ArpGate,.875);
+  arp.document.morph=overlay;
+  const auto modulated=compareBlocks(arp);
+
+  // 48 kHz, 240 bpm, 1/64 note and KEY restart put steps at 4 + 750*k.
+  // The third step changes slot on sample 1504, exactly on a MORPH tick. A
+  // one-sample host runs independent explicit parameters at their causal times.
+  Fixture programmed=arp; programmed.document.morph.reset();
+  const double recalledGate=(1.-.01)/1.99;
+  for(int step=0;step<5;++step){
+    const int at=4+750*step;
+    const int tick=((at+15)/16)*16;
+    const bool high=(step%2)==0;
+    programmed.points.push_back({tick,23,high?.875:.25});
+    programmed.points.push_back({tick+1,x::ArpGate,high?.875:step<2?.125:recalledGate});
+  }
+  sameAudio(modulated,render(factory,host,programmed,{1}),"ARP MOD A to MORPH volume/gate causal timing");
+  const std::vector<Point> writeback={{1504,x::ArpGate,recalledGate},{1504,x::ArpSlot,1./3.}};
+  check(modulated.outputs==writeback&&modulated.saved[23]==.25&&modulated.saved[x::ArpGate]==recalledGate,
+        "MORPH/ARP slot writeback offset or host base");
+}
+} // namespace morph_timing_host
+
 int main(int argc, char **argv) {
   try {
     const bool arpParity=argc==4&&!std::strcmp(argv[2],"--arp-worker-parity");
@@ -269,6 +523,7 @@ int main(int argc, char **argv) {
     const int latency=int(processor->getLatencySamples());check(latency==76,"44100Hz protection latency");
     component->activateBus(kAudio, kOutput, 0, true);
     component->activateBus(kEvent, kInput, 0, true);
+    morph_timing_host::checks(*factory,host);
     if(arpParity){
       const int helpers=std::atoi(argv[3]);check(helpers==0||helpers==1||helpers==3,"native parity helper count");
       arpWorkerHostParity(component,processor,processorLink,controllerLink,helpers);
@@ -331,7 +586,7 @@ int main(int argc, char **argv) {
       energy += a[i] * a[i];
     }
     check(energy > 1, "render energy");
-    check(controller->getParameterCount()==xs::Count,"Expanded host parameter count");
+    check(controller->getParameterCount()==xs::HostParameterCount,"Expanded host parameter count");
     // The host's displayed values must be editable in the same physical units.
     // Text is rounded for display; plain values must be exact inverse mappings.
     {
@@ -410,6 +665,7 @@ int main(int argc, char **argv) {
     }
     IMidiMapping *mapping{};
     check(controller->queryInterface(IMidiMapping::iid.toTUID(),reinterpret_cast<void **>(&mapping))==kResultOk,"MIDI mapping interface");
+    expressionHostTest(component,processor,controller,processorLink,controllerLink,mapping);
     ParamID pressure{};check(mapping->getMidiControllerAssignment(0,0,kAfterTouch,pressure)==kResultTrue && pressure==xs::hostId(xs::Pressure),"Pressure source mapping");
     for(int channel=0;channel<16;++channel)for(int cc:{64,66}){ParamID pedal{};check(mapping->getMidiControllerAssignment(0,int16(channel),CtrlNumber(cc),pedal)==kResultTrue&&pedal==xs::hostId(cc==64?xs::Sustain:xs::Sostenuto),"Pedal MIDI mapping");}mapping->release();
     {

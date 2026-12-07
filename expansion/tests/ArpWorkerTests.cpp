@@ -110,6 +110,7 @@ struct Fixture {
     constexpr int total=16384;
     size_t nextPoint=0,nextNote=0;
     morph::TickClock morphTick;
+    uint32_t morphNoise=0x6d6f7270u;
     for(int base=0;base<total;base+=hostBlock){
       const int blockEnd=std::min(total,base+hostBlock);
       synth->transport(120,true,base/24000.,true,true);
@@ -143,7 +144,13 @@ struct Fixture {
         while(outNext<outCount&&chunkStart+out[outNext].offset<=t){
           auto e=out[outNext++];events.add(t);events.add(e.kind);events.add(e.pitch);events.add(e.value);events.add(e.noteId);events.add(e.flags);
           switch(e.kind){
-            case ar::Out::NoteOn:++outNotes;synth->note(e.pitch,true,e.value,e.noteId);break;
+            case ar::Out::NoteOn:
+              ++outNotes;
+              if(morphing.isActive()){
+                morphNoise=morphNoise*1664525u+1013904223u;
+                morphing.noteOn(e.value,e.pitch,(morphNoise>>8)/16777216.,*synth);
+              }
+              synth->note(e.pitch,true,e.value,e.noteId);break;
             case ar::Out::NoteOff:synth->note(e.pitch,false,0,e.noteId,(e.flags&ar::Out::KeepPitch)!=0);break;
             case ar::Out::ModA:++modsA;synth->setArpMods(e.value,synth->arpMod(1));break;
             case ar::Out::ModB:++modsB;synth->setArpMods(synth->arpMod(0),e.value);break;
@@ -151,11 +158,7 @@ struct Fixture {
             case ar::Out::Panic:synth->allOff();router.reset();break;
           }
         }
-        if(morphing.isActive()&&morphTick.due()){
-          morph::Inputs in;in.wheel=synth->state[31];in.pressure=synth->state[Pressure];in.bend=synth->state[30];
-          for(int l=0;l<4;++l)in.lfo[l]=synth->morphLfo(l);
-          in.arp[0]=synth->arpMod(0);in.arp[1]=synth->arpMod(1);morphing.tick(*synth,in);
-        }
+        if(morphing.isActive()&&morphTick.due())morphing.tick(*synth,morphing.inputs(*synth));
         int rendered=0;float l[64],r[64];
 #if defined(XSYNTH_WORKER_THREADS)
         if(spans){

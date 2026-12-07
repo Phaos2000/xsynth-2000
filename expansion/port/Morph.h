@@ -204,7 +204,7 @@ struct Plan {
 // ---------------------------------------------------------------- sources
 // Values the processor already knows, in the engine's own units.
 struct Inputs {
-  double wheel = 0, pressure = 0, bend = .5, expression = 1;   // normalized 0..1
+  double wheel = 0, pressure = 0, bend = .5, expression = DefaultMidiExpression;   // normalized 0..1
   double lfo[4]{};                                             // engine LFO outputs (bipolar or unipolar)
   double velocity = 0, key = 0, random = 0;                    // newest note, 0..1 (per-voice in M2)
   double eg[2]{};                                              // newest voice, 0..1 (M2; 0 until then)
@@ -237,9 +237,16 @@ public:
     if(active) tick(engine, lastInputs, true);
   }
   bool isActive() const { return active; }
+  // CC11 is live across editor patch changes. Full host recall starts a new performance.
+  double expression() const { return lastInputs.expression; }
+  void resetExpression() { lastInputs.expression = DefaultMidiExpression; }
   // Host or patch write. Returns true if the Runtime consumed it (the caller
   // must not forward it to the engine).
   template<class E> bool write(int id, double v, E &engine) {
+    if(id == MidiExpression) {
+      if(valid(v)) lastInputs.expression = v;
+      return true;
+    }
     if(id < 0 || id >= Count || !valid(v)) return false;
     host[id] = stepped(id, v);
     if((id >= MorphFirst && id < MorphEnd)||morphSourceExtension(id)) {
@@ -274,11 +281,47 @@ public:
     plan.setBase(id,v);const double value=atAppliedPosition(r);plan.setBase(id,previous);return value;
   }
   // Value to publish/save for id (host value while morphed).
-  double hostValue(const double *engineState, int id) const { return active && plan.morphed(id) ? host[id] : engineState[id]; }
+  double hostValue(const double *engineState, int id) const {
+    if(id == MidiExpression) return expression();
+    return active && plan.morphed(id) ? host[id] : engineState[id];
+  }
   template<class S> void publish(S &state) const { if(active) for(int r = 0; r < plan.rows; ++r) state[plan.id[r]] = host[plan.id[r]]; }
-  void noteOn(double velocity, int key, double random) {
-    if(!valid(velocity)||key<0||key>127||!valid(random))return; // protect both axes and the discrete latch
-    lastInputs.velocity = velocity; lastInputs.key = key / 127.; lastInputs.random = random; noteEvent = true;
+  template<class E> Inputs inputs(const E &engine) const {
+    Inputs in;
+    in.wheel = engine.state[31]; in.pressure = engine.state[Pressure]; in.bend = engine.state[30];
+    in.expression = expression();
+    for(int l = 0; l < 4; ++l) in.lfo[l] = engine.morphLfo(l);
+    in.arp[0] = engine.arpMod(0); in.arp[1] = engine.arpMod(1);
+    if(wantsEnvelope()) { in.eg[0] = engine.morphEnvelope(0); in.eg[1] = engine.morphEnvelope(1); }
+    in.velocity = lastInputs.velocity; in.key = lastInputs.key; in.random = lastInputs.random;
+    return in;
+  }
+  // The voice trigger reads discrete parameters immediately. Latch each emitted
+  // note in output order, without advancing continuous controls or their clock.
+  template<class E> void noteOn(double velocity, int key, double random, E &engine) {
+    if(!valid(velocity) || key < 0 || key > 127 || !valid(random)) return;
+    lastInputs.velocity = velocity; lastInputs.key = key / 127.; lastInputs.random = random;
+    if(!active || int(std::round(host[MorphSwitch] * 2)) != AtNoteOn) { noteEvent = true; return; }
+    const bool edit = isAuditioning();
+    double x = smoothed, y = smoothedY;
+    if(edit || (host[MorphGlide] == 0 && !isHolding() && !impulseActive)) {
+      // In EDIT or with no glide, a note sees the current instant's controls,
+      // including its own velocity/key/random and the ARP outputs preceding it.
+      const auto target = targetPosition(edit ? lastInputs : inputs(engine));
+      x = target[0]; y = target[1];
+    }
+    // A gliding note uses the already-applied position. Only a scheduled tick
+    // can advance it. Store the shaped coordinates so later curve edits cannot
+    // select a different switch value before the next note.
+    const int c = int(std::round(host[MorphCurve] * 3));
+    const double dx = edit ? x : curve(c, x), dy = edit ? y : curve(c, y);
+    noteEvent = false;
+    if(!dirty && latched >= 0 && dx == latchedPosition && dy == latchedY) return;
+    latchedPosition = dx; latchedY = dy; latched = 1;
+    for(int r = 0; r < plan.rows; ++r) if(plan.kinds[r] == Kind::Discrete) {
+      const double v = plan.value2(r, 0, 0, dx, dy, AtNoteOn);
+      if(v != last[r]) { engine.set(plan.id[r], v); last[r] = v; }
+    }
   }
   // Call every TickSamples rendered samples, independent of host block size. Writes only rows whose
   // value changed; skips everything while the position is still.
@@ -287,24 +330,9 @@ public:
     for(int l = 0; l < 4; ++l) lastInputs.lfo[l] = in.lfo[l];
     lastInputs.eg[0] = in.eg[0]; lastInputs.eg[1] = in.eg[1]; lastInputs.arp[0] = in.arp[0]; lastInputs.arp[1] = in.arp[1];
     if(!active) return;
-    const int src = effectiveMorphSource(host,MorphSource);
-    // Never let nonfinite modulation reach float-to-index conversion on either axis.
-    // Treat malformed input as neutral; valid sources retain identical arithmetic.
-    auto targetFor = [&](double position, int source) {
-      double value = sourceValue(source, lastInputs); if(!std::isfinite(value))value = 0;
-      return std::clamp(position + depth(host[MorphDepth]) * value, 0., 1.);
-    };
-    double target = targetFor(host[MorphPosition], src);
-    double targetY = plan.xy ? targetFor(host[MorphYPosition], effectiveMorphSource(host,MorphYSource)) : 0;
-    // Editor EDIT audition (0..3): play exactly at a snapshot, no glide.
-    // Impulse HOLD (4..7): glide to the snapshot over the IMPULSE time, and back on release.
-    const bool auditioning = audition >= 0 && audition < plan.pointCount;
-    const bool holding = audition >= MaxPoints && audition - MaxPoints < plan.pointCount;
-    const int corner = auditioning ? audition : holding ? audition - MaxPoints : -1;
-    if(corner >= 0) {
-      if(plan.xy) { target = corner & 1; targetY = corner >> 1; }
-      else target = double(corner) / (plan.pointCount - 1);
-    }
+    const auto position = targetPosition(lastInputs);
+    const double target = position[0], targetY = position[1];
+    const bool auditioning = isAuditioning(), holding = isHolding();
     if(holding) impulseActive = true;
     double ms = glideMs(host[MorphGlide]);
     if(impulseActive) { ms = std::max(ms, impulseMs()); if(!holding && std::abs(target - smoothed) < 1e-6 && std::abs(targetY - smoothedY) < 1e-6) impulseActive = false; }
@@ -316,13 +344,12 @@ public:
     }
     const int policy = int(std::round(host[MorphSwitch] * 2));
     if(auditioning && (latchedPosition != smoothed || latchedY != smoothedY)) noteEvent = true;
-    if(noteEvent || latched < 0) { latchedPosition = smoothed; latchedY = smoothedY; latched = 1; noteEvent = false; dirty = true; }
-    if(!dirty && smoothed == applied && smoothedY == appliedY) return;
+    if(!dirty && !noteEvent && latched >= 0 && smoothed == applied && smoothedY == appliedY) return;
     // Auditioned snapshots are exact: the curve is skipped at snapshot points.
-    const double p = auditioning ? smoothed : curve(int(std::round(host[MorphCurve] * 3)), smoothed);
-    const double dp = policy == AtNoteOn ? curve(int(std::round(host[MorphCurve] * 3)), latchedPosition) : p;
-    const double q = auditioning ? smoothedY : curve(int(std::round(host[MorphCurve] * 3)), smoothedY);
-    const double dq = policy == AtNoteOn ? curve(int(std::round(host[MorphCurve] * 3)), latchedY) : q;
+    const int c = int(std::round(host[MorphCurve] * 3));
+    const double p = auditioning ? smoothed : curve(c, smoothed), q = auditioning ? smoothedY : curve(c, smoothedY);
+    if(noteEvent || latched < 0) { latchedPosition = p; latchedY = q; latched = 1; noteEvent = false; dirty = true; }
+    const double dp = policy == AtNoteOn ? latchedPosition : p, dq = policy == AtNoteOn ? latchedY : q;
     for(int r = 0; r < plan.rows; ++r) {
       double v = plan.value2(r, p, q, dp, dq, policy);
       if(v != last[r] || dirty) { engine.set(plan.id[r], v); last[r] = v; }
@@ -350,10 +377,25 @@ public:
   const Plan &currentPlan() const { return plan; }
   const Set &currentSet() const { return set; }
 private:
+  bool isAuditioning() const { return audition >= 0 && audition < plan.pointCount; }
+  bool isHolding() const { return audition >= MaxPoints && audition - MaxPoints < plan.pointCount; }
+  std::array<double,2> targetPosition(const Inputs &in) const {
+    const int corner = isAuditioning() ? audition : isHolding() ? audition - MaxPoints : -1;
+    if(corner >= 0) {
+      if(plan.xy) return {double(corner & 1), double(corner >> 1)};
+      return {double(corner) / (plan.pointCount - 1), 0};
+    }
+    auto axis = [&](int position, int source) {
+      double v = sourceValue(effectiveMorphSource(host,source),in);
+      if(!std::isfinite(v)) v = 0;
+      return std::clamp(host[position] + depth(host[MorphDepth]) * v, 0., 1.);
+    };
+    return {axis(MorphPosition,MorphSource), plan.xy ? axis(MorphYPosition,MorphYSource) : 0.};
+  }
   double atAppliedPosition(int r)const{
     const int c=int(std::round(host[MorphCurve]*3)),policy=int(std::round(host[MorphSwitch]*2));
-    const double p=curve(c,applied<0?0:applied),dp=policy==AtNoteOn?curve(c,latchedPosition):p;
-    const double q=curve(c,appliedY),dq=policy==AtNoteOn?curve(c,latchedY):q;
+    const double p=curve(c,applied<0?0:applied),dp=policy==AtNoteOn?latchedPosition:p;
+    const double q=curve(c,appliedY),dq=policy==AtNoteOn?latchedY:q;
     return plan.value2(r,p,q,dp,dq,policy);
   }
   void rebuild() {

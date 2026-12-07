@@ -19,8 +19,8 @@ int main(int argc,char**argv){try{require(argc==3,"candidate and rollback DLL re
  require(xs::decodeDocument(fullBytes.data(),fullBytes.size(),numeric,decoded),"16 USER slots plus instance metadata");
  require(decoded.slots[15]&&numeric==xs::defaults(),"full document compatibility");
  TUID id{};require(on.component->getControllerClassId(id)==kResultOk,"controller ID");IEditController*controller=nullptr;
- require(candidate.factory->createInstance(id,IEditController::iid.toTUID(),reinterpret_cast<void**>(&controller))==kResultOk,"controller");require(controller->initialize(&candidate.host)==kResultOk,"controller initialize");require(controller->getParameterCount()==xs::Count,"parameter count");
- for(int i=0;i<xs::Count;++i){ParameterInfo info{};require(controller->getParameterInfo(i,info)==kResultOk&&info.id==xs::hostId(i),"parameter IDs unchanged");}
+ require(candidate.factory->createInstance(id,IEditController::iid.toTUID(),reinterpret_cast<void**>(&controller))==kResultOk,"controller");require(controller->initialize(&candidate.host)==kResultOk,"controller initialize");require(controller->getParameterCount()==xs::HostParameterCount,"parameter count");
+ for(int i=0;i<xs::HostParameterCount;++i){ParameterInfo info{};require(controller->getParameterInfo(i,info)==kResultOk&&info.id==xs::hostId(i),"parameter IDs unchanged");}
  {ParameterInfo info{};require(controller->getParameterInfo(23,info)==kResultOk&&info.defaultNormalizedValue==xs::NominalAmpDefault,"host AMP default metadata");require(controller->getParamNormalized(xs::hostId(23))==xs::NominalAmpDefault,"controller fresh AMP value");}
  for(double amp:{0.,.1,.5,.75,1.}){auto s=xs::defaults();s[23]=amp;restore(on,xs::encode(s));auto b=saved(on);xs::State decoded;require(xs::decode(b.data(),b.size(),decoded)&&decoded==s,"old AMP state reinterpreted");require(!option(on),"old state gained PROTECT");}
  int cases=0;

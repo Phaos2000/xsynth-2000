@@ -81,24 +81,62 @@ int main() {
     }
 
     // Malformed sources must not poison either XY axis or retrigger AtNoteOn.
-    { struct Fake { State state=defaults(); void set(int id,double x){state[id]=x;} } f;
+    { struct Fake {
+        State state=defaults(); morph::Inputs live;
+        void set(int id,double x){state[id]=x;}
+        double morphLfo(int i)const{return live.lfo[i];}
+        double morphEnvelope(int i)const{return live.eg[i];}
+        double arpMod(int i)const{return live.arp[i];}
+      } f;
       auto st=defaults();st[MorphSnapshots]=1;st[MorphSource]=double(morph::Velocity)/(MorphHostSourceCount-1);
       st[MorphYSource]=double(morph::Lfo1)/(MorphHostSourceCount-1);st[MorphPosition]=.25;st[MorphYPosition]=.4;
       st[MorphDepth]=1;st[MorphGlide]=0;st[MorphCurve]=0;st[MorphSwitch]=1;
       st[FilterType]=0.;morph::Set m;m.overlays[0].put(21,.8);m.overlays[2].put(FilterType,1.);
-      f.state=st;morph::Runtime rt;rt.install(m,st.data(),f);rt.noteOn(.73,60,.5);
-      morph::Inputs in;in.lfo[0]=.25;rt.tick(f,in,true);
+      f.state=st;morph::Runtime rt;rt.install(m,st.data(),f);
+      auto& in=f.live;in.lfo[0]=.25;rt.noteOn(.73,60,.5,f);rt.tick(f,in,true);
       const auto state=f.state;const auto discrete=state[FilterType];check(discrete==1.,"discrete latch fixture");
       const double bad[]={std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity(),-std::numeric_limits<double>::infinity(),-.1,1.1};
-      for(double v:bad){rt.noteOn(v,60,.5);rt.tick(f,in,true);check(rt.position()==.25+.73&&rt.positionY()==.4+.25&&f.state==state,"invalid note velocity changed valid morph");}
-      for(int pitch:{-1,128}){rt.noteOn(.1,pitch,.5);rt.tick(f,in,true);check(f.state==state,"malformed note key changed morph");}
-      rt.noteOn(.1,60,bad[0]);rt.tick(f,in,true);check(f.state==state,"malformed note random changed morph");
+      for(double v:bad){rt.noteOn(v,60,.5,f);rt.tick(f,in,true);check(rt.position()==.25+.73&&rt.positionY()==.4+.25&&f.state==state,"invalid note velocity changed valid morph");}
+      for(int pitch:{-1,128}){rt.noteOn(.1,pitch,.5,f);rt.tick(f,in,true);check(f.state==state,"malformed note key changed morph");}
+      rt.noteOn(.1,60,bad[0],f);rt.tick(f,in,true);check(f.state==state,"malformed note random changed morph");
       // Invalid notes cannot latch new discrete corners when continuous controls move.
-      rt.write(MorphDepth,.5,f);rt.noteOn(bad[0],60,.1);rt.tick(f,in,true);
+      rt.write(MorphDepth,.5,f);rt.noteOn(bad[0],60,.1,f);rt.tick(f,in,true);
       check(rt.position()==.25&&rt.positionY()==.4&&f.state[FilterType]==discrete,"malformed note relatched a discrete corner");
       rt.write(MorphDepth,1,f);rt.write(MorphSourceExtension,.5,f);
       for(int i=0;i<3;++i){in.arp[0]=in.lfo[0]=bad[i];rt.tick(f,in,true);
         check(rt.position()==.25&&rt.positionY()==.4&&std::isfinite(f.state[21]),"nonfinite source poisoned XY interpolation");}
+    }
+
+    // Inspect what a voice trigger sees before there has been another control tick.
+    {
+      struct Fake {
+        State state=defaults(); morph::Inputs live;
+        std::array<int,Count> writes{};
+        void set(int id,double x){state[id]=x;++writes[id];}
+        double morphLfo(int i)const{return live.lfo[i];}
+        double morphEnvelope(int i)const{return live.eg[i];}
+        double arpMod(int i)const{return live.arp[i];}
+      } e;
+      auto h=e.state; h[GlideMode]=0; h[23]=.25;
+      h[MorphSnapshots]=1.; h[MorphSource]=double(morph::Velocity)/(MorphHostSourceCount-1);
+      h[MorphYSourceExtension]=1.; h[MorphDepth]=1.; h[MorphGlide]=0.; h[MorphSwitch]=1.;
+      morph::Set set;
+      check(set.overlays[0].put(GlideMode,1./3.)&&set.overlays[1].put(GlideMode,2./3.)&&
+            set.overlays[2].put(GlideMode,1.)&&set.overlays[2].put(23,.875),"note latch test overlays");
+      e.state=h;morph::Runtime rt;rt.install(set,h.data(),e);
+      const int volumeWrites=e.writes[23];
+      e.live.arp[1]=1.; rt.noteOn(.75,64,.5,e);check(e.state[GlideMode]==1.,"note missed current velocity or live ARP Y at D");
+      rt.noteOn(.25,67,.5,e);check(e.state[GlideMode]==2./3.,"second simultaneous note failed to latch C");
+      e.live.arp[1]=0.;rt.noteOn(.75,72,.5,e);check(e.state[GlideMode]==1./3.,"third note did not latch B");
+      check(rt.position()==0.&&rt.positionY()==0.&&e.writes[23]==volumeWrites,"note advanced continuous control");
+      rt.write(MorphCurve,1./3.,e);rt.tick(e,rt.inputs(e));
+      check(e.state[GlideMode]==1./3.,"a later tick or curve edit changed a held discrete corner");
+      rt.noteOn(.75,72,.5,e);check(e.state[GlideMode]==0.,"new note ignored edited curve");
+      rt.write(MorphCurve,0.,e);rt.write(MorphGlide,.5,e);
+      const double x=rt.position(),y=rt.positionY();
+      rt.noteOn(.05,61,.5,e);check(rt.position()==x&&rt.positionY()==y&&e.state[GlideMode]==1./3.,"gliding note did not latch the held position");
+      rt.tick(e,rt.inputs(e));check(rt.position()<x&&e.state[GlideMode]==1./3.,"periodic glide relatched a held switch");
+      rt.setAudition(2);rt.noteOn(.99,60,.5,e);check(e.state[GlideMode]==2./3.,"EDIT corner did not bypass the note-source glide");
     }
 
     // ---- plan: inheritance and exact endpoints
@@ -281,11 +319,11 @@ int main() {
       auto q = p; q[MorphGlide] = 0; q[MorphDepth] = 1; q[MorphSource] = morph::Velocity / double(MorphHostSourceCount - 1);
       for(int id : {MorphGlide, MorphDepth, MorphSource}) e->set(id, q[id]);
       rt.install(m, q.data(), *e); morph::Inputs in;
-      rt.noteOn(.8, 60, .25); rt.tick(*e, in);
+      rt.noteOn(.8, 60, .25, *e); rt.tick(*e, in);
       check(std::abs(e->state[21] - (p[21] * .2 + .9 * .8)) < 1e-12, "velocity source: position = note velocity");
-      rt.write(MorphSource, morph::KeySource / double(MorphHostSourceCount - 1), *e); rt.noteOn(.8, 127, .25); rt.tick(*e, in);
+      rt.write(MorphSource, morph::KeySource / double(MorphHostSourceCount - 1), *e); rt.noteOn(.8, 127, .25, *e); rt.tick(*e, in);
       check(std::abs(e->state[21] - .9) < 1e-12, "key source: top key reaches B");
-      rt.write(MorphSource, morph::NoteRandom / double(MorphHostSourceCount - 1), *e); rt.noteOn(.8, 60, .25); rt.tick(*e, in);
+      rt.write(MorphSource, morph::NoteRandom / double(MorphHostSourceCount - 1), *e); rt.noteOn(.8, 60, .25, *e); rt.tick(*e, in);
       check(std::abs(e->state[21] - (p[21] * .75 + .9 * .25)) < 1e-12, "note random source latched at note-on");
       rt.write(MorphSource, morph::Eg1 / double(MorphHostSourceCount - 1), *e); check(rt.wantsEnvelope(), "EG source asks for the envelope");
       e->note(60, true, .8f, 1); double peak = 0;

@@ -24,7 +24,7 @@ static void route(Params&s,int slot,int src,double amount){
   writeSource([&](int id,double value){s[id]=value;},slot,src);
   s[matrixId(slot,2)]=(amount+1)*.5;
 }
-struct Lane{bool available=false,continuous=false;int offset=0;};
+struct Lane{bool available=false,continuous=false;int offset=0,id=31;};
 static void model(){
   check(ArpGateDestination==73&&ArpChanceDestination==74&&ArpAccentDestination==75,"old identities shifted");
   check(DestinationCount==64&&LfoGlobalDestinationEnd==73,"voice mask or old global LFO space changed");
@@ -64,6 +64,8 @@ static void model(){
   check(am::limitedChunk(64,s,0,&ramp,1,0)==64,"untagged path lost batching");
   check(am::limitedChunk(64,s,mask,&future,1,0)==3,"host write not isolated");
   check(am::limitedChunk(64,s,mask,&ramp,1,0)==1,"host ramp read ahead");
+  Lane expression{true,true,3,MidiExpression};
+  check(am::limitedChunk(64,s,mask,&expression,1,0)==64,"CC11 split a direct ARP matrix route");
   check(am::limitedChunk(64,s,mask,&future,0,0)==64,"constant route lost batching");
   route(s,0,1,.5);
   check(am::limitedChunk(64,s,mask,&future,0,0)==1,"LFO read ahead");

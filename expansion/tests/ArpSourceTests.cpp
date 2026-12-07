@@ -4,6 +4,7 @@
 #include "Morph.h"
 #include <array>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 using namespace xs;
 
@@ -69,6 +70,29 @@ int main() {
     runtime.write(MorphSource,1.,e);runtime.write(MorphYSource,0.,e);
     expect(e.state[MorphSourceExtension]==0&&e.state[MorphYSourceExtension]==0,"Legacy MORPH source takeover");
     expect(runtime.wantsEnvelope(),"EG2 must still be old host source /13=1");
+    // The physical pedal is outside every patch, matrix selector and snapshot array.
+    static_assert(MidiExpression == Count && HostParameterCount == 303);
+    expect(!overlays.overlays[0].put(MidiExpression,.5), "CC11 entered a MORPH snapshot");
+    e.state[MorphSourceExtension]=e.state[MorphYSourceExtension]=0;
+    e.state[MorphSource]=e.state[MorphYSource]=double(morph::Expression)/(MorphHostSourceCount-1);
+    e.state[MorphPosition]=e.state[MorphYPosition]=0; e.state[MorphGlide]=0;
+    auto host=e.state;
+    runtime.resetExpression();runtime.install(overlays,host.data(),e);
+    expect(runtime.position()==1&&runtime.positionY()==1, "old Expression patches must start at full scale");
+    for(double value:{0.,.25,.5,.75,1.}){
+      expect(runtime.write(MidiExpression,value,e)&&runtime.hostValue(e.state.data(),MidiExpression)==value, "live CC11 lane");
+      input.expression=runtime.expression();runtime.tick(e,input);
+      expect(runtime.position()==value&&runtime.positionY()==value, "CC11 did not move both axes");
+      const double wanted=host[21]*(1.-value)*(1.-value)+(.9+.25)*value*(1.-value)+host[21]*value*value;
+      expect(std::abs(e.state[21]-wanted)<1e-12, "CC11 did not reach the snapshot's filter cutoff");
+    }
+    runtime.write(MidiExpression,.375,e);
+    runtime.write(MidiExpression,std::numeric_limits<double>::quiet_NaN(),e);
+    runtime.write(MidiExpression,-1.,e);
+    runtime.install(overlays,host.data(),e);
+    expect(runtime.position()==.375&&runtime.positionY()==.375, "editor preset recall lost the physical pedal");
+    runtime.resetExpression();runtime.install(overlays,host.data(),e);
+    expect(runtime.position()==1&&runtime.positionY()==1, "full host recall reused a prior performance");
     std::cout << checks << " checks, 0 failures\n";
     return 0;
   }catch(const std::exception&e){std::cerr << e.what()<<'\n';return 1;}

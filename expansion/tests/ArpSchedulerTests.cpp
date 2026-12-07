@@ -272,7 +272,10 @@ static void malformedNotes(){
 // Compare every render-span clamp against an independent per-sample stop
 // oracle. In particular a slot writeback marker can occur without any Out.
 static void renderSpanBoundaries(){
-  struct RenderLane {int offset,previousOffset;bool available,continuous;};
+  struct RenderLane {int offset,previousOffset;bool available,continuous;int id=31;};
+  RenderLane pedal{37,-1,true,true,MidiExpression};
+  check(ar::renderSpan(&pedal,1,0,64,64,-1,-1,16)==16&&ar::renderSpan(&pedal,1,32,32,64,-1,-1,16)==5,
+        "CC11 should keep worker spans until a MORPH tick or the exact host point");
   for(int sample:{0,1,15,16,63,64,65})
     for(int remaining:{1,7,17,63,64,65,127})
       for(int chunk:{1,7,17,63,64})

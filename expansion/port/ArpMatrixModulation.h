@@ -52,7 +52,7 @@ inline int limitedChunk(int n,const S&state,unsigned mask,const Lane*lanes,int c
   }
   for(int i=0;i<count;++i){
     const auto&lane=lanes[i];
-    if(!lane.available)continue;
+    if(!lane.available||lane.id==MidiExpression)continue; // CC11 reaches ARP only through a MORPH tick
     if(lane.continuous)return std::min(n,1);
     n=std::min(n,std::max(1,lane.offset-sample));
   }

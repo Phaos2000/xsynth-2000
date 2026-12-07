@@ -30,6 +30,10 @@ static_assert(CutoffLaw==201&&SustainRouteFirst==210&&PitchLimit==222&&LfoTarget
 static_assert(MorphFirst==235&&MorphEnd-MorphFirst==10,"MORPH block: position, source, depth, curve, snapshots, switch, glide, impulse, Y position, Y source");
 static_assert(PreMatrixLineCount==245&&DriveExtension==245&&LfoFeaturesFirst==246&&LfoFeaturesEnd==266,"matrix-line IDs follow the MORPH block");
 static_assert(ArpSourceFirst==266&&ArpFirst==278&&ArpEnd-ArpFirst==22&&ArpEnd==300&&Count==302,"ARP block: 12 source extensions, then state..slot, then chord mode");
+// Host-only performance input. XSED7 and every patch array still end at Count.
+constexpr int MidiExpression = 302, HostParameterCount = MidiExpression + 1;
+constexpr double DefaultMidiExpression = 1.;
+static_assert(MidiExpression == Count, "CC11 follows the published patch parameters");
 constexpr int LegacyCount=32, AllNotesOff=32, AllSoundsOff=33;
 constexpr int NativeWidth=992, NativeHeight=568;
 constexpr int LegacySourceCount=11, SourceCount=16, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, HistoricalDestinationCount=48, LfoModifierDestinationFirst=48, DestinationCount=64;
@@ -246,6 +250,7 @@ inline void cutoffText(double hz,bool tracked,char*out,size_t size){
 }
 inline double envelopeRangeScale(double n){return n>=.5?3.:1.;}
 inline void extraText(int id,double n,char *out,size_t size) {
+ if(id==MidiExpression){std::snprintf(out,size,"%.1f%%",n*100);return;}
  if((id>=ArpSourceFirst&&id<ArpFirst)||morphSourceExtension(id)){choiceText("Follow source|Arp Mod A|Arp Mod B",discrete(id,n),out,size);return;}
  if(id>=ArpFirst&&id<ArpEnd){int k=discrete(id,n);switch(id-ArpFirst){
   case 0:choiceText("OFF|ON|LATCH",k,out,size);return;

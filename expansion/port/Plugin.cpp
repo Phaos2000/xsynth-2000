@@ -42,7 +42,7 @@ using namespace Steinberg;
 using namespace Steinberg::Vst;
 namespace {
 constexpr ParamID AllNotesOff = xs::AllNotesOff, AllSoundsOff = xs::AllSoundsOff;
-constexpr int HostParameterCount = xs::Count;
+using xs::HostParameterCount;
 static_assert(std::atomic<bool>::is_always_lock_free,"PROTECT flag must remain lock-free");
 static_assert(std::atomic<double>::is_always_lock_free,"GUI clock telemetry must remain lock-free");
 const FUID ProcessorID(0x7923268C, 0x1C9D43DE, 0xAA65DAAC, 0x78C5232D);
@@ -268,6 +268,7 @@ public:
     const xs::table::Document* restoredAssets=nullptr;int assetOwner=-1;
     if(states.audioRestore(restored,restoredAssets,assetOwner)) {
       if(restored.applyParameters){engine.setAssets(factory,restoredAssets,assetOwner);for(int i=0;i<xs::Count;++i)if(!restored.preservePerformance || (i!=30&&i!=31&&i!=xs::AllNotesOff&&i!=xs::AllSoundsOff&&i!=xs::Pressure&&i!=xs::Sustain&&i!=xs::Sostenuto))engine.set(i,restored.value[i]);
+        if(!restored.preservePerformance)morph.resetExpression();
         morph.install(restoredAssets&&restoredAssets->morph?*restoredAssets->morph:xs::morph::Set{},restored.value.data(),engine);morphTick.reset();
         const int arpSlot=xs::discrete(xs::ArpSlot,restored.value[xs::ArpSlot]);sustainRouter.reset(restored.preservePerformance?sustainRouter.physical:restored.value[xs::Sustain]>=.5);
         if(restoredAssets&&restoredAssets->arp)arp.restorePatch(*restoredAssets->arp,arpSlot);
@@ -328,12 +329,12 @@ public:
           else if(lane.id==AllSoundsOff){engine.reset(processSetup.sampleRate);protection.reset();arp.panic();sustainRouter.reset();numericChanged=true;}
           else if(lane.id==xs::Sustain){sustainRouter.physical=lane.value>=.5;numericChanged=true;} // routed after all same-sample automation
           else if(lane.id==xs::ArpSlot){if(xs::valid(lane.value))slotSelection.request(arp,xs::discrete(xs::ArpSlot,lane.value));}
-          else {if(xs::valid(lane.value))slotExplicitWrites|=xs::arp::slotPlayBit(lane.id);if(!morph.write(lane.id,lane.value,engine))engine.set(lane.id,lane.value);numericChanged=true;}
+          else {if(xs::valid(lane.value))slotExplicitWrites|=xs::arp::slotPlayBit(lane.id);if(!morph.write(lane.id,lane.value,engine))engine.set(lane.id,lane.value);numericChanged|=lane.id!=xs::MidiExpression;}
           lane.previousValue=lane.value;lane.previousOffset=lane.offset;lane.advance();
         }
         if(lane.available && lane.continuous && lane.offset>lane.previousOffset && xs::valid(lane.value)) {
           double t=double(sample-lane.previousOffset)/(lane.offset-lane.previousOffset);
-          {double v=lane.previousValue+(lane.value-lane.previousValue)*std::clamp(t,0.,1.);if(xs::valid(v))slotExplicitWrites|=xs::arp::slotPlayBit(lane.id);if(!morph.write(lane.id,v,engine))engine.set(lane.id,v);}numericChanged=true;
+          {double v=lane.previousValue+(lane.value-lane.previousValue)*std::clamp(t,0.,1.);if(xs::valid(v))slotExplicitWrites|=xs::arp::slotPlayBit(lane.id);if(!morph.write(lane.id,v,engine))engine.set(lane.id,v);}numericChanged|=lane.id!=xs::MidiExpression;
         }
       }
       (void)sample;
@@ -373,7 +374,7 @@ public:
         const auto &o=arpOut[arpOutNext++];
         switch(o.kind) {
           case xs::arp::Out::NoteOn:
-            if(morph.isActive()){morphNoise=morphNoise*1664525u+1013904223u;morph.noteOn(o.value,o.pitch,(morphNoise>>8)/16777216.);}
+            if(morph.isActive()){morphNoise=morphNoise*1664525u+1013904223u;morph.noteOn(o.value,o.pitch,(morphNoise>>8)/16777216.,engine);}
             engine.note(o.pitch,true,o.value,o.noteId);break;
           case xs::arp::Out::NoteOff:engine.note(o.pitch,false,0,o.noteId,(o.flags&xs::arp::Out::KeepPitch)!=0);break;
           case xs::arp::Out::ModA:engine.setArpMods(o.value,engine.arpMod(1));break;
@@ -407,7 +408,7 @@ public:
         runArp(i,n);
       }
       applyArp(i);
-      if(morph.isActive()&&morphTick.due()){xs::morph::Inputs in;in.wheel=engine.state[31];in.pressure=engine.state[xs::Pressure];in.bend=engine.state[30];for(int l=0;l<4;++l)in.lfo[l]=engine.morphLfo(l);in.arp[0]=engine.arpMod(0);in.arp[1]=engine.arpMod(1);if(morph.wantsEnvelope()){in.eg[0]=engine.morphEnvelope(0);in.eg[1]=engine.morphEnvelope(1);}morph.tick(engine,in);}
+      if(morph.isActive()&&morphTick.due())morph.tick(engine,morph.inputs(engine));
       int span=1;
 #ifdef XSYNTH_WORKER_THREADS
       // Host note events are already consumed by runArp. Bound the render by
@@ -656,6 +657,7 @@ public:
       bool law=i==xs::CutoffLaw||i==xs::DistLaw;
       parameters.addParameter(title,nullptr,xs::stepsFor(i),law?0.:d[i],i==xs::Pressure||i==xs::Sustain||i==xs::Sostenuto?ParameterInfo::kIsHidden:law?0:ParameterInfo::kCanAutomate,xs::hostId(i));
     }
+    parameters.addParameter(STR16("MIDI Expression"), nullptr, 0, xs::DefaultMidiExpression, ParameterInfo::kIsHidden, xs::hostId(xs::MidiExpression));
     return kResultOk;
   }
   bool restorePatch(const xs::State &state,const xs::table::Document&doc={}){
@@ -708,6 +710,7 @@ public:
     publishAssets(doc);
     for (int i = 0; i < xs::Count; ++i)
       setParamNormalized(xs::hostId(i), v[i]);
+    setParamNormalized(xs::hostId(xs::MidiExpression), xs::DefaultMidiExpression);
     return kResultOk;
   }
   tresult PLUGIN_API getMidiControllerAssignment(int32 bus, int16 channel, CtrlNumber cc,
@@ -723,6 +726,7 @@ public:
       return kResultTrue;
     }
     if (cc == kAfterTouch) { id=xs::hostId(xs::Pressure); return kResultTrue; }
+    if (cc == kCtrlExpression) { id=xs::hostId(xs::MidiExpression); return kResultTrue; }
     if (cc == 64 || cc == 66){id=xs::hostId(cc==64?xs::Sustain:xs::Sostenuto);return kResultTrue;}
     if (cc == kCtrlAllNotesOff || cc == kCtrlAllSoundsOff) {
       id = xs::hostId(cc == kCtrlAllNotesOff ? AllNotesOff : AllSoundsOff);
@@ -795,7 +799,7 @@ public:
       if((base==5||base==6)&&std::strcmp(end,"%")==0){value=std::clamp(v/100,0.,1.);return kResultOk;}
       return kResultFalse;
     }
-    if(id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3)){if(end==b||!std::isfinite(v)||(*end&&std::strcmp(end,"%")))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
+    if(id==xs::MidiExpression||id==xs::Width||id==xs::DriveExtension||id==xs::DistDrive||id==xs::DistMix||id==xs::oscParam(0,3)||id==xs::oscParam(1,3)){if(end==b||!std::isfinite(v)||(*end&&std::strcmp(end,"%")))return kResultFalse;value=std::clamp(v/100,0.,1.);return kResultOk;}
     if(id==xs::Detune && end && std::strcmp(end," ct")==0)end+=3;
     if(id==xs::MasterTune && end && std::strcmp(end," ct")==0)end+=3;
     if (end == b || *end || !std::isfinite(v))
