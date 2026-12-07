@@ -31,3 +31,16 @@ jobs:
         run: |
           $cdb = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe' -ErrorAction SilentlyContinue
           if ($cdb) { & $cdb.FullName -g -G -lines -c ".ecxr;kp 30;q" ..\build-gui\Release\xsynth_interaction_tests.exe "$env:RUNNER_TEMP\iout" } else { Write-Output 'cdb not found'; ..\build-gui\Release\xsynth_interaction_tests.exe "$env:RUNNER_TEMP\iout" }
+      - name: Upload native ARP screenshots
+        if: github.ref == 'refs/heads/validation/xsynth-combined-audit'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-arp-ui-proofs
+          path: |
+            build-gui/arp-native-ui-review/compact-100.png
+            build-gui/arp-native-ui-review/compact-200.png
+            build-gui/arp-native-ui-review/expanded-100.png
+            build-gui/arp-native-ui-review/expanded-200.png
+            build-gui/arp-native-ui-review/refused-rate-100.png
+            build-gui/arp-native-ui-review/refused-rate-200.png
+          if-no-files-found: error

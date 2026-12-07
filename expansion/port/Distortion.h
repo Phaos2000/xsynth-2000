@@ -213,15 +213,21 @@ struct Control {
   requestMode(m,location,l,q);requestLevels(d,wet,output);
  }
  void advance(){
+  const bool movingDrive=drive.remaining!=0;
   double d=drive.advance();mix.advance();trim.advance();
   if(placementPhase==0&&requestedPlace!=place){placementPhase=1;placementGain.set(0,rampSamples);}
   placementGain.advance();
   if(placementPhase==1&&!placementGain.remaining){place=requestedPlace;for(auto&g:generation)if(!++g)++g;placementPhase=2;placementGain.set(1,rampSamples);}
   else if(placementPhase==2&&!placementGain.remaining)placementPhase=0;
   // Mode, law and quality changes share the bounded 2 ms equal-sum crossfade.
-  if(!fadeRemaining&&(pending!=mode[active]||pendingLaw!=law[active]||pendingQuality!=quality[active])){int next=1-active;mode[next]=pending;law[next]=pendingLaw;quality[next]=pendingQuality;if(!++generation[next])++generation[next];fadeRemaining=fadeTotal=fadeSamples;}
+  const bool beginFade=!fadeRemaining&&(pending!=mode[active]||pendingLaw!=law[active]||pendingQuality!=quality[active]);
+  if(beginFade){int next=1-active;mode[next]=pending;law[next]=pendingLaw;quality[next]=pendingQuality;if(!++generation[next])++generation[next];fadeRemaining=fadeTotal=fadeSamples;}
   weight=fadeRemaining?double(fadeTotal-fadeRemaining+1)/fadeTotal:0;
-  for(int i=0;i<2;++i)config[i].prepare(mode[i],d,sr,law[i],quality[i]);
+  // Reset prepares both banks. The idle bank first becomes audible on the
+  // leading sample of a crossfade, so it needs no drive tracking beforehand.
+  auto prepareBank=[&](int i){config[i].prepare(mode[i],d,sr,law[i],quality[i]);};
+  if(movingDrive)prepareBank(active);
+  if(beginFade||(movingDrive&&fadeRemaining))prepareBank(1-active);
   effectiveMix=mix.value*placementGain.value;
  }
  // Called once after all primary/topology/retirement members for this frame.
