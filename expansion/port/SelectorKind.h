@@ -13,6 +13,7 @@ inline int selectorCount(const Control &c, const State &s) {
   if(id==Loop2)return 2;
   if(matrixDestination(id))return RouteDestinationCount;
   if(matrixSource(id))return SourceCount;
+  if(morphBaseSource(id))return MorphUiSourceCount;
   return lfoBase(id) == 26 ? 8 : stepsFor(id) + 1;
 }
 inline bool isDropdown(const Control &c, const State &s) {

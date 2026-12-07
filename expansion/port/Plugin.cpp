@@ -304,7 +304,7 @@ public:
         if(!queue || xs::parameterIndex(queue->getParameterId())<0)continue;
         auto &lane=lanes[active++];lane={};lane.previousOffset=-1; lane.queue=queue; lane.id=xs::parameterIndex(queue->getParameterId());
         lane.count=queue->getPointCount(); lane.previousValue=morph.hostValue(engine.state.data(),lane.id);
-        lane.priority=lane.id==xs::Sustain||lane.id==xs::Voices||xs::lfoBase(lane.id)==xs::LfoPhase||xs::legacyDestination(lane.id)||xs::matrixSource(lane.id)?2:xs::expandedDestination(lane.id)||xs::arpSourceExtension(lane.id)?1:0;
+        lane.priority=lane.id==xs::Sustain||lane.id==xs::Voices||xs::lfoBase(lane.id)==xs::LfoPhase||xs::legacyDestination(lane.id)||xs::matrixSource(lane.id)||xs::morphBaseSource(lane.id)?2:xs::expandedDestination(lane.id)||xs::arpSourceExtension(lane.id)||xs::morphSourceExtension(lane.id)?1:0;
         lane.continuous=xs::stepsFor(lane.id)==0 && lane.id!=AllNotesOff && lane.id!=AllSoundsOff;
         lane.advance();
       }
@@ -570,6 +570,7 @@ public:
     if(index>=xs::PositionRouteFirst&&index<xs::RasterFirst){EditControllerEx1::setParamNormalized(xs::hostId(xs::BFilterRouteFirst+index-xs::PositionRouteFirst),0.);EditControllerEx1::setParamNormalized(xs::hostId(xs::SustainRouteFirst+index-xs::PositionRouteFirst),0.);}
     if(index>=xs::BFilterRouteFirst&&index<xs::PreDistortionCount)EditControllerEx1::setParamNormalized(xs::hostId(xs::SustainRouteFirst+index-xs::BFilterRouteFirst),0.);
     if(xs::matrixDestination(index)||xs::expandedDestination(index)||(index>=xs::DetuneRouteFirst&&index<xs::PreFourLfoCount)){int slot=xs::matrixDestination(index)?xs::matrixSlot(index):xs::expandedDestination(index)?index-xs::ExpandedDestinationFirst:index-xs::DetuneRouteFirst;EditControllerEx1::setParamNormalized(xs::hostId(xs::PositionRouteFirst+slot),0.);EditControllerEx1::setParamNormalized(xs::hostId(xs::BFilterRouteFirst+slot),0.);EditControllerEx1::setParamNormalized(xs::hostId(xs::SustainRouteFirst+slot),0.);}
+    if(xs::morphBaseSource(index))EditControllerEx1::setParamNormalized(xs::hostId(xs::morphExtensionId(index)),0.);
     if(xs::matrixSource(index))EditControllerEx1::setParamNormalized(xs::hostId(xs::SourceExtensionFirst+xs::matrixSlot(index)),0.);
     if(xs::matrixSource(index)||xs::sourceExtension(index))EditControllerEx1::setParamNormalized(xs::hostId(xs::ArpSourceFirst+(xs::matrixSource(index)?xs::matrixSlot(index):index-xs::SourceExtensionFirst)),0.);
     if(xs::legacyDestination(index)||xs::expandedDestination(index))EditControllerEx1::setParamNormalized(xs::hostId(xs::DetuneRouteFirst+(xs::legacyDestination(index)?(index-xs::MatrixFirst)/3:index-xs::ExpandedDestinationFirst)),0.);
@@ -616,6 +617,7 @@ public:
       char label[96]{};
       if(i>=xs::LfoFeaturesFirst&&i<xs::LfoFeaturesEnd){int f=(i-xs::LfoFeaturesFirst)%5;std::snprintf(label,sizeof label,"LFO%d %s",(i-xs::LfoFeaturesFirst)/5+1,f<4?xs::LfoFeatureNames[f]:"Run cycles");}
       else if(i==xs::DriveExtension)std::snprintf(label,sizeof label,"Drive extension (additional %%)");
+      else if(xs::morphSourceExtension(i))std::snprintf(label,sizeof label,"Morph %ssource extension",i==xs::MorphYSourceExtension?"Y ":"");
       else if(i>=xs::MorphFirst&&i<xs::MorphEnd){const char*names[]={"Morph position","Morph source","Morph depth","Morph curve","Morph snapshots","Morph switch","Morph glide","Morph impulse","Morph Y position","Morph Y source"};std::snprintf(label,sizeof label,"%s",names[i-xs::MorphFirst]);}
       else if(i==xs::VoicesExtension)std::snprintf(label,sizeof label,"Voice count extension");
       else if(i>=xs::SustainRouteFirst&&i<xs::PitchLimit)std::snprintf(label,sizeof label,"Matrix %d sustain destination",i-xs::SustainRouteFirst+1);
@@ -658,7 +660,7 @@ public:
     }
     // Legacy-only patches can still travel through ordinary parameter edits
     // when a minimal host has no component messaging connection.
-    if(!delivered){if(doc.arp||std::any_of(doc.arpNames.begin(),doc.arpNames.end(),[](const auto&n){return !n.empty();}))return false;for(const auto&t:doc.slots)if(t)return false;for(uint8_t target:doc.matrixTargets)if(target)return false;for(int slot=0;slot<6;++slot)if(state[xs::ExpandedDestinationFirst+slot]>0||state[xs::DetuneRouteFirst+slot]>0)return false;for(int slot=0;slot<xs::MatrixSlots;++slot)if(state[xs::SourceExtensionFirst+slot]>0||state[xs::BFilterRouteFirst+slot]>0)return false;}
+    if(!delivered){if(state[xs::MorphSourceExtension]!=0||state[xs::MorphYSourceExtension]!=0)return false;if(doc.arp||(doc.morph&&!doc.morph->empty())||std::any_of(doc.arpNames.begin(),doc.arpNames.end(),[](const auto&n){return !n.empty();}))return false;for(const auto&t:doc.slots)if(t)return false;for(uint8_t target:doc.matrixTargets)if(target)return false;for(int slot=0;slot<6;++slot)if(state[xs::ExpandedDestinationFirst+slot]>0||state[xs::DetuneRouteFirst+slot]>0)return false;for(int slot=0;slot<xs::MatrixSlots;++slot)if(state[xs::SourceExtensionFirst+slot]>0||state[xs::ArpSourceFirst+slot]>0||state[xs::BFilterRouteFirst+slot]>0)return false;}
     publishAssets(doc);for(int i=0;i<xs::Count;++i)setParamNormalized(xs::hostId(i),state[i]);
     return true;
   }

@@ -87,6 +87,8 @@ inline BTransfer morphBTransfer(const Patch &origin, const Patch &candidate) try
     if (candidate.doc.morph != origin.doc.morph) return reject(BConflict::SeedMorph);
     for (int id = MorphFirst; id < MorphEnd; ++id)
       if (candidate.state[id] != origin.state[id]) return reject(BConflict::SeedMorph);
+    for(int id:{int(MorphSourceExtension),int(MorphYSourceExtension)})
+      if(candidate.state[id] != origin.state[id])return reject(BConflict::SeedMorph);
   }
   for (int o = 0; o < 2; ++o) {
     int source = discrete(oscParam(o, 0), origin.state[oscParam(o, 0)]);
@@ -101,7 +103,7 @@ inline BTransfer morphBTransfer(const Patch &origin, const Patch &candidate) try
   }
   for (int id = 0; id < Count; ++id) {
     if (morph::kind(id) != morph::Kind::Excluded || oscillatorSelector(id) || routeSelector(id) ||
-        (id >= MorphFirst && id < MorphEnd)) continue;
+        (id >= MorphFirst && id < MorphEnd)||morphSourceExtension(id)) continue;
     if (stepped(id, origin.state[id]) != stepped(id, candidate.state[id])) return reject(BConflict::Structure);
   }
   out.kept = origin;
@@ -113,8 +115,8 @@ inline BTransfer morphBTransfer(const Patch &origin, const Patch &candidate) try
   out.kept.doc.morph = std::make_shared<const morph::Set>(set);
   // Preserve the existing first-snapshot setup: when no source was selected,
   // the wheel drives A > B. All other A settings and C/D overlays stay intact.
-  if (morph::sourceIndex(out.kept.state[MorphSource]) == morph::Off) {
-    out.kept.state[MorphSource] = double(morph::Wheel) / (morph::SourceCount - 1);
+  if (effectiveMorphSource(out.kept.state,MorphSource) == morph::Off) {
+    out.kept.state[MorphSource] = double(morph::Wheel) / (MorphHostSourceCount - 1);
     out.kept.state[MorphDepth] = 1;
   }
   // Existing live phase overlays can be replayed on a patch restore, clearing
@@ -143,7 +145,7 @@ inline BTransfer morphBTransfer(const Patch &origin, const Patch &candidate) try
   // engine. Equal audible-route lists alone are not enough to claim parity.
   if (endpoint->usingLegacy() != desiredLegacy) return reject(BConflict::EngineEffect);
   for (int id = 0; id < Count; ++id) {
-    if (oscillatorSelector(id) || routeSelector(id) || (id >= MorphFirst && id < MorphEnd)) continue;
+    if (oscillatorSelector(id) || routeSelector(id) || (id >= MorphFirst && id < MorphEnd)||morphSourceExtension(id)) continue;
     if (stepped(id, endpoint->state[id]) != stepped(id, desired[id]))
       return reject(morph::kind(id) == morph::Kind::Discrete ? BConflict::DiscretePolicy : BConflict::EngineEffect);
   }

@@ -443,7 +443,7 @@ int main(int argc, char **argv) {
       auto malformedRender=[&](bool malformed,bool zeroOff){
         auto st=xs::defaults();st[xs::VoiceMode]=expanded/2.;st[23]=.1;
         st[xs::ArpState]=arpMode/2.;st[xs::ArpRate]=1.;st[xs::ArpVelocity]=.5;st[xs::ArpRestart]=0.;
-        st[xs::MorphSource]=double(xs::morph::Velocity)/(xs::morph::SourceCount-1);st[xs::MorphSnapshots]=1;
+        st[xs::MorphSource]=double(xs::morph::Velocity)/(xs::MorphHostSourceCount-1);st[xs::MorphSnapshots]=1;
         st[xs::MorphPosition]=.25;st[xs::MorphDepth]=.5;st[xs::MorphGlide]=0; // NaN*0 was enough to poison the old interpolation
         auto set=std::make_shared<xs::morph::Set>();set->overlays[0].put(21,.8);xs::table::Document assets;assets.morph=set;
         auto packed=xs::encodeDocument(st,assets);MemoryStream restored(packed.data(),packed.size());check(component->setState(&restored)==kResultOk,"Malformed-note fixture restore");
@@ -531,6 +531,42 @@ int main(int argc, char **argv) {
       MemoryStream saved;component->getState(&saved);xs::State actual{};check(xs::decode(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),actual),"Source queue state");check(xs::effectiveSource(actual,slot)==source,"Historical source /10 or extension precedence changed");
       controller->setParamNormalized(xs::hostId(extension),1);controller->setParamNormalized(xs::hostId(xs::ArpSourceFirst+slot),1);controller->setParamNormalized(xs::hostId(sourceId),.1);check(controller->getParamNormalized(xs::hostId(extension))==0&&controller->getParamNormalized(xs::hostId(xs::ArpSourceFirst+slot))==0,"Controller source takeover");processor->setProcessing(false);component->setActive(false);
     }
+    // Original 14 normalized source values are public host automation ABI.
+    const char* legacyMorphNames[]={"OFF","Mod Wheel","Pressure","Pitch Bend","Expression","LFO 1","LFO 2","LFO 3","LFO 4","Velocity","Key","Note Random","EG1","EG2"};
+    for(int id:{int(xs::MorphSource),int(xs::MorphYSource)}){
+      const int ext=xs::morphExtensionId(id);
+      ParameterInfo baseInfo{},extInfo{};
+      check(controller->getParameterInfo(id,baseInfo)==kResultOk&&baseInfo.stepCount==13&&baseInfo.id==xs::hostId(id),"historical MORPH host grid");
+      check(controller->getParameterInfo(ext,extInfo)==kResultOk&&extInfo.stepCount==2&&extInfo.defaultNormalizedValue==0&&extInfo.id==xs::hostId(ext),"ARP MORPH extension host grid");
+      for(int source=0;source<xs::MorphUiSourceCount;++source)for(int order=0;order<2;++order){
+        const bool old=source<xs::MorphHostSourceCount;
+        auto initial=xs::defaults();initial[id]=1./13;initial[ext]=1;
+        auto bytes=xs::encode(initial);MemoryStream restored(bytes.data(),bytes.size());
+        check(component->setState(&restored)==kResultOk,"MORPH source fixture restore");
+        component->setActive(true);processor->setProcessing(true);
+        ParameterChanges changes;int32 point=0;
+        auto base=[&]{changes.addParameterData(xs::hostId(id),point)->addPoint(0,source/13.,point);};
+        auto extension=[&]{changes.addParameterData(xs::hostId(ext),point)->addPoint(0,old?1.:(source-13)/2.,point);};
+        if(old){if(order){base();extension();}else{extension();base();}}else extension();
+        float l[32]{},r[32]{};float* channels[]={l,r};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
+        ProcessData data{};data.numSamples=32;data.symbolicSampleSize=kSample32;data.numOutputs=1;data.outputs=&bus;data.inputParameterChanges=&changes;
+        check(processor->process(data)==kResultOk,"MORPH source queue processing");
+        MemoryStream saved;check(component->getState(&saved)==kResultOk,"MORPH source queue state");
+        xs::State actual{};check(xs::decode(reinterpret_cast<const uint8_t*>(saved.getData()),saved.getSize(),actual),"MORPH source queue decode");
+        check(xs::effectiveMorphSource(actual,id)==source&&actual[id]==(old?source/13.:1./13)&&actual[ext]==(old?0.:(source-13)/2.),"MORPH selector identity/priority or fallback changed");
+        if(old){
+          String128 str{};ParamValue parsed=-1;char ascii[128]{};
+          check(controller->getParamStringByValue(xs::hostId(id),source/13.,str)==kResultOk,"legacy MORPH source string");
+          UString(str,128).toAscii(ascii,128);
+          check(!std::strcmp(ascii,legacyMorphNames[source])&&controller->getParamValueByString(xs::hostId(id),str,parsed)==kResultOk&&parsed==source/13.,"legacy MORPH host label or parsing changed");
+          controller->setParamNormalized(xs::hostId(ext),1.);
+          controller->setParamNormalized(xs::hostId(id),source/13.);
+          check(controller->getParamNormalized(xs::hostId(ext))==0.&&controller->getParamNormalized(xs::hostId(id))==source/13.,"legacy MORPH controller takeover");
+        }
+        processor->setProcessing(false);component->setActive(false);
+      }
+    }
+    std::cout<<"PASS historical MORPH /13 host selectors, ARP extensions and both queue orders\n";
     std::cout<<"PASS public source queues: 12 slots x 16 sources, both insertion orders, historical /10 writes take precedence including repeats\n";
     {
       auto initial=xs::defaults();initial[xs::VoiceMode]=1.;initial[xs::matrixId(0)]=.1;

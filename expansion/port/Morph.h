@@ -25,9 +25,10 @@ inline constexpr uint16_t FormatVersion = 1;    // MRPH sub-chunk version
 inline constexpr size_t MaxPayloadBytes = 8192; // reserved in the EDT budget
 static_assert(Count <= MaxEntries, "overlay capacity must cover every parameter id");
 
-// Source list (normalized selector order; appended only).
+// Combined editor sources. The legacy host selectors keep the original /13 encoding.
 enum Source : int { Off, Wheel, PressureSource, Bend, Expression, Lfo1, Lfo2, Lfo3, Lfo4,
                     Velocity, KeySource, NoteRandom, Eg1, Eg2, ArpModA, ArpModB, SourceCount };
+static_assert(ArpModA==MorphHostSourceCount&&SourceCount==MorphUiSourceCount,"source encoding");
 inline constexpr const char *SourceNames =
   "OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2|Arp Mod A|Arp Mod B";
 enum Curve : int { Linear, Exp, Log, SCurve };
@@ -43,7 +44,7 @@ enum class Kind : uint8_t { Excluded, Continuous, Discrete };
 constexpr Kind kind(int id) {
   if(id < 0 || id >= Count) return Kind::Excluded;
   if(id >= MorphFirst && id < MorphEnd) return Kind::Excluded;
-  if(arpSourceExtension(id)) return Kind::Excluded;
+  if(arpSourceExtension(id)||morphSourceExtension(id)) return Kind::Excluded;
   if(arpParameter(id)) return id == ArpGate || id == ArpSwing || id == ArpChance || id == ArpAccent ? Kind::Continuous : Kind::Excluded;
   if(id == 29 || id == 30 || id == 31 || id == AllNotesOff || id == AllSoundsOff) return Kind::Excluded; // power, bend, wheel, panic
   if(id == Pressure || id == Sustain || id == Sostenuto) return Kind::Excluded;
@@ -136,7 +137,7 @@ inline int points(double snapshotsParam) { return std::min(MaxPoints, 2 + snapsh
 inline bool vector(double snapshotsParam) { return snapshotsStep(snapshotsParam) == 3; }
 inline double depth(double n) { return n * 2 - 1; }                 // -100..+100 %
 inline double glideMs(double n) { return 500 * n * n; }             // 0..500 ms, 5 ms at 0.1
-inline int sourceIndex(double n) { return int(std::round(std::clamp(n, 0., 1.) * (SourceCount - 1))); }
+inline int sourceIndex(double n) { return int(std::round(std::clamp(n, 0., 1.) * (MorphHostSourceCount - 1))); }
 
 // ---------------------------------------------------------------- plan
 // One row per morphed parameter, with values resolved for every point:
@@ -230,7 +231,8 @@ public:
   template<class E> bool write(int id, double v, E &engine) {
     if(id < 0 || id >= Count || !valid(v)) return false;
     host[id] = stepped(id, v);
-    if(id >= MorphFirst && id < MorphEnd) {
+    if((id >= MorphFirst && id < MorphEnd)||morphSourceExtension(id)) {
+      if(morphBaseSource(id)){host[morphExtensionId(id)]=0;engine.set(morphExtensionId(id),0);}
       engine.set(id, v); // stored like any parameter; nothing in the engine reads it
       if(id == MorphSnapshots) {
         // Rebuilding for fewer points may remove a row. Restore its host
@@ -274,7 +276,7 @@ public:
     for(int l = 0; l < 4; ++l) lastInputs.lfo[l] = in.lfo[l];
     lastInputs.eg[0] = in.eg[0]; lastInputs.eg[1] = in.eg[1]; lastInputs.arp[0] = in.arp[0]; lastInputs.arp[1] = in.arp[1];
     if(!active) return;
-    const int src = sourceIndex(host[MorphSource]);
+    const int src = effectiveMorphSource(host,MorphSource);
     // Never let nonfinite modulation reach float-to-index conversion on either axis.
     // Treat malformed input as neutral; valid sources retain identical arithmetic.
     auto targetFor = [&](double position, int source) {
@@ -282,7 +284,7 @@ public:
       return std::clamp(position + depth(host[MorphDepth]) * value, 0., 1.);
     };
     double target = targetFor(host[MorphPosition], src);
-    double targetY = plan.xy ? targetFor(host[MorphYPosition], sourceIndex(host[MorphYSource])) : 0;
+    double targetY = plan.xy ? targetFor(host[MorphYPosition], effectiveMorphSource(host,MorphYSource)) : 0;
     // Editor EDIT audition (0..3): play exactly at a snapshot, no glide.
     // Impulse HOLD (4..7): glide to the snapshot over the IMPULSE time, and back on release.
     const bool auditioning = audition >= 0 && audition < plan.pointCount;
@@ -321,7 +323,7 @@ public:
   bool isVector() const { return plan.xy; }
   // True when the selected source needs Inputs::eg (newest note's envelope).
   bool wantsEnvelope() const {
-    const int s = sourceIndex(host[MorphSource]), y = plan.xy ? sourceIndex(host[MorphYSource]) : Off;
+    const int s = effectiveMorphSource(host,MorphSource), y = plan.xy ? effectiveMorphSource(host,MorphYSource) : Off;
     return active && (s == Eg1 || s == Eg2 || y == Eg1 || y == Eg2);
   }
   // Snapshot index to audition exactly (0 = A ... 3 = D), an impulse HOLD

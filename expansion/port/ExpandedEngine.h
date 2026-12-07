@@ -1451,6 +1451,8 @@ public:
     if(id>=PreDistortionCount&&id<PreVoicesCount){if(state[id]!=value){state[id]=value;requestDistortion();if(id==DistMode)classify();}return;}
     if(id==DistLaw||id==DistQuality||id==DistOutput){if(state[id]!=value){state[id]=value;requestDistortion();}return;}
     if(id==Sustain||id==Sostenuto){unshareNotes();setPedal(id,value);return;}
+    if(morphBaseSource(id)){state[morphExtensionId(id)]=0;state[id]=value;return;}
+    if(morphSourceExtension(id)){state[id]=value;return;}
     if(arpParameter(id)){state[id]=value;return;}   // the plugin's arp reads these; no voice or route effect
     if(arpSourceExtension(id)){if(state[id]!=value){state[id]=value;changed=true;routesDirty=true;classify();}return;}
     if((matrixSource(id)||sourceExtension(id))&&state[ArpSourceFirst+(matrixSource(id)?matrixSlot(id):id-SourceExtensionFirst)]!=0){state[ArpSourceFirst+(matrixSource(id)?matrixSlot(id):id-SourceExtensionFirst)]=0;changed=true;routesDirty=true;classify();}

@@ -82,8 +82,8 @@ int main() {
 
     // Malformed sources must not poison either XY axis or retrigger AtNoteOn.
     { struct Fake { State state=defaults(); void set(int id,double x){state[id]=x;} } f;
-      auto st=defaults();st[MorphSnapshots]=1;st[MorphSource]=double(morph::Velocity)/(morph::SourceCount-1);
-      st[MorphYSource]=double(morph::Lfo1)/(morph::SourceCount-1);st[MorphPosition]=.25;st[MorphYPosition]=.4;
+      auto st=defaults();st[MorphSnapshots]=1;st[MorphSource]=double(morph::Velocity)/(MorphHostSourceCount-1);
+      st[MorphYSource]=double(morph::Lfo1)/(MorphHostSourceCount-1);st[MorphPosition]=.25;st[MorphYPosition]=.4;
       st[MorphDepth]=1;st[MorphGlide]=0;st[MorphCurve]=0;st[MorphSwitch]=1;
       st[FilterType]=0.;morph::Set m;m.overlays[0].put(21,.8);m.overlays[2].put(FilterType,1.);
       f.state=st;morph::Runtime rt;rt.install(m,st.data(),f);rt.noteOn(.73,60,.5);
@@ -96,7 +96,7 @@ int main() {
       // Invalid notes cannot latch new discrete corners when continuous controls move.
       rt.write(MorphDepth,.5,f);rt.noteOn(bad[0],60,.1);rt.tick(f,in,true);
       check(rt.position()==.25&&rt.positionY()==.4&&f.state[FilterType]==discrete,"malformed note relatched a discrete corner");
-      rt.write(MorphDepth,1,f);rt.write(MorphSource,double(morph::ArpModA)/(morph::SourceCount-1),f);
+      rt.write(MorphDepth,1,f);rt.write(MorphSourceExtension,.5,f);
       for(int i=0;i<3;++i){in.arp[0]=in.lfo[0]=bad[i];rt.tick(f,in,true);
         check(rt.position()==.25&&rt.positionY()==.4&&std::isfinite(f.state[21]),"nonfinite source poisoned XY interpolation");}
     }
@@ -127,7 +127,7 @@ int main() {
       f.state = h; morph::Runtime rt; morph::Inputs in; rt.install(s, h.data(), f); rt.tick(f, in, true);
       check(rt.isVector() && f.state[21] == v[3] && rt.positionY() == 1, "runtime XY at D");
       rt.setAudition(2); rt.tick(f, in); check(f.state[21] == v[2], "audition corner C");
-      rt.setAudition(-1); rt.write(MorphYPosition, 0, f); rt.write(MorphPosition, 0, f); rt.write(MorphYSource, morph::Wheel / double(morph::SourceCount - 1), f); // Y from the mod wheel
+      rt.setAudition(-1); rt.write(MorphYPosition, 0, f); rt.write(MorphPosition, 0, f); rt.write(MorphYSource, morph::Wheel / double(MorphHostSourceCount - 1), f); // Y from the mod wheel
       in.wheel = .5; rt.tick(f, in);
       check(std::abs(rt.positionY() - .5) < 1e-12 && std::abs(f.state[21] - (v[0] + v[2]) / 2) < 1e-12, "Y source drives the C axis");
       rt.setAudition(morph::MaxPoints + 3); for(int i = 0; i < 20000; ++i) rt.tick(f, in);
@@ -241,16 +241,16 @@ int main() {
     {
       auto p = patch(); auto e = std::make_unique<Engine>(); init(*e, p, 48000);
       morph::Runtime rt; rt.setSampleRate(48000); morph::Set m; m.overlays[0].put(21, .9);
-      auto q = p; q[MorphGlide] = 0; q[MorphDepth] = 1; q[MorphSource] = morph::Velocity / double(morph::SourceCount - 1);
+      auto q = p; q[MorphGlide] = 0; q[MorphDepth] = 1; q[MorphSource] = morph::Velocity / double(MorphHostSourceCount - 1);
       for(int id : {MorphGlide, MorphDepth, MorphSource}) e->set(id, q[id]);
       rt.install(m, q.data(), *e); morph::Inputs in;
       rt.noteOn(.8, 60, .25); rt.tick(*e, in);
       check(std::abs(e->state[21] - (p[21] * .2 + .9 * .8)) < 1e-12, "velocity source: position = note velocity");
-      rt.write(MorphSource, morph::KeySource / double(morph::SourceCount - 1), *e); rt.noteOn(.8, 127, .25); rt.tick(*e, in);
+      rt.write(MorphSource, morph::KeySource / double(MorphHostSourceCount - 1), *e); rt.noteOn(.8, 127, .25); rt.tick(*e, in);
       check(std::abs(e->state[21] - .9) < 1e-12, "key source: top key reaches B");
-      rt.write(MorphSource, morph::NoteRandom / double(morph::SourceCount - 1), *e); rt.noteOn(.8, 60, .25); rt.tick(*e, in);
+      rt.write(MorphSource, morph::NoteRandom / double(MorphHostSourceCount - 1), *e); rt.noteOn(.8, 60, .25); rt.tick(*e, in);
       check(std::abs(e->state[21] - (p[21] * .75 + .9 * .25)) < 1e-12, "note random source latched at note-on");
-      rt.write(MorphSource, morph::Eg1 / double(morph::SourceCount - 1), *e); check(rt.wantsEnvelope(), "EG source asks for the envelope");
+      rt.write(MorphSource, morph::Eg1 / double(MorphHostSourceCount - 1), *e); check(rt.wantsEnvelope(), "EG source asks for the envelope");
       e->note(60, true, .8f, 1); double peak = 0;
       for(int f = 0; f < 48000 / 4; ++f) {
         if(f % morph::TickSamples == 0) {
@@ -271,7 +271,7 @@ int main() {
       auto p = patch(); p[Voices] = 1; p[VoicesExtension] = .5; // 32 voices
       double times[3] = {1e9, 1e9, 1e9};
       for(int rep = 0; rep < 10; ++rep) for(int withMorph = 0; withMorph < 3; ++withMorph) {
-        auto e = std::make_unique<Engine>(); auto q = p; if(withMorph == 2) q[MorphSource] = morph::Eg1 / double(morph::SourceCount - 1);
+        auto e = std::make_unique<Engine>(); auto q = p; if(withMorph == 2) q[MorphSource] = morph::Eg1 / double(MorphHostSourceCount - 1);
         init(*e, q, 48000); morph::Runtime rt; rt.setSampleRate(48000);
         morph::Set m; const int ids[] = {0, 1, 2, 3, 7, 21, 22, XDepth, DistDrive, 9, 10, 11, 12, 16, Detune, VcfBCutoff};
         if(withMorph) for(int id : ids) m.overlays[0].put(id, .5 + .3 * std::sin(id));

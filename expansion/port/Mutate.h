@@ -16,7 +16,7 @@ static_assert(sizeof SectionNames / sizeof *SectionNames == SectionCount);
 
 inline bool starts(const char *s, const char *p) { return std::strncmp(s, p, std::strlen(p)) == 0; }
 inline Section section(int id) {
-  if(id >= MorphFirst && id < MorphEnd) return MorphSection;
+  if((id >= MorphFirst && id < MorphEnd)||morphSourceExtension(id)) return MorphSection;
   if(id >= OscSourceFirst && id < PositionRouteFirst) return Wavetable; // source, table, slot, position, sample, frame
   char n[64]{}; morph::paramName(id, n, sizeof n);
   if(starts(n, "VCO1")) return Vco1; if(starts(n, "VCO2")) return Vco2;

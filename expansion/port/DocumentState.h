@@ -56,7 +56,7 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
   if(size<8)return false;
   if(std::memcmp(b,"XSED\7\0\0\0",8)){State s;if(!decodeHistorical(b,size,s))return false;out=s;assets={};return true;}
   try{
-    if(size<32||size>table::MaxStateBytes||u32(b+8)!=32||u32(b+12)!=size||(u32(b+16)!=Count&&u32(b+16)!=LfoFeaturesEnd&&u32(b+16)!=PreMatrixLineCount&&u32(b+16)!=PreMorphCount&&u32(b+16)!=PreAuditCount&&u32(b+16)!=PreVoicesCount&&u32(b+16)!=PreDistortionCount&&u32(b+16)!=PreWidthCount&&u32(b+16)!=PrePedalCount&&u32(b+16)!=PreDualCount)||u32(b+24)||u32(b+28))return false;
+    if(size<32||size>table::MaxStateBytes||u32(b+8)!=32||u32(b+12)!=size||(u32(b+16)!=Count&&u32(b+16)!=ArpEnd&&u32(b+16)!=LfoFeaturesEnd&&u32(b+16)!=PreMatrixLineCount&&u32(b+16)!=PreMorphCount&&u32(b+16)!=PreAuditCount&&u32(b+16)!=PreVoicesCount&&u32(b+16)!=PreDistortionCount&&u32(b+16)!=PreWidthCount&&u32(b+16)!=PrePedalCount&&u32(b+16)!=PreDualCount)||u32(b+24)||u32(b+28))return false;
     const int parameterCount=int(u32(b+16)); // Original XSED7 defaults appended WIDTH to0.
     //16 unique USER tables + PARM/UMAP + optional ancillary chunks (PROTECT,
     // DRAW, LFMX matrix targets and future high-bit authoring data). Shipped versions accept 20.
@@ -71,6 +71,13 @@ inline bool decodeDocument(const uint8_t*b,size_t size,State&out,table::Document
       if(!std::memcmp(type,"PARM",4)){
         if(parm||len!=parameterCount*8)return false;parm=true;
         for(int i=0;i<parameterCount;++i){uint64_t bits=0;for(int j=0;j<8;++j)bits|=uint64_t(p[i*8+j])<<(j*8);std::memcpy(&s[i],&bits,8);if(!valid(s[i]))return false;}
+        // Private 300-parameter checkpoint used /15 encoding for these two selectors.
+        // Released 245/266-parameter documents retain their exact original /13 values.
+        if(parameterCount==ArpEnd)for(int id:{int(MorphSource),int(MorphYSource)}){
+          int identity=int(std::round(s[id]*(MorphUiSourceCount-1)));
+          s[id]=identity<MorphHostSourceCount?identity/double(MorphHostSourceCount-1):0.;
+          s[morphExtensionId(id)]=identity<MorphHostSourceCount?0.:(identity-MorphHostSourceCount+1)/2.;
+        }
       }else if(!std::memcmp(type,"UMAP",4)){
         if(mapSeen||len%36||len>16*36)return false;mapSeen=true;unsigned used=0;
         for(size_t pos=0;pos<len;pos+=36){int slot=int(u32(p+pos));if(slot<0||slot>=16||(used&(1u<<slot)))return false;used|=1u<<slot;

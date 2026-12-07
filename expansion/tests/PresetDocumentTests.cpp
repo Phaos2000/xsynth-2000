@@ -55,6 +55,27 @@ static table::Document withTable(float level) {
 int main() {
   try {
     State s = defaults();
+    // Both released host grids (/13) and the private 300-param integration
+    // checkpoint (/15) must yield the same source identities on both axes.
+    for(int count:{int(PreMatrixLineCount),int(LfoFeaturesEnd),int(ArpEnd),int(Count)}){
+      const int n=count==ArpEnd||count==Count?MorphUiSourceCount:MorphHostSourceCount;
+      for(int k=0;k<n;++k){
+        auto before=defaults();
+        int y=n-1-k;
+        if(count==ArpEnd){before[MorphSource]=k/15.;before[MorphYSource]=y/15.;}
+        else{auto change=[&](int p,double v){before[p]=v;};writeMorphSource(change,MorphSource,k);writeMorphSource(change,MorphYSource,y);}
+        auto bytes=encodeDocument(before,{});
+        // PARM is first: cut its appended scalars and update the XSED7 header.
+        bytes.erase(bytes.begin()+40+count*8,bytes.begin()+40+Count*8);
+        auto putAt=[&](size_t at,uint32_t v){for(int i=0;i<4;++i)bytes[at+i]=uint8_t(v>>(8*i));};
+        putAt(12,uint32_t(bytes.size()));putAt(16,count);putAt(36,count*8);
+        State after;table::Document doc;
+        check(decodeDocument(bytes.data(),bytes.size(),after,doc),"historical MORPH selector schema decodes");
+        check(effectiveMorphSource(after,MorphSource)==k&&effectiveMorphSource(after,MorphYSource)==y,"historical MORPH identity after reload");
+        if(count<=LfoFeaturesEnd)check(after[MorphSource]==before[MorphSource]&&after[MorphYSource]==before[MorphYSource]&&after[MorphSourceExtension]==0&&after[MorphYSourceExtension]==0,"released /13 MORPH values exactly preserved");
+        if(count==Count)check(after==before,"current ARP MORPH state roundtrips exactly");
+      }
+    }
     // 1. Round trip through the real document codec, next to a USER wavetable.
     {
       auto doc = withTable(.5f); setMeta(doc, sample());

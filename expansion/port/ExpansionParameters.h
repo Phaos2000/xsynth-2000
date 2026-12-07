@@ -22,14 +22,14 @@ enum Param : int {
   // ARP: per-slot matrix source extension (0 follow, 1 Arp Mod A, 2 Arp Mod B), then the arp's host parameters.
   ArpSourceFirst=LfoFeaturesEnd, ArpFirst=ArpSourceFirst+12, ArpState=ArpFirst, ArpOrder, ArpRate, ArpOctaves, ArpOctOrder, ArpGate, ArpSwing, ArpChance,
   ArpVelocity, ArpRestart, ArpFill, ArpTranspose, ArpScaleRoot, ArpScale, ArpNoteMode, ArpAccent, ArpSlot,
-  ArpChord, ArpChordMode, ArpChordShape, ArpChordVoice, ArpChordInv, ArpEnd, Count=ArpEnd
+  ArpChord, ArpChordMode, ArpChordShape, ArpChordVoice, ArpChordInv, ArpEnd, MorphSourceExtension=ArpEnd, MorphYSourceExtension, Count
 };
 constexpr int oscParam(int oscillator,int field){return OscSourceFirst+oscillator*6+field;}
 static_assert(PreDistortionCount==196&&DistMode==196&&DistPlace==199&&PreVoicesCount==200&&VoicesExtension==200&&PreAuditCount==201,"appended IDs preserve all existing encodings");
 static_assert(CutoffLaw==201&&SustainRouteFirst==210&&PitchLimit==222&&LfoTargetFirst==223&&PreMorphCount==235,"audit appendix IDs are permanent");
 static_assert(MorphFirst==235&&MorphEnd-MorphFirst==10,"MORPH block: position, source, depth, curve, snapshots, switch, glide, impulse, Y position, Y source");
 static_assert(PreMatrixLineCount==245&&DriveExtension==245&&LfoFeaturesFirst==246&&LfoFeaturesEnd==266,"matrix-line IDs follow the MORPH block");
-static_assert(ArpSourceFirst==266&&ArpFirst==278&&ArpEnd-ArpFirst==22&&Count==ArpEnd,"ARP block: 12 source extensions, then state..slot, then chord mode");
+static_assert(ArpSourceFirst==266&&ArpFirst==278&&ArpEnd-ArpFirst==22&&ArpEnd==300&&Count==302,"ARP block: 12 source extensions, then state..slot, then chord mode");
 constexpr int LegacyCount=32, AllNotesOff=32, AllSoundsOff=33;
 constexpr int NativeWidth=992, NativeHeight=568;
 constexpr int LegacySourceCount=11, SourceCount=16, MatrixSlots=12, LegacyDestinationCount=18, EstablishedDestinationCount=41, HistoricalDestinationCount=48, LfoModifierDestinationFirst=48, DestinationCount=64;
@@ -121,6 +121,19 @@ constexpr int lfoTargetIndex(int destination){return destination>=DestinationCou
 constexpr int routeTargetParam(int destination){constexpr int field[]={0,5,6};return lfoParam(lfoTargetIndex(destination),field[(destination-DestinationCount)%3]);}
 constexpr bool sourceExtension(int id){return id>=SourceExtensionFirst&&id<PreWavetableCount;}
 constexpr bool arpSourceExtension(int id){return id>=ArpSourceFirst&&id<ArpFirst;}
+constexpr int MorphHostSourceCount=14, MorphUiSourceCount=16;
+constexpr bool morphBaseSource(int id){return id==MorphSource||id==MorphYSource;}
+constexpr bool morphSourceExtension(int id){return id==MorphSourceExtension||id==MorphYSourceExtension;}
+constexpr int morphExtensionId(int id){return id==MorphYSource?MorphYSourceExtension:MorphSourceExtension;}
+template<class S> inline int effectiveMorphSource(const S&s,int id){
+ int ext=int(std::round(s[morphExtensionId(id)]*2));
+ return ext?MorphHostSourceCount-1+ext:int(std::round(s[id]*(MorphHostSourceCount-1)));
+}
+template<class Change> inline void writeMorphSource(Change change,int id,int source){
+ if(!morphBaseSource(id)||source<0||source>=MorphUiSourceCount)return;
+ if(source>=MorphHostSourceCount){change(morphExtensionId(id),(source-MorphHostSourceCount+1)/2.);return;}
+ change(morphExtensionId(id),0.);change(id,source/double(MorphHostSourceCount-1));
+}
 constexpr bool arpParameter(int id){return id>=ArpFirst&&id<ArpEnd;}
 // One place that turns a source identity (0..SourceCount-1) into parameter writes: legacy /10 value,
 // LFO 2..4 extension, Arp Mod A/B extension. change(id, normalized).
@@ -137,13 +150,13 @@ inline constexpr const char *ArpScaleNames="CHROMATIC|MAJOR|MINOR|DORIAN|PHRYGIA
 inline double arpGate(double n){return .01+1.99*n;}     // global gate scale 1 %..200 %
 inline double arpSwing(double n){return .5+.25*n;}      // 50 %..75 %
 inline constexpr int stepsFor(int id) {
- if(id>=ArpSourceFirst&&id<ArpFirst)return 2;
+ if((id>=ArpSourceFirst&&id<ArpFirst)||morphSourceExtension(id))return 2;
  if(id>=ArpFirst&&id<ArpEnd){constexpr int steps[]={2,14,11,3,3,0,0,0,2,2,1,48,11,14,1,0,3,arp::chords::Count+arp::chords::UserSlots,1,arp::chords::ShapeCount-1,int(arp::chords::Voicing::Count)-1,6};return steps[id-ArpFirst];}
 
  if(id>=LfoFeaturesFirst&&id<LfoFeaturesEnd)return (id-LfoFeaturesFirst)%5==4?4:0;
  if(id==DriveExtension)return 0;
 
- if(id>=MorphFirst&&id<MorphEnd){constexpr int steps[]={0,15,0,3,3,2,0,9,0,15};return steps[id-MorphFirst];}
+ if(id>=MorphFirst&&id<MorphEnd){constexpr int steps[]={0,13,0,3,3,2,0,9,0,13};return steps[id-MorphFirst];}
  if(id>=LfoTargetFirst&&id<PreMorphCount)return 3;
  if(id>=SustainRouteFirst&&id<PitchLimit)return 2;
  if(id==PitchLimit)return 1;
@@ -182,7 +195,7 @@ inline double extraDefault(int id) {
  if(id>=LfoFeaturesFirst&&id<LfoFeaturesEnd)return (id-LfoFeaturesFirst)%5==2?.5:0.;
  if(id==DistOutput)return .5; // 0 dB trim; every other audit-appendix default is the legacy behavior (0).
  // MORPH: inert until a snapshot exists. Source Mod Wheel, depth +100 %, glide 5 ms, impulse 1/16.
- if(id>=MorphFirst&&id<MorphEnd){constexpr double d[]={0,1./15,1,0,0,0,.1,6./9,0,0};return d[id-MorphFirst];}
+ if(id>=MorphFirst&&id<MorphEnd){constexpr double d[]={0,1./13,1,0,0,0,.1,6./9,0,0};return d[id-MorphFirst];}
  if(id==DistDrive)return .5;
  if(id==DistMix||id==DistPlace)return 1;
  if(id==Eg2Rate)return 5./9;
@@ -221,7 +234,7 @@ inline void cutoffText(double hz,bool tracked,char*out,size_t size){
 }
 inline double envelopeRangeScale(double n){return n>=.5?3.:1.;}
 inline void extraText(int id,double n,char *out,size_t size) {
- if(id>=ArpSourceFirst&&id<ArpFirst){choiceText("Follow source|Arp Mod A|Arp Mod B",discrete(id,n),out,size);return;}
+ if((id>=ArpSourceFirst&&id<ArpFirst)||morphSourceExtension(id)){choiceText("Follow source|Arp Mod A|Arp Mod B",discrete(id,n),out,size);return;}
  if(id>=ArpFirst&&id<ArpEnd){int k=discrete(id,n);switch(id-ArpFirst){
   case 0:choiceText("OFF|ON|LATCH",k,out,size);return;
   case 1:choiceText(ArpOrderNames,k,out,size);return;
@@ -248,14 +261,14 @@ inline void extraText(int id,double n,char *out,size_t size) {
  if(id==DriveExtension){std::snprintf(out,size,"%.1f%%",n*100);return;}
  if(id>=MorphFirst&&id<MorphEnd){int k=discrete(id,n);switch(id-MorphFirst){
   case 0:std::snprintf(out,size,"%.1f%%",n*100);return;
-  case 1:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2|Arp Mod A|Arp Mod B",k,out,size);return;
+  case 1:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2",k,out,size);return;
   case 2:std::snprintf(out,size,"%+.1f%%",(n*2-1)*100);return;
   case 3:choiceText("LINEAR|EXP|LOG|S-CURVE",k,out,size);return;
   case 4:choiceText("A > B|A > B > C|A > B > C > D|VECTOR XY",k,out,size);return;
   case 5:choiceText("HOLD A|AT 50%|AT NOTE-ON",k,out,size);return;
   case 6:std::snprintf(out,size,"%.1f ms",500*n*n);return;
   case 8:std::snprintf(out,size,"%.1f%%",n*100);return;
-  case 9:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2|Arp Mod A|Arp Mod B",k,out,size);return;
+  case 9:choiceText("OFF|Mod Wheel|Pressure|Pitch Bend|Expression|LFO 1|LFO 2|LFO 3|LFO 4|Velocity|Key|Note Random|EG1|EG2",k,out,size);return;
   default:choiceText("4/1|2/1|1/1|1/2|1/4|1/8|1/16|1/32|1/64|1/128",k,out,size);return;}}
  if(id>=PreAuditCount){int k=discrete(id,n);
   if(id==CutoffLaw)choiceText("x NOTE|HZ",k,out,size);

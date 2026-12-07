@@ -57,7 +57,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR, int) {
     if(!std::wcscmp(argv[i],L"--morph-page"))editor.morphPage=1;
     // --morph-xy Y (after --morph X): VECTOR XY with a D corner.
     if(!std::wcscmp(argv[i],L"--morph-xy")&&i+1<argc&&assets.morph){morphY=_wtof(argv[++i]);auto m=*assets.morph;auto&dd=m.overlays[2];dd.put(21,.4);dd.put(22,.9);dd.put(xs::XDepth,.9);
-      state[xs::MorphSnapshots]=1;state[xs::MorphYSource]=xs::morph::Bend/double(xs::morph::SourceCount-1);assets.morph=std::make_shared<const xs::morph::Set>(m);}
+      state[xs::MorphSnapshots]=1;state[xs::MorphYSource]=xs::morph::Bend/double(xs::MorphHostSourceCount-1);assets.morph=std::make_shared<const xs::morph::Set>(m);}
   }
   bool programmer=false;
   for(int i=1;i<argc;++i){if(!std::wcscmp(argv[i],L"--programmer"))programmer=true;

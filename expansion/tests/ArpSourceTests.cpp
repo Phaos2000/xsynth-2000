@@ -43,17 +43,22 @@ int main() {
         expect(s[id]==selected[id],"Off changed unrelated state");
     }
     // The host selector and runtime must agree on the ARP-extended MORPH list.
-    for(int src=0;src<morph::SourceCount;++src){
-      double n=src/double(morph::SourceCount-1);
-      expect(morph::sourceIndex(stepped(MorphSource,n))==src,"MORPH X source identity drift");
-      expect(morph::sourceIndex(stepped(MorphYSource,n))==src,"MORPH Y source identity drift");
+    expect(stepsFor(MorphSource)==13&&stepsFor(MorphYSource)==13,"Legacy MORPH host grid changed");
+    expect(stepsFor(MorphSourceExtension)==2&&stepsFor(MorphYSourceExtension)==2,"ARP MORPH source extension grid");
+    expect(extraDefault(MorphSource)==1./13&&extraDefault(MorphSourceExtension)==0&&extraDefault(MorphYSourceExtension)==0,"Legacy MORPH defaults changed");
+    for(int id:{int(MorphSource),int(MorphYSource)})for(int src=0;src<MorphUiSourceCount;++src){
+      auto state=defaults();auto change=[&](int p,double v){state[p]=v;};
+      writeMorphSource(change,id,src);
+      expect(effectiveMorphSource(state,id)==src,"MORPH source identity drift");
+      if(src<MorphHostSourceCount)expect(state[id]==src/13.&&state[morphExtensionId(id)]==0,"Legacy host mapping changed");
+      else expect(state[id]==defaults()[id]&&state[morphExtensionId(id)]==(src-13)/2.,"ARP extension changed legacy source");
     }
     struct FakeEngine{std::array<double,Count> state{};void set(int id,double n){state[id]=n;}} e;
     e.state[MorphSnapshots]=1; // VECTOR XY
     e.state[MorphDepth]=1;
     e.state[MorphPosition]=e.state[MorphYPosition]=.5;
-    e.state[MorphSource]=morph::ArpModA/double(morph::SourceCount-1);
-    e.state[MorphYSource]=morph::ArpModB/double(morph::SourceCount-1);
+    e.state[MorphSourceExtension]=.5;
+    e.state[MorphYSourceExtension]=1.;
     morph::Set overlays;overlays.overlays[0].put(21,.9);overlays.overlays[1].put(21,.25);
     morph::Runtime runtime;runtime.install(overlays,e.state.data(),e);
     morph::Inputs input;input.arp[0]=.25;input.arp[1]=-.125;
@@ -61,6 +66,9 @@ int main() {
     expect(runtime.position()==.75&&runtime.positionY()==.375,"ARP X/Y sources did not drive vector morph");
     input.arp[0]=-1;input.arp[1]=1;runtime.tick(e,input,true);
     expect(runtime.position()==0&&runtime.positionY()==1,"ARP sources did not clamp at vector edges");
+    runtime.write(MorphSource,1.,e);runtime.write(MorphYSource,0.,e);
+    expect(e.state[MorphSourceExtension]==0&&e.state[MorphYSourceExtension]==0,"Legacy MORPH source takeover");
+    expect(runtime.wantsEnvelope(),"EG2 must still be old host source /13=1");
     std::cout << checks << " checks, 0 failures\n";
     return 0;
   }catch(const std::exception&e){std::cerr << e.what()<<'\n';return 1;}

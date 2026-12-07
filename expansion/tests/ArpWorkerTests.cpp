@@ -57,8 +57,8 @@ struct Fixture {
     }
     if(morphActive){
       s[MorphSnapshots]=1;s[MorphDepth]=.5;s[MorphPosition]=s[MorphYPosition]=.5;
-      s[MorphSource]=double(morph::ArpModA)/double(morph::SourceCount-1);
-      s[MorphYSource]=double(morph::ArpModB)/double(morph::SourceCount-1);
+      s[MorphSourceExtension]=.5;
+      s[MorphYSourceExtension]=1.;
     }
     synth->setAssets(&xs::table::factoryBank());synth->reset(48000);
     for(int id=0;id<Count;++id)synth->set(id,s[id]);

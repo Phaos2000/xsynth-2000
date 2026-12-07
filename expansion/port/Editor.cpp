@@ -418,6 +418,7 @@ struct Editor::Impl {
     if(id==DistDrive){std::snprintf(out,size,"%.1f%%",effectiveDrive(s)*100);return;}
     if(id==Voices){std::snprintf(out,size,"%d",voiceCount(s));return;}
     if(id==Unison){int request=UnisonCounts[discrete(Unison,s[Unison])],limit=voiceCount(s);if(request>limit){std::snprintf(out,size,"%d (%d eff)",request,limit);return;}}
+    if(morphBaseSource(id)){choiceText(morph::SourceNames,effectiveMorphSource(s,id),out,size);return;}
     if(matrixSource(id)){std::snprintf(out,size,"%s",sourceMenu::label(effectiveSource(s,matrixSlot(id))));return;}
     if(matrixDestination(id)){std::snprintf(out,size,"%s",Destinations[matrixRouteDestination(s,matrixSlot(id))]);return;}
     if(id>=ExtraLfoFirst&&id<NewMatrixFirst){State proxy=s;int l=(id-ExtraLfoFirst)/9+1;for(int f=0;f<9;++f)proxy[LfoBaseIds[f]]=s[lfoParam(l,f)];valueText(lfoBase(id),proxy,out,size);return;}
@@ -611,12 +612,13 @@ struct Editor::Impl {
     bool destination=matrixDestination(id),source=matrixSource(id),wave=lfoBase(id)==26;
     int lfo=id>=ExtraLfoFirst&&id<NewMatrixFirst?(id-ExtraLfoFirst)/9+1:0;
     int randomId=lfoParam(lfo,7),waveId=lfoParam(lfo,3);
-    int count=selectorCount(c,state),current=id==Voices?voiceChoice(state):destination?matrixRouteDestination(state,slot):source?sourceMenu::position(effectiveSource(state,slot)):wave?lfoShapeIndex(id,state):discrete(id,state[id]);
+    int count=selectorCount(c,state),current=id==Voices?voiceChoice(state):destination?matrixRouteDestination(state,slot):source?sourceMenu::position(effectiveSource(state,slot)):morphBaseSource(id)?effectiveMorphSource(state,id):wave?lfoShapeIndex(id,state):discrete(id,state[id]);
     int chosen=destination?destinationMenu::step(current,direction,true):(current+direction+count)%count;
     if(isDropdown(c,state)){
       HMENU menu=destination?destinationMenu::createMenu(current):CreatePopupMenu();
       for(int i=0;!destination&&i<count;++i){char label[96]{};
         if(source)std::snprintf(label,sizeof label,"%s",sourceMenu::label(sourceMenu::identity(i)));
+        else if(morphBaseSource(id))choiceText(morph::SourceNames,i,label,sizeof label);
         else if(destination)std::snprintf(label,sizeof label,"%s",Destinations[i]);
         else {auto candidate=state;if(wave){candidate[randomId]=i>=6?(i-5)/2.:0;if(i<6)candidate[waveId]=i/5.;}else candidate[id]=double(i)/(count-1);valueText(id,candidate,label,sizeof label);}
         AppendMenuA(menu,MF_STRING|(i==current?MF_CHECKED:0),i+1,label);
@@ -633,6 +635,7 @@ struct Editor::Impl {
     auto change=[&](int p,double value){owner->begin(p);edit(p,value);owner->end(p);};
     if(id==Voices)chooseVoices(chosen);
     else if(wave)chooseLfoShape(id,chosen);
+    else if(morphBaseSource(id)){writeMorphSource(change,id,chosen);}
     else if(source){writeSource([&](int p,double v){change(p,v);},slot,sourceMenu::identity(chosen));}
     else if(destination){
       wheelPitchId=-1;wheelPitchDestination=-1;wheelPitchRemainder=0;
@@ -1038,7 +1041,7 @@ struct Editor::Impl {
     morphButton(morphUi::field(0,2,4),"BAKE TABLE...",morphPressed==49,!editing&&morphActive(),false);
     // Row 6: status.
     const auto rows=morphRows();int discreteRows=0;for(int r=0;r<morphPlan.rows;++r)if(morphPlan.kinds[r]==morph::Kind::Discrete)++discreteRows;
-    char policy[24]{},source[24]{},status[160]{};choiceText(morph::SwitchNames,int(std::round(a[MorphSwitch]*2)),policy,sizeof policy);choiceText(morph::SourceNames,morph::sourceIndex(a[MorphSource]),source,sizeof source);
+    char policy[24]{},source[24]{},status[160]{};choiceText(morph::SwitchNames,int(std::round(a[MorphSwitch]*2)),policy,sizeof policy);choiceText(morph::SourceNames,effectiveMorphSource(a,MorphSource),source,sizeof source);
     const bool held=discreteRows>0&&int(std::round(a[MorphSwitch]*2))==0;
     if(xy){
       // Row 5 holds Y SOURCE and Y position; the status shrinks to the middle column.
@@ -1575,7 +1578,7 @@ struct Editor::Impl {
     }
     for(int i=0;i<Count;++i) {
       if(i==30||i==31||i==AllNotesOff||i==AllSoundsOff||i==Pressure)continue;
-      if(transaction && (legacyDestination(i)||expandedDestination(i)||(i>=DetuneRouteFirst&&i<PreFourLfoCount)||matrixSource(i)||sourceExtension(i)||arpSourceExtension(i)))continue;
+      if(transaction && (legacyDestination(i)||expandedDestination(i)||(i>=DetuneRouteFirst&&i<PreFourLfoCount)||matrixSource(i)||sourceExtension(i)||arpSourceExtension(i)||morphBaseSource(i)||morphSourceExtension(i)))continue;
       owner->begin(i);edit(i,patch[i]);owner->end(i);
     }
     // Only the active representation becomes a host automation edit. Inactive
@@ -1585,6 +1588,7 @@ struct Editor::Impl {
         patch[ExpandedDestinationFirst+slot]>0?ExpandedDestinationFirst+slot:legacyDestinationId(slot);
       owner->begin(id);edit(id,patch[id]);owner->end(id);
     }
+    if(transaction)for(int base : {int(MorphSource),int(MorphYSource)}){int ext=morphExtensionId(base),id=patch[ext]>0?ext:base;owner->begin(id);edit(id,patch[id]);owner->end(id);}
     if(transaction)for(int slot=0;slot<MatrixSlots;++slot){int id=patch[ArpSourceFirst+slot]>0?ArpSourceFirst+slot:patch[SourceExtensionFirst+slot]>0?SourceExtensionFirst+slot:matrixId(slot);owner->begin(id);edit(id,patch[id]);owner->end(id);}
     return true;
   }
@@ -1653,6 +1657,7 @@ struct Editor::Impl {
         auto state=owner->read();bool hasArp=bool(document.arp);
         for(const auto&name:document.arpNames)hasArp|=!name.text().empty();
         for(int i=ArpSourceFirst;i<ArpEnd;++i)hasArp|=state[i]!=extraDefault(i);
+        hasArp|=state[MorphSourceExtension]!=0||state[MorphYSourceExtension]!=0;
         if(hasArp){MessageBoxW(window,L"ARP parameters or patterns cannot be held in the original Xpatch format. Save a native preset.",L"Xsynth 2000",MB_ICONERROR);return false;}
       }
       bool legacyPatch=extension&&_wcsicmp(extension,L".Xpatch")==0&&std::none_of(document.matrixTargets.begin(),document.matrixTargets.end(),[](uint8_t target){return target!=0;});
@@ -1954,6 +1959,10 @@ struct Editor::Impl {
           auto state=self->shown();int delta=GET_WHEEL_DELTA_WPARAM(wp);
           if(delta)self->chooseLfoShape(id,std::clamp(self->lfoShapeIndex(id,state)+selectorStep,0,selectorCount(*control,state)-1));
           return 0;
+        }
+        if(morphBaseSource(id)){
+          auto state=self->shown();int next=std::clamp(effectiveMorphSource(state,id)+selectorStep,0,MorphUiSourceCount-1);
+          writeMorphSource([&](int p,double v){self->owner->begin(p);self->edit(p,v);self->owner->end(p);},id,next);return 0;
         }
         if(matrixSource(id)){
           auto state=self->shown();int slot=matrixSlot(id),position=std::clamp(sourceMenu::position(effectiveSource(state,slot))+selectorStep,0,SourceCount-1),next=sourceMenu::identity(position);
