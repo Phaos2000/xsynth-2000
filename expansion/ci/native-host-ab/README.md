@@ -1,3 +1,6 @@
+# Host output binding isolated experiment
+
+Both DLLs read back 302 parameters, run with zero helpers, and require exact PCM across every scene. The candidate differs from cd68633 by binding audio output addresses once per callback; synthesis and arithmetic are unchanged. The actual native plugin tests additionally check mono/stereo, 32/64-bit output, a zero-channel flush, missing individual buffers and ARP worker parity. Timing conditions are unchanged. References below to the production baseline and helper phase describe the original harness, not this experiment.
 # Windows native VST3 A/B
 
 The validation workflow builds `Xsynth2000` in Release x64 from pinned

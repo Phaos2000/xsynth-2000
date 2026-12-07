@@ -47,7 +47,7 @@ constexpr int pairs = 8;
 constexpr int sharedCount = xs::LfoFeaturesEnd;
 constexpr int cutoffParam = 21;
 constexpr double tempo = 123.;
-constexpr double foldTolerance = 1.e-7;
+constexpr double foldTolerance = 0.;
 static_assert(sharedCount == 266 && xs::MatrixSlots == 12);
 static_assert(sizeof(float) == sizeof(uint32_t) && std::numeric_limits<float>::is_iec559);
 
@@ -476,7 +476,7 @@ int main(int argc, char** argv) {
         for (const auto& scene : scenes) {
             auto state = sharedState(scene);
             Input input(scene);
-            const auto baseline = capture(*modules[0], host, scene, input, state, sharedCount);
+            const auto baseline = capture(*modules[0], host, scene, input, state, xs::Count);
             const auto candidate = capture(*modules[1], host, scene, input, state, xs::Count);
             const bool pcmPassed = comparePcm(scene, baseline, candidate, audio);
             allPcmPassed &= pcmPassed;
@@ -486,7 +486,7 @@ int main(int argc, char** argv) {
                 for (int order = 0; order < 2; ++order) {
                     const int version = (pair + order) % 2;
                     const auto timing = timeScene(*modules[version], host, input, state,
-                                                  version == 0 ? sharedCount : xs::Count,
+                                                  xs::Count,
                                                   version == 0 ? 0 : candidateHelpers);
                     reportTiming(scene, pair + 1, order + 1, versions[version], timing, trials, callbacks);
                 }
