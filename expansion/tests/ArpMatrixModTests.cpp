@@ -29,7 +29,7 @@ static void model(){
   check(ArpGateDestination==73&&ArpChanceDestination==74&&ArpAccentDestination==75,"old identities shifted");
   check(DestinationCount==64&&LfoGlobalDestinationEnd==73,"voice mask or old global LFO space changed");
   for(int d=-1;d<=255;++d){
-    bool valid=d==0||(d>=48&&d<=63)||(d>=73&&d<=81);
+    bool valid=d==0||(d>=48&&d<=63)||(d>=73&&d<=82);
     check(validDocumentMatrixTarget(d)==valid,"document target validation domain");
     check(effectiveRouteDestination(8,d)==(valid&&d!=0?d:8),"invalid override escaped");
   }

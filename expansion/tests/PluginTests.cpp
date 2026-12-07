@@ -37,6 +37,48 @@ void check(bool b, const char *m) {
   if (!b)
     throw std::runtime_error(m);
 }
+static void clockFallbackHostTest(IComponent* component, IAudioProcessor* processor, IConnectionPoint* processorLink,
+                                  IConnectionPoint* controllerLink, double sampleRate) {
+  struct ClockProbe : IConnectionPoint {
+    double tempo=0., rate=0.;
+    tresult PLUGIN_API queryInterface(const TUID,void** out) override {*out=nullptr;return kNoInterface;}
+    uint32 PLUGIN_API addRef() override {return 1;} uint32 PLUGIN_API release() override {return 1;}
+    tresult PLUGIN_API connect(IConnectionPoint*) override {return kResultOk;}
+    tresult PLUGIN_API disconnect(IConnectionPoint*) override {return kResultOk;}
+    tresult PLUGIN_API notify(IMessage* message) override {
+      if(!message||!message->getMessageID()||std::strcmp(message->getMessageID(),"XsynthClockReply"))return kResultFalse;
+      auto* values=message->getAttributes();
+      return values&&values->getFloat("tempo",tempo)==kResultOk&&values->getFloat("rate",rate)==kResultOk?kResultOk:kResultFalse;
+    }
+  } probe;
+  check(processorLink->disconnect(controllerLink)==kResultOk&&processorLink->connect(&probe)==kResultOk,"connect clock fallback probe");
+  check(component->setActive(true)==kResultOk&&processor->setProcessing(true)==kResultOk,"activate clock fallback fixture");
+  float left=0.f,right=0.f;float* channels[]={&left,&right};
+  AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=channels;
+  ProcessData data{};data.processMode=kOffline;data.symbolicSampleSize=kSample32;data.numSamples=1;data.numOutputs=1;data.outputs=&bus;
+  HostMessage request;request.setMessageID("XsynthClockRequest");
+  auto expect=[&](ProcessContext* context,double tempo,const char* message) {
+    data.processContext=context;probe.tempo=probe.rate=-1.;
+    check(processor->process(data)==kResultOk&&std::isfinite(left)&&std::isfinite(right),"render clock fallback fixture");
+    check(processorLink->notify(&request)==kResultOk&&probe.tempo==tempo&&probe.rate==sampleRate,message);
+  };
+  ProcessContext context{};context.state=ProcessContext::kPlaying|ProcessContext::kTempoValid;
+  context.sampleRate=sampleRate;context.tempo=125.;
+  expect(&context,125.,"valid host tempo did not reach clock reply");
+  context.tempo=std::numeric_limits<double>::quiet_NaN();
+  context.state|=ProcessContext::kProjectTimeMusicValid|ProcessContext::kBarPositionValid|ProcessContext::kTimeSigValid;
+  context.projectTimeMusic=std::numeric_limits<double>::quiet_NaN();
+  context.barPositionMusic=std::numeric_limits<double>::infinity();
+  context.timeSigNumerator=0;context.timeSigDenominator=-1;
+  expect(&context,125.,"invalid host tempo replaced last valid clock reply");
+  context.state=ProcessContext::kPlaying;context.tempo=943.;
+  expect(&context,125.,"unflagged tempo reached clock reply");
+  expect(nullptr,125.,"missing context replaced last valid clock reply");
+  context.state=ProcessContext::kTempoValid;context.tempo=137.;
+  expect(&context,137.,"valid tempo after missing context did not reach clock reply");
+  check(processor->setProcessing(false)==kResultOk&&component->setActive(false)==kResultOk,"stop clock fallback fixture");
+  check(processorLink->disconnect(&probe)==kResultOk&&processorLink->connect(controllerLink)==kResultOk,"restore clock fallback connection");
+}
 // Read the live vector position through the same reply the editor receives.
 static void expressionHostTest(IComponent* component, IAudioProcessor* processor, IEditController* controller,
                               IConnectionPoint* processorLink, IConnectionPoint* controllerLink, IMidiMapping* mapping) {
@@ -1263,6 +1305,7 @@ int main(int argc, char **argv) {
     scaling->release();
     view->release();
     controller->setComponentHandler(nullptr);
+    clockFallbackHostTest(component,processor,processorLink,controllerLink,setup.sampleRate);
     controllerLink->disconnect(processorLink);processorLink->disconnect(controllerLink);controllerLink->release();processorLink->release();
     controller->terminate();
     controller->release();

@@ -375,6 +375,7 @@ class Engine : public LegacyEngine {
 #include "Pedals.h"
 #include "DistortionEngine.h"
 #include "DistortionMatrix.h"
+#include "WidthMatrix.h"
   // Invalidate constant choices on every prepare, independently of control
   // ticks. Do not reset that counter: it also clocks pitch/filter interpolation.
   uint32_t choicesGeneration=1;
@@ -433,7 +434,7 @@ class Engine : public LegacyEngine {
     voiceMode=mode;
     int route=discrete(VcfRoute,state[VcfRoute]);if(route!=filterRoute){dualEverUsed=true;dualControlFrames=2*transitionSamples;}filterRoute=route;dualEverUsed|=route!=0;selectNetwork();
     if(filterRoute||dualControlFrames){bCutoffBase=hzLaw?float(cutoffHzLaw(state[VcfBCutoff])/440):float(physical(21,state[VcfBCutoff]));bNominalBase=float(physical(22,state[VcfBResonance]));bTrackingBase=float(state[VcfBKeytrack]);bTypeKind=discrete(VcfBType,state[VcfBType]);bFilterStages=state[VcfBSlope]>=.5?2:1;}
-    widthTargets();
+    requestWidthTargets();
     if(!groupLive && previousLimit!=voiceLimit)for(int i=voiceMode==2?voiceLimit:1;i<MemberCapacity;++i)if(pool[i].active)pool[i].retiring=true;
     std::array<table::Selection,2> previousSelections{sourceSelection[0],sourceSelection[1]};
     for(int o=0;o<2;++o){
@@ -454,6 +455,7 @@ class Engine : public LegacyEngine {
     loopKind=discrete(Loop2,state[Loop2]);lfoKind=discrete(26,state[26]);randomKind=discrete(LfoRandom,state[LfoRandom]);phaseKind=discrete(LfoPhase,state[LfoPhase]);
     if(routesDirty) {
       clearDistortionRoutes();
+      clearWidthRoutes();
       bKeytrackRouteCount=0;
       routeCount=0;routeDestinations=0;lfoRateRouted=false;lfoRouteCount=0;
       for(auto&target:lfoTargets)target.count=0;
@@ -462,6 +464,10 @@ class Engine : public LegacyEngine {
         float amount=float(state[id+2]*2-1);
         if(source && amount!=0) {
           int destination=effectiveRouteDestination(routeDestination(state,i),matrixTargets[i]);
+          if(destination==UnisonWidthDestination){
+            addWidthRoute(source,state[id+2]*2-1);
+            continue;
+          }
           if(destination==VcfBKeytrackDestination){
             bKeytrackRoutes[bKeytrackRouteCount++]={amount,uint8_t(source)};
             bKeytrackMayExist=true;
@@ -1516,7 +1522,9 @@ public:
   float morphLfo(int lfo) const {return lfoValues[std::clamp(lfo,0,3)];} // MORPH source (LFO 1..4 global value)
   // ARP mod lanes (-1..1), written by the plugin when the arp emits them; matrix sources 14/15 and MORPH sources.
   void setArpMods(float a,float b){
-    if(((distortionSources&(1u<<14))&&a!=lfoValues[4])||((distortionSources&(1u<<15))&&b!=lfoValues[5]))distortionInputsDirty=true;
+    const unsigned changedLanes=(a!=lfoValues[4]?1u<<14:0u)|(b!=lfoValues[5]?1u<<15:0u);
+    distortionInputsDirty|=(distortionSources&changedLanes)!=0;
+    widthNeedsEvaluation|=(widthSources&changedLanes)!=0;
     lfoValues[4]=a;lfoValues[5]=b;
   }
   float arpMod(int lane) const {return lfoValues[4+(lane&1)];}
@@ -1554,6 +1562,7 @@ public:
     LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;dcPole=float(std::exp(-2*3.14159265358979*5/rate));for(int c=0;c<3;++c)outputDcX[c]=outputDcY[c]=0;
     resetDistortion();distortionSources=0;distortionRouteCount=0;distortionInputsDirty=false;
     filterRoute=0;dualEverUsed=false;dualControlFrames=0;eg2Tempo=120;
+    widthRouteCount=0;widthSources=0;widthNeedsEvaluation=false;
     resetWidth();topologyFromLeft=topologyFromRight=0;topologyTailRemaining=topologyTailTotal=0;topologyPending=false;topologyEpoch=0;topologyIncomingWeight=1;topologyExtraRenders=0;topologyRetained.fill(-1);topologyRetainedOld.fill(-1);
     for(auto&r:retirePool)r.count=0;batchSaturated=false;steals=retireOverflows=0;
     sustainDown=sostenutoDown=false;state[Sustain]=state[Sostenuto]=0;
@@ -1577,7 +1586,7 @@ public:
     if(arpParameter(id)){state[id]=value;return;}   // the plugin's arp reads these; no voice or route effect
     if(arpSourceExtension(id)){if(state[id]!=value){state[id]=value;changed=true;routesDirty=true;classify();}return;}
     if((matrixSource(id)||sourceExtension(id))&&state[ArpSourceFirst+(matrixSource(id)?matrixSlot(id):id-SourceExtensionFirst)]!=0){state[ArpSourceFirst+(matrixSource(id)?matrixSlot(id):id-SourceExtensionFirst)]=0;changed=true;routesDirty=true;classify();}
-    if(id==Width){state[id]=value;widthTargets();return;}
+    if(id==Width){state[id]=value;requestWidthTargets();return;}
     if(id==oscParam(0,3)||id==oscParam(1,3)){state[id]=value;return;}
     auto releaseS=[&](int slot){if(state[SustainRouteFirst+slot]!=0){state[SustainRouteFirst+slot]=0;changed=true;routesDirty=true;}};
     auto releaseB=[&](int slot){releaseS(slot);if(state[BFilterRouteFirst+slot]!=0){state[BFilterRouteFirst+slot]=0;changed=true;routesDirty=true;}};
@@ -1594,9 +1603,10 @@ public:
     }
     if(matrixSource(id)&&state[SourceExtensionFirst+matrixSlot(id)]!=0){state[SourceExtensionFirst+matrixSlot(id)]=0;routesDirty=true;changed=true;classify();}
     if(value==state[id])return;
-    if(distortionSources&&(id==30||id==31||id==Pressure)){
+    if((distortionSources||widthSources)&&(id==30||id==31||id==Pressure)){
       const int source=id==30?8:id==31?6:7;
       if(distortionSources&(1u<<source))distortionInputsDirty=true;
+      if(widthSources&(1u<<source))widthNeedsEvaluation=true;
     }
     // Spread is read per sample; it does not invalidate unrelated control caches.
     if(id==Detune){LegacyEngine::set(id,value);return;}
@@ -1683,8 +1693,9 @@ public:
     refreshLfoModifierFeedback();
     if(!freeze){lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);} if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
     selectSharedNotes();
+    if(widthNeedsEvaluation)updateRoutedWidth();
     advanceWidth();
-    const bool stereo=groupLive&&(state[Width]!=0||panRemaining!=0||panLeft[0]!=1||retiredStereo()||topologyStereo());
+    const bool stereo=groupLive&&(widthStereoRequested||panRemaining!=0||panLeft[0]!=1||retiredStereo()||topologyStereo());
     float out=0,outLeft=0,outRight=0;std::array<float,MemberCapacity> groupOutput,groupLeft,groupRight,rendered;
 #ifdef XSYNTH_POISON_SCRATCH
     auto poison=std::numeric_limits<float>::quiet_NaN();groupOutput.fill(poison);groupLeft.fill(poison);groupRight.fill(poison);rendered.fill(poison);
@@ -1873,9 +1884,10 @@ public:
       if(distortionControl.live())distortionControl.advance();
       refreshLfoModifierFeedback();
       lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l); if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
+      if(widthNeedsEvaluation)updateRoutedWidth();
       advanceWidth();
       auto&f=blockFrames[k];f.lfo0=lfoValue;f.lfo=lfoValues;f.dual=dualControlFrames;
-      f.stereo=groupLive&&(state[Width]!=0||panRemaining!=0||panLeft[0]!=1||retiredStereo()||topologyStereo());f.panL=panLeft;f.panR=panRight;
+      f.stereo=groupLive&&(widthStereoRequested||panRemaining!=0||panLeft[0]!=1||retiredStereo()||topologyStereo());f.panL=panLeft;f.panR=panRight;
     }
     workers->run(&Engine::blockShare,&job);
     if(unsigned faults=workers->takeFaults())numericalFaults+=faults;
@@ -1918,8 +1930,9 @@ public:
     refreshLfoModifierFeedback();
     if(!freeze){lfoValue=lfoValues[0]=lfo();for(int l=1;l<4;++l)lfoValues[l]=lfo(l);} if(beatValid && tempoValid && playing)beat+=tempo/(60*sr);
     selectSharedNotes();
+    if(widthNeedsEvaluation)updateRoutedWidth();
     advanceWidth();
-    const bool stereo=groupLive&&(state[Width]!=0||panRemaining!=0||panLeft[0]!=1||retiredStereo()||topologyStereo());
+    const bool stereo=groupLive&&(widthStereoRequested||panRemaining!=0||panLeft[0]!=1||retiredStereo()||topologyStereo());
     float out=0,outLeft=0,outRight=0;std::array<float,MemberCapacity> groupOutput,groupLeft,groupRight,rendered;
 #ifdef XSYNTH_POISON_SCRATCH
     auto poison=std::numeric_limits<float>::quiet_NaN();groupOutput.fill(poison);groupLeft.fill(poison);groupRight.fill(poison);rendered.fill(poison);

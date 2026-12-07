@@ -314,20 +314,20 @@ int main(int argc, char **argv) {
       expectedSourceTarget=0;expectedSourcePosition=-1;popupChoice=-999;
     }
     check(sourceMenuChecks-ordinarySourceMenus==3*8*MatrixSlots,"Not all ARP target source menus inspected");
-    const int beforeDistSourceMenus=sourceMenuChecks;
-    for(int target:{DistMixDestination,DistOutputDestination,DistDriveDestination})for(int slot=0;slot<MatrixSlots;++slot){
+    const int beforeGlobalSourceMenus=sourceMenuChecks;
+    for(int target:{int(DistMixDestination),int(DistOutputDestination),int(DistDriveDestination),int(UnisonWidthDestination)})for(int slot=0;slot<MatrixSlots;++slot){
       state=defaults();document.matrixTargets.fill(0);document.matrixTargets[slot]=uint8_t(target);
       auto c=matrixControls()[slot*3];expectedSourceTarget=target;
       for(int source=0;source<SourceCount;++source){
         const auto before=state;
         expectedSourcePosition=sourceMenu::position(effectiveSource(state,slot));
         popupChoice=sourceMenu::position(source)+1;click(w,c.x+c.w/2,c.y+56);pump();
-        if(source==2||source==3||source==4||source==5||source==9)check(state==before,"DIST accepted a voice-specific source");
-        else check(effectiveSource(state,slot)==source,"DIST rejected a global source");
+        if(source==2||source==3||source==4||source==5||source==9)check(state==before,"global audio control accepted a voice-specific source");
+        else check(effectiveSource(state,slot)==source,"global audio control rejected a global source");
       }
     }
     expectedSourceTarget=0;expectedSourcePosition=-1;popupChoice=-999;
-    check(sourceMenuChecks-beforeDistSourceMenus==3*MatrixSlots*SourceCount,"Not all DIST target source menus inspected");
+    check(sourceMenuChecks-beforeGlobalSourceMenus==4*MatrixSlots*SourceCount,"Not all DIST and width source menus inspected");
     document.matrixTargets.fill(0);
     int clearChecks=0;
     for(int percent:{100,125,150,200}){double scale=percent/100.;editor.resize(xs::NativeWidth*percent/100,568*percent/100);

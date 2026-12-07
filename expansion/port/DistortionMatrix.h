@@ -14,9 +14,13 @@
     distortionRoutes[distortionRouteCount++]={amount,uint8_t(source),uint8_t(destination-DistMixDestination)};
     distortionSources|=1u<<source;distortionInputsDirty=true;
   }
+  static constexpr unsigned globalLfoSources=(1u<<1)|(1u<<11)|(1u<<12)|(1u<<13);
+  double globalMatrixSignal(int source)const{
+    return source==1?lfoValues[0]:source>=11?lfoValues[source-10]:
+      source==6?state[31]:source==7?state[Pressure]:source==8?state[30]*2-1:1.;
+  }
   bool distortionNeedsUpdate()const{
-    constexpr unsigned lfoSources=(1u<<1)|(1u<<11)|(1u<<12)|(1u<<13);
-    return distortionInputsDirty||(distortionSources&lfoSources);
+    return distortionInputsDirty||(distortionSources&globalLfoSources);
   }
   void requestDistortionEdit(){
     if(!distortionRouteCount&&!distortionInputsDirty){requestDistortion();return;}
@@ -31,9 +35,7 @@
         const auto& route=distortionRoutes[i];
         // DIST advances before the four LFOs. Current ARP and MIDI events have
         // already been applied; LFOs are the previous rendered sample's values.
-        const int source=route.source;
-        const double signal=source==1?lfoValues[0]:source>=11?lfoValues[source-10]:
-          source==6?state[31]:source==7?state[Pressure]:source==8?state[30]*2-1:1.;
+        const double signal=globalMatrixSignal(route.source);
         if(std::isfinite(signal))offset[route.target]+=route.amount*std::clamp(signal,-1.,1.);
       }
       auto apply=[&](int destination,double base,double range){

@@ -95,6 +95,9 @@ int main() {
     check(!modulated(state,Keytrack,targets)&&!modulated(state,0,targets),"B route marks Filter A or the old pitch destination");
     state[matrixId(11,2)]=.5;check(!modulated(state,VcfBKeytrack,targets),"zero-amount B route still marked");
     state[matrixId(11,2)]=.75;state[matrixId(11)]=0;check(!modulated(state,VcfBKeytrack,targets),"disabled B route still marked");
+    targets[11]=UnisonWidthDestination;state[matrixId(11)]=.6;
+    check(modulationRoutes(state,Width,targets)==1u<<11,"Unison Width is missing its wheel marker");
+    state[matrixId(11)]=.4;check(!modulated(state,Width,targets),"inactive velocity marked Unison Width");
     auto hasHeader=[](const Menu&m,const char*label){return std::any_of(m.begin(),m.end(),[&](auto&i){return i.kind==MenuItem::Kind::Header&&i.label==label;});};
     auto trimMenu=[&]{return moduleMenu(5,state,false,modulated(state,DistOutput,targets));};
     check(hasHeader(trimMenu(),"OUTPUT TRIM (MODULATED)"),"routed DIST output menu has no indicator");
