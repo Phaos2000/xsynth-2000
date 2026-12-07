@@ -13,15 +13,15 @@ void check(bool b, const char *m) {
   if (!b)
     throw std::runtime_error(m);
 }
-int popups = 0, command = 0, expectedSection = -1;
+int popups = 0, themed = 0, command = 0, expectedSection = -1; // themed: module menus (ModuleMenus.h via Editor::moduleMenuChoice)
 bool inject = false, expectedChildMenu = false;
 HWND editorWindow{};
 void right(HWND w, int x, int y) { SendMessageW(w, WM_RBUTTONUP, 0, MAKELPARAM(x, y)); }
 void probeModal() {
-  int before = popups;
+  int before = popups, beforeThemed = themed;
   for (auto p : {POINT{50, 90}, POINT{350, 90}, POINT{280, 245}, POINT{540, 245}})
     right(editorWindow, p.x, p.y);
-  check(popups == before, "Popup/modal reentered underlying section menu");
+  check(popups == before && themed == beforeThemed, "Popup/modal reentered underlying section menu");
 }
 BOOL WINAPI popup(HMENU menu, UINT flags, int, int, int, HWND, const RECT *) {
   ++popups;
@@ -31,26 +31,10 @@ BOOL WINAPI popup(HMENU menu, UINT flags, int, int, int, HWND, const RECT *) {
     return 0;
   }
   if(expectedChildMenu){check((flags & TPM_RIGHTBUTTON)==0,"Child opened module menu");return 0;}
-  check((flags & TPM_RIGHTBUTTON) != 0 && expectedSection >= 0, "Wrong popup route");
-  int count = GetMenuItemCount(menu);
-  if (expectedSection >= 4) {
-    // VCF / DISTORTION panels: settings-only menus (no copy/paste/mutate).
-    check(count == (expectedSection == 4 ? 1 : 2), "Wrong settings menu model");
-    for (int i = 0; i < count; ++i) check(GetSubMenu(menu, i) != nullptr, "Settings entry is not a submenu");
-    return command;
-  }
-  // Oscillators: 8 entries + separator + Clean pitch limit. Envelopes: 7 + separator + Attack shape + Time range.
-  check(count == 10, "Wrong section menu model");
-  wchar_t label[128]{};
-  GetMenuStringW(menu, 2, label, 128, MF_BYPOSITION);
-  check(std::wstring(label) ==
-            (expectedSection < 2 ? L"Paste to other oscillator" : L"Paste to other envelope"),
-        "Wrong Copy/Paste kind");
-  auto mutate = GetSubMenu(menu, expectedSection < 2 ? 7 : 6);
-  check(mutate && GetMenuItemCount(mutate) == 4, "Mutate actions lost");
-  for (int i = 0; i < 4; ++i)
-    check(GetMenuItemID(mutate, i) == 10 + i, "Mutate IDs changed");
-  return command;
+  // Module menus are themed now (ModuleMenus.h, drawn by the editor): never a native popup.
+  check(false, "Module menu opened as a native popup");
+  (void)menu;
+  return 0;
 }
 SHORT WINAPI idleMouse(int){return 0;}
 BOOL WINAPI picker(LPOPENFILENAMEW) {
@@ -138,6 +122,7 @@ int main(int argc, char **argv) {
       ++edits;
     };
     editor.begin = editor.end = [](int) {};
+    editor.moduleMenuChoice = [&](int section) { ++themed; check(section == expectedSection, "Wrong module menu route"); return command; };
     editorWindow = editor.open(parent);
     long long sampled = 0, eventSamples = 0;
     for (int percent : {100, 125, 150, 200}) {
@@ -196,11 +181,11 @@ int main(int argc, char **argv) {
           child=true;expectedChildMenu=true;break;
         }
         auto prior=state;if(child)expectedSection=-1;
-        int before = popups;
+        int before = popups, beforeThemed = themed;
         right(editorWindow, x, y);
         if(cycle){int id=effectiveId(*cycle,prior),count=selectorCount(*cycle,prior);if(id==Loop2){if(prior[Loop2]!=0)check(features::cycle(state)==(features::cycle(prior)+1)%2,"Cycle reverse");else check(state==prior,"OFF Cycle edited audio");}else if(id==Eg2Sync)check(features::loopMode(state)==(features::loopMode(prior)+4)%5,"Loop mode reverse");else check(discrete(id,state[id])==(discrete(id,prior[id])+count-1)%count,"Right button did not reverse");}
         state=prior;
-        check(popups - before == ((expectedChildMenu||expectedSection>=0)?1:0),
+        check(popups - before == (expectedChildMenu ? 1 : 0) && themed - beforeThemed == (expectedSection >= 0 ? 1 : 0),
               "Production right-click dispatch mismatch");
         expectedChildMenu=false;
         ++eventSamples;
@@ -255,12 +240,12 @@ int main(int argc, char **argv) {
           dispatch(x, int(std::round(24 * scale)));
       }
       click(editorWindow, int(60 * scale), int(24 * scale));
-      int before = popups;
+      int before = popups, beforeThemed = themed;
       auto original = state;
       for (int y = 0; y < height; y += 7)
         for (int x = 0; x < width; x += 7)
           right(editorWindow, x, y);
-      check(popups == before && state == original, "About leaked context or edited state");
+      check(popups == before && themed == beforeThemed && state == original, "About leaked context or edited state");
       click(editorWindow, int(60 * scale), int(24 * scale));
       std::cout << "PASS: " << percent
                 << "% full pixel ownership, header/gutters/edges/controls, stale-owner and modal "
@@ -314,23 +299,20 @@ int main(int argc, char **argv) {
     command = 0;
     expectedSection = 1;
     inject = true;
-    right(editorWindow, 350, 90); // Reentrant menu messages suppressed.
-    inject = true;
-    click(editorWindow, 550, 28); // Factory popup.
-    inject = true;
     click(editorWindow, 70, xs::MatrixFirstRow+48+8); // Existing long oscillator Wave popup.
-    inject = true;
-    click(editorWindow, 770, 28); // Load menu.
-    click(editorWindow, 880, 28); // Native save picker (returns Cancel).
     check(!inject, "Popup fixture did not execute");
+    { // Preset field, BROWSE and SAVE open the themed preset overlay, never a native popup.
+      int nativeBefore = popups;
+      for (int x : {550, 770, 880}) { click(editorWindow, x, 28); SendMessageW(editorWindow, WM_KEYDOWN, VK_ESCAPE, 0); }
+      check(popups == nativeBefore, "Preset header opened a native popup"); }
     // Disabled editor and active knob drag must not open section menus either.
-    int before = popups;
+    int before = popups, beforeThemed = themed;
     EnableWindow(editorWindow, FALSE);
     right(editorWindow, 350, 90);
     EnableWindow(editorWindow, TRUE);
-    check(popups == before, "Disabled window leaked context");
+    check(popups == before && themed == beforeThemed, "Disabled window leaked context");
     SendMessageW(editorWindow,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(46,93));
-    right(editorWindow,350,90);check(popups==before,"Knob drag leaked context menu");
+    right(editorWindow,350,90);check(popups==before&&themed==beforeThemed,"Knob drag leaked context menu");
     SendMessageW(editorWindow,WM_LBUTTONUP,0,MAKELPARAM(46,93));
     click(editorWindow, ui::PresetNext.x + 12, 28);
     before = popups;

@@ -84,9 +84,7 @@ int main(int argc, char **argv) {
       }
     };
     auto factory = [&](int index) {
-      factorySelection = index;
-      click(w, 550, 28);
-      factorySelection = -1;
+      editor.factoryPreset(index); // the preset field now opens the browser overlay
     };
     // Canonical generated INIT state, audio stability, and one-oscillator proof.
     auto init = factory::initState();
@@ -409,8 +407,9 @@ int main(int argc, char **argv) {
     pointerScale=1;editor.resize(xs::NativeWidth,568);auto heldState=state;auto heldDocument=document;popupChoice=0;fixtureHeld=true;POINT opening{60,MatrixFirstRow+48+9};SendMessageW(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(opening.x,opening.y));check(GetCapture()==w,"Menu opening did not own held release");SendMessageW(w,WM_LBUTTONUP,0,MAKELPARAM(opening.x,opening.y));check(GetCapture()==w,"Dismissal did not own held release");SendMessageW(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(684,247));fixtureHeld=false;SendMessageW(w,WM_LBUTTONUP,0,MAKELPARAM(684,247));popupChoice=-999;check(state==heldState,"Held dismissal clicked through into a parameter");check(document.matrixTargets==heldDocument.matrixTargets,"Held dismissal changed a matrix destination");check(GetCapture()!=w,"Held dismissal retained capture");
     editor.resize(xs::NativeWidth, 568);
     editor.setTheme(theme::Id::Steel);
-    // The complete preset field, including its new gutter, remains one target.
-    for(int x:{ui::PresetField.x+3,ui::PresetField.x+ui::PresetField.w-2}){popupChoice=0;int before=popupCalls;auto saved=state;click(w,x,ui::PresetField.y+ui::PresetField.h/2);check(popupCalls==before+1&&state==saved,"Preset gutter/text hit mismatch");popupChoice=-999;}
+    // The complete preset field, including its gutter, is one target: it opens the themed
+    // preset browser (no native popup) and leaves the sound alone; Escape closes it.
+    for(int x:{ui::PresetField.x+3,ui::PresetField.x+ui::PresetField.w-2}){popupChoice=0;int before=popupCalls;auto saved=state;click(w,x,ui::PresetField.y+ui::PresetField.h/2);check(popupCalls==before&&state==saved,"Preset gutter/text hit mismatch");SendMessageW(w,WM_KEYDOWN,VK_ESCAPE,0);popupChoice=-999;}
     // Matrix dropdown opening belongs to completed clicks, not button holds.
     state=defaults();popupChoice=0;int menuCount=popupCalls;
     SendMessageW(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(60,MatrixFirstRow+48+9));
@@ -517,10 +516,12 @@ int main(int argc, char **argv) {
     saveNamed(L"Converted Lead.XseDev", "Converted Lead");
     auto savedLabel=capture(w,xs::NativeWidth,568);DialogRun cancel;cancel.operation=2;cancel.cancel=true;cancel.path=(art/"Cancelled.XseDev").wstring();fileAction(instance,cancel);check(capture(w,xs::NativeWidth,568)==savedLabel,"Cancelled save changed display name");
     fs::create_directories(art/"Unwritable.XseDev");DialogRun fail;fail.operation=2;fail.path=(art/"Unwritable.XseDev").wstring();expectFileError=true;fileAction(instance,fail);expectFileError=false;check(fileErrors==1&&capture(w,xs::NativeWidth,568)==savedLabel,"Failed save changed name or did not report failure");
-    click(w, ui::PresetNext.x + 12, 28);
-    check(factory::sameSound(state, init), "External next did not go INIT");
-    click(w, ui::PresetNext.x + 12, 28, true);
-    check(factory::sameSound(state, factory::presetState(0)), "First factory after INIT");
+    { // After an external file load the arrows still walk the library (here the Legacy pack).
+      click(w, ui::PresetNext.x + 12, 28); int k = -1;
+      for (int i = 0; i < factory::Count; ++i) if (factory::sameSound(state, factory::presetState(i))) { k = i; break; }
+      check(k >= 0, "External next did not load a library preset");
+      click(w, ui::PresetNext.x + 12, 28, true);
+      check(k >= 0 && factory::sameSound(state, factory::presetState((k + 1) % factory::Count)), "Next after an external load"); }
     editor.close();
     DestroyWindow(parent);
     std::cout << "PASS: Windows rapid-click sequence; About/THEME/links, INIT menu/audio, "

@@ -3,7 +3,9 @@
 #include "FactoryMenu.h"
 #include "PresetBrowser.h"
 #include "UiGeometry.h"
+#include <algorithm>
 #include <iostream>
+#include <string>
 #include <stdexcept>
 #include <vector>
 void check(bool b, const char *m) {
@@ -86,19 +88,30 @@ int main() {
     };
     HWND child = editor.open(parent);
     capture(child, xs::NativeWidth, 568);
-    click(child,ui::PresetNext.x+12,28);
-    check(factory::sameSound(state,factory::initState()),"INIT before first factory");
+    // The arrows walk the library list; with no bank or user presets (this test binary) that
+    // is the Legacy pack in its historical order. No INIT stop: INIT lives in the name menu.
+    // Separator/blank slots are not presets, so the walk skips them (as the browser does).
+    std::vector<int> walk;
     for (int index = 0; index < factory::Count; ++index) {
+      const char *name = factory::Presets[index].name;
+      if (name && *name && std::string(name).rfind("----", 0) != 0) walk.push_back(index);
+    }
+    check(!walk.empty(), "Legacy walk");
+    for (int index : walk) {
       click(child, ui::PresetNext.x + 12, 28);
       check(factory::sameSound(state, factory::presetState(index)), "Next preset state");
     }
     click(child, ui::PresetNext.x + 12, 28);
-    check(factory::sameSound(state, factory::initState()), "Bank wrap");
+    check(factory::sameSound(state, factory::presetState(walk.front())), "Bank wrap");
     click(child, ui::PresetPrevious.x + 12, 28);
-    check(factory::sameSound(state, factory::presetState(factory::Count - 1)),
+    check(factory::sameSound(state, factory::presetState(walk.back())),
           "Previous bank wrap");
-    for (int i = 49; i > 36; --i)
-      click(child, ui::PresetPrevious.x + 12, 28);
+    {
+      auto at = std::find(walk.begin(), walk.end(), 36);
+      check(at != walk.end(), "Longest-title preset is in the walk");
+      for (auto back = walk.size() - 1 - size_t(at - walk.begin()); back > 0; --back)
+        click(child, ui::PresetPrevious.x + 12, 28);
+    }
     check(factory::sameSound(state, factory::presetState(36)),
           "Longest-title production selection");
     int minimumX = title::Width, minimumY = title::Height, maximumX = 0, maximumY = 0;

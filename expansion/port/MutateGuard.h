@@ -112,8 +112,11 @@ inline std::vector<float> render(const State &patch, const table::Document &user
   catch(const std::exception &) { return {}; }
 }
 
-struct Candidate {
-  State state{}; uint64_t seed = 0; double distance = 0; Features features;
+// A candidate's parameters and immutable USER assets are one sound. Never
+// audition or save the state with a different document's slot mappings.
+struct Patch { State state{}; table::Document doc; };
+struct Candidate : Patch {
+  uint64_t seed = 0; double distance = 0; Features features;
   std::array<float, 64> thumb{};    // level envelope 0..1 for the tile
   Reject reason = Accepted;
   const char *label() const { return distance < .15 ? "near" : distance < .4 ? "mid" : "far"; }
@@ -145,9 +148,11 @@ inline Result generate(const State &base, const table::Document &users, const Ge
     Options o = g.options; o.seed = g.options.seed + uint64_t(k);
     if(g.mode == Mode::Nearby) o.strength = std::min(o.strength, .5) * .5;
     if(g.mode == Mode::Random) { o.strength = 1; o.keepVoicing = false; }
-    Candidate c; c.seed = o.seed;
+    Candidate c; c.seed = o.seed; c.doc = users;
+    // BREED preserves A's source/table/slot selectors (structural, not movable).
+    // The inherited scalar settings must therefore use A's assets too.
     c.state = g.mode == Mode::Breed && g.partner ? breed(base, *g.partner, o) : mutate(base, o);
-    const auto audio = render(c.state, users, g.render, g.cancel); ++out.tried;
+    const auto audio = render(c.state, c.doc, g.render, g.cancel); ++out.tried;
     c.features = measure(audio, g.render.rate, g.render.hold); c.distance = distance(c.features, source); c.thumb = thumbnail(audio);
     c.reason = judge(c.features, source, g.guard, g.mode);
     if(c.reason == Accepted) out.kept.push_back(c); else ++out.rejected[c.reason];

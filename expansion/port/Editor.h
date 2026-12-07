@@ -21,6 +21,9 @@ public:
   std::function<void(int, double)> change;
   std::function<bool(const State&)> restorePatch; // Optional atomic controller/processor transaction.
   std::function<void()> dpiChanged;
+  // Tests only: when set, a module right-click picks this command at once (0 = dismiss)
+  // instead of opening the themed module menu (section 0 VCO1, 1 VCO2, 2 EG1, 3 EG2, 4 VCF, 5 DIST).
+  std::function<int(int section)> moduleMenuChoice;
   // UI recall only, not a new audio parameter or document format. The host
   // controller retains this when an editor is closed and opened again.
   std::array<int,2> lastTableSource{1,1};
@@ -41,6 +44,7 @@ public:
   bool snapshotProgrammer(const wchar_t*path,int oscillator=0);
   void close();
   void setTheme(theme::Id id); // Preview/testing override; does not write preferences.
+  void factoryPreset(int index); // Load a historical factory preset (factory::Init = INIT); hosts and tests.
   theme::Id currentTheme() const;
 
 private:

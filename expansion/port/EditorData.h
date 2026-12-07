@@ -13,6 +13,10 @@
 // never dropped; optional ones are dropped in priority order and reported.
 inline constexpr size_t MaxEditBytes=112*1024;
 inline constexpr uint32_t EditVersion=1;
+// META: preset name/author/category/tags as UTF-8 JSON (PresetMeta.h). Optional,
+// tiny, and kept longer than DRAW when the budget is tight.
+inline constexpr size_t MaxMetaChunkBytes=16384; // == presets::MaxMetaBytes
+inline constexpr uint16_t MetaChunkVersion=1;    // == presets::MetaChunkVersion
 struct EditItem{char type[4];uint16_t version;bool essential;int dropRank;std::vector<uint8_t>payload;};
 // What encodeDocument left out to stay inside the budget (for a UI notice).
 struct EncodeNotes{std::vector<std::string>dropped;};
@@ -56,6 +60,7 @@ inline std::vector<uint8_t> encodeEdit(std::vector<EditItem>items,size_t budget,
 }
 template<class D> std::vector<EditItem> collectEdit(const D&doc){
   std::vector<EditItem>items;collectMorph(doc,items);
+  if(doc.meta&&!doc.meta->empty()&&doc.meta->size()<=MaxMetaChunkBytes)items.push_back({{'M','E','T','A'},MetaChunkVersion,false,50,std::vector<uint8_t>(doc.meta->begin(),doc.meta->end())});
   // DRAW: optional authoring data, first to go when space runs out.
   if(auto draw=encodeDraw(doc);!draw.empty())items.push_back({{'D','R','A','W'},1,false,100,std::move(draw)});
   return items;
@@ -65,12 +70,14 @@ template<class D> std::vector<EditItem> collectEdit(const D&doc){
 // ignores the container. Invalid sub-chunks are dropped individually.
 template<class D> bool decodeEdit(const uint8_t*p,size_t n,D&doc){
   if(n<8||u32(p)!=EditVersion)return false;uint32_t count=u32(p+4);if(count>64)return false;
-  size_t at=8;bool drawSeen=false,morphSeen=false;
+  size_t at=8;bool drawSeen=false,morphSeen=false,metaSeen=false;
   for(uint32_t c=0;c<count;++c){
     if(n-at<12)return false;const uint8_t*type=p+at;uint16_t version=uint16_t(p[at+4]|(p[at+5]<<8));size_t len=u32(p+at+8);at+=12;
     if(len>n-at)return false;const uint8_t*q=p+at;
     if(!std::memcmp(type,"DRAW",4)&&version==1&&!drawSeen){drawSeen=true;std::vector<uint8_t>v(q,q+len);if(!decodeDraw(v,doc))doc.draw.reset();}
     else if(!std::memcmp(type,"MRPH",4)&&!morphSeen){morphSeen=true;restoreMorph(doc,version,q,len);}
+    else if(!std::memcmp(type,"META",4)&&version==MetaChunkVersion&&!metaSeen){metaSeen=true;
+      std::string text(reinterpret_cast<const char*>(q),len);if(len&&len<=MaxMetaChunkBytes&&table::validUtf8(text))doc.meta=std::make_shared<const std::string>(std::move(text));}
     at+=len;while(at%4){if(at>=n||p[at]!=0)return false;++at;}
   }
   return at==n;

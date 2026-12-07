@@ -1,0 +1,2 @@
+// Test copy of the line the plugin's Resources.rc gets at hook-up.
+XSYNTH_FACTORY_PRESETS RCDATA "../assets/FactoryPresets.xsfb"
