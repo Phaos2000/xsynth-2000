@@ -1,0 +1,46 @@
+name: Fold approximation validation (Windows, MSVC)
+on:
+  push:
+    branches: [validation/xsynth-combined-audit]
+    paths:
+      - '.github/workflows/fold-approximation-validation-windows.yml'
+      - 'expansion/CMakeLists.txt'
+      - 'expansion/port/Distortion.h'
+      - 'expansion/port/Simd.h'
+      - 'expansion/tests/FoldApproximationTests.cpp'
+      - 'expansion/tests/performance-baseline/Distortion.h'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fold-approximation:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: |
+          cmake -S expansion -B build-fold -A x64 -DXSYNTH_BUILD_PC_ONLY_TESTS=OFF 2>&1 | Tee-Object -FilePath configure-fold.log
+          exit $LASTEXITCODE
+      - name: Build fold approximation tests
+        run: |
+          $env:_CL_ = '/MP1'
+          cmake --build build-fold --config Release --target xsynth_fold_approximation_tests --parallel 1 -- /p:CL_MPCount=1 2>&1 | Tee-Object -FilePath build-fold.log
+          exit $LASTEXITCODE
+      - name: Test all four rounding modes
+        run: |
+          ctest --test-dir build-fold -C Release -R '^fold_approximation_(nearest|down|up|toward_zero)$' --no-tests=error --verbose --timeout 300 2>&1 | Tee-Object -FilePath ctest-fold.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-fold-approximation-msvc-x64
+          path: |
+            configure-fold.log
+            build-fold.log
+            ctest-fold.log

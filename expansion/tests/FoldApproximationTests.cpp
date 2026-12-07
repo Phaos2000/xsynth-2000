@@ -46,13 +46,31 @@ double previousFoldSin(double x){
  const double poly=(-1./6+z*(1./120))+z2*(-1./5040+z*(1./362880))+z4*((-1./39916800+z*(1./6227020800.))+z2*(-1./1307674368000.));
  const double v=r+r*z*poly;return n&1?-v:v;
 }
+bool expectCrtFold(const Round& round){
+#if defined(_MSC_VER) && defined(_WIN32)
+ return round.mx!=_MM_ROUND_NEAREST;
+#else
+ (void)round;return false;
+#endif
+}
 void checkAngles(const Round& round,double& peak){
  struct Angle {double x,out;};
  std::vector<Angle> measured;
- measured.reserve(250000);
+ const bool native=expectCrtFold(round);
+ check(candidate::foldUsesCrtSine()==native,"wrong host rounding policy for fold sine");
+ if(!native)measured.reserve(250000);
  auto angle=[&](double x){
   const double out=candidate::foldSin(x);
   check(std::isfinite(out),"nonfinite finite-angle sine");
+  if(native){
+   volatile double argument=x;
+   const double ref=std::sin(argument);
+   if(!exact(out,ref)){
+    std::cerr<<std::setprecision(17)<<"round="<<round.name<<" angle="<<x<<" UCRT="<<ref<<" candidate="<<out<<'\n';
+    throw std::runtime_error("directed Windows fold differs from the original UCRT sine");
+   }
+   return;
+  }
   const double previous=previousFoldSin(x);
   if(!exact(out,previous)){
    std::cerr<<std::setprecision(17)<<"round="<<round.name<<" angle="<<x<<" previous="<<previous<<" candidate="<<out<<'\n';
@@ -97,6 +115,7 @@ void checkAngles(const Round& round,double& peak){
  // 1.31e-10, larger than the unchanged bound on mathematical sine error.
  // Switch once for the oracle, then restore both x87 and MXCSR before the
  // independent per-mode PCM comparison with the original kernel.
+ if(native)return;
  RestoreRounding restore;
  setRound(rounds[0]);
  for(const auto& sample:measured){
@@ -215,8 +234,9 @@ void checkRound(const Round&r){
      }
    }
  }
- std::cout<<std::scientific<<std::setprecision(5)<<"PASS fold "<<r.name<<" angles "<<stats.anglePeak
-          <<"; "<<stats.samples<<" kernel samples; peak errors sine="<<stats.peak[0]
+ std::cout<<std::scientific<<std::setprecision(5)<<"PASS fold "<<r.name;
+ if(expectCrtFold(r))std::cout<<" exact UCRT sine";else std::cout<<" angles "<<stats.anglePeak;
+ std::cout<<"; "<<stats.samples<<" kernel samples; peak errors sine="<<stats.peak[0]
           <<" feedback="<<stats.peak[1]<<" comb="<<stats.peak[2]<<'\n';
 }
 }

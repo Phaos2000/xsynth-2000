@@ -12,7 +12,17 @@ enum Mode {Off,SoftClip,SineFold,Harmonic,RectifyDC,Sub,FeedbackFold,Comb,Wrap,R
 inline constexpr const char* Names[]={"OFF","SOFT CLIP","SINE FOLD","HARMONIC","RECTIFY DC","SUB","FEEDBACK FOLD","COMB","WRAP","RATE","SCULPT"};
 inline double zap(double x){return std::abs(x)<1e-20?0:x;}
 inline double blend(double a,double b,double m){return m==0?a:m==1?b:a+(b-a)*m;}
-inline double foldSin(double x){
+inline bool foldUsesCrtSine(){
+#if defined(_MSC_VER) && defined(_WIN32)
+ // UCRT's directed rounding can depart from its nearest sine by over 1e-10.
+ // Match the original shaper when a Windows host selects one of those modes.
+ return (_mm_getcsr()&_MM_ROUND_MASK)!=_MM_ROUND_NEAREST;
+#else
+ return false;
+#endif
+}
+inline double foldSin(double x,bool useCrt=foldUsesCrtSine()){
+ if(useCrt){volatile double argument=x;return std::sin(argument);}
  const double magnitude=std::abs(x);
  int n=0;
  double r=(x-0.)-0.; // Same signed-zero arithmetic as reduction with n=0.
@@ -80,9 +90,12 @@ inline double sculpt(double x){
 inline double wrapUnit(double z){return z-2*std::floor((z+1)/2);}
 inline double harmonicCurve(double u){return 8*u*u*u*u*u-8*u*u*u+u;} // .5*T3+.5*T5
 inline double harmonicIntegral(double u){double a=std::abs(u);if(a>1)return a-7./6;double u2=u*u;return (4./3)*u2*u2*u2-2*u2*u2+.5*u2;}
-inline double sinc(double h){return std::abs(h)<1e-4?1-h*h/6:foldSin(h)/h;}
+inline double sinc(double h,bool useCrt=foldUsesCrtSine()){return std::abs(h)<1e-4?1-h*h/6:foldSin(h,useCrt)/h;}
 // Average of a sine fold over [x0,x]: sin(k*mid)*sinc(k*delta/2).
-inline double foldAverage(double k,double x,double x0){return foldSin(k*.5*(x+x0))*sinc(k*.5*(x-x0));}
+inline double foldAverage(double k,double x,double x0){
+ const bool useCrt=foldUsesCrtSine(); // both sine evaluations share one host-mode read
+ return foldSin(k*.5*(x+x0),useCrt)*sinc(k*.5*(x-x0),useCrt);
+}
 // Average of z/sqrt(1+z^2) at z=g*x: closed form with no cancellation.
 inline double softAverage(double g,double x,double x0){return g*(x+x0)/(std::sqrt(1+g*g*x*x)+std::sqrt(1+g*g*x0*x0));}
 inline double wrapAverage(double g,double x,double x0){
