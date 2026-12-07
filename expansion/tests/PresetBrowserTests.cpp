@@ -7,12 +7,12 @@ using namespace xs::presets::layout;
 static int failures = 0;
 static void check(bool ok, const char *what) { if (!ok) { std::cerr << "FAIL: " << what << '\n'; ++failures; } }
 struct Recorder final : Painter {
-  std::vector<Rect> rects; int texts = 0; Rect bounds{0, 0, 992, 568}; bool outside = false;
+  std::vector<Rect> rects; int texts = 0; std::string footerCue; int footerWidth = 0; Rect bounds{0, 0, 992, 568}; bool outside = false;
   void note(Rect r) { rects.push_back(r); if (r.x < bounds.x || r.y < bounds.y || r.r() > bounds.r() || r.b() > bounds.b()) outside = true; }
   void fill(Rect r, uint32_t) override { note(r); }
   void gradient(Rect r, uint32_t, uint32_t) override { note(r); }
   void bevel(Rect r, bool) override { note(r); }
-  void text(int, int, const std::string &, int, bool, uint32_t, Align, int) override { ++texts; }
+  void text(int x, int y, const std::string &label, int, bool, uint32_t, Align, int width) override { ++texts; if (x == FooterHintX && y == FooterY + Button / 2) { footerCue = label; footerWidth = width; } }
   // Rough Tahoma 11 px advance: 6 px per character, 9 px "W"/"M".
   int textWidth(const std::string &s, int px, bool) override { int w = 0; for (char c : s) w += (c == 'W' || c == 'M') ? 9 : px >= 11 ? 6 : 5; return w; }
   void star(int, int, int, bool, uint32_t) override {}
@@ -70,6 +70,9 @@ int main() {
   BrowserState s; s.refresh(lib);
   Recorder rec; Palette pal{}; drawBrowser(rec, pal, lib, s);
   check(!rec.outside && rec.texts > 50, "browser draws inside the window");
+  check(rec.footerCue.find("right-click") != std::string::npos && rec.footerCue.find("Shift+F10") != std::string::npos &&
+        rec.footerCue.find("CANCEL restores") != std::string::npos && rec.textWidth(rec.footerCue, Text11, false) <= rec.footerWidth,
+        "footer explains mouse/keyboard row actions and cancel within the existing text field");
   auto click = [&](Rect r) { return browserClick(s, lib, r.x + r.w / 2, r.y + r.h / 2); };
   click(facetRow(CategoryRowY, int(Category::Pad))); check(s.list.size() == 2, "category row filters");
   click(facetRow(CategoryRowY, int(Category::Pad))); check(s.list.size() == lib.entries.size(), "clicking the category again clears it");
@@ -125,6 +128,20 @@ int main() {
 
   }
 
+  { BrowserState ctx; ctx.refresh(lib); ctx.selected = ctx.list[0];
+    const int heard = ctx.selected;
+    ctx.keyboardFocus = listRowBody(2); auto outcome = browserKey(ctx, lib, Key::ContextMenu);
+    check(outcome.kind == BrowserOutcome::RowMenu && outcome.entry == ctx.list[2] && ctx.selected == heard &&
+      sameRect(browserRowAnchor(ctx, outcome.entry), listRowBody(2)), "keyboard menu targets focused row and anchors there without loading");
+    ctx.keyboardFocus = starHit(1); outcome = browserKey(ctx, lib, Key::ContextMenu);
+    check(outcome.entry == ctx.list[1] && ctx.selected == heard, "favourite star focus targets the same row");
+    ctx.keyboardFocus = {}; ctx.selected = *std::find_if(ctx.list.rbegin(), ctx.list.rend(), [&](int i) { return lib.entries[size_t(i)].source == Source::Factory; });
+    ctx.scroll = 0; outcome = browserKey(ctx, lib, Key::ContextMenu);
+    check(outcome.kind == BrowserOutcome::RowMenu && outcome.entry == ctx.selected && ctx.scroll > 0 &&
+      browserRowAnchor(ctx, outcome.entry).w > 0, "keyboard menu reveals the heard row when off-screen and anchors to it");
+    ctx.query.scope = Scope::User; ctx.refresh(lib);
+    check(browserKey(ctx, lib, Key::ContextMenu).kind == BrowserOutcome::None, "filtered-out heard row has no visible context anchor");
+  }
   // ---- Save sheet
   SaveSheetState sheet; sheet.meta = derive(lib.entries[0].meta, lib.entries[1].meta.id, "someone", "2026-12-21", false); sheet.meta.name.clear();
   Recorder r2; drawSaveSheet(r2, pal, sheet); check(!r2.outside, "save sheet draws inside the window");

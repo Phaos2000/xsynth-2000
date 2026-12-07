@@ -10,6 +10,8 @@ int main() {
   auto pal = win::palette(xs::theme::style(xs::theme::Id::Graphite));
   check(pal.panelTop == 0x2A2E32 && pal.field == 0x101215 && pal.buttonTop == 0x3A3F45 && pal.accent == 0x5FB4E8 && pal.text == 0xD8DCE0, "Graphite roles map to the browser palette");
   Key k; check(win::keyFromVirtual(VK_UP, k) && k == Key::Up && win::keyFromVirtual(VK_ESCAPE, k) && k == Key::Escape && !win::keyFromVirtual(VK_F1, k), "virtual keys");
+  check(win::keyFromVirtual(VK_APPS, k, false) && k == Key::ContextMenu && win::keyFromVirtual(VK_F10, k, true) &&
+    k == Key::ContextMenu && !win::keyFromVirtual(VK_F10, k, false), "Apps key and Shift+F10 open context, plain F10 does not");
   win::CharDecoder d; char32_t c = 0;
   check(!d.feed(0xD83D, c) && d.feed(0xDE80, c) && c == 0x1F680, "surrogate pair -> one code point");
   check(d.feed(L'\u00E9', c) && c == 0xE9 && !d.feed(8, c) && !d.feed(0xDE80, c), "BMP char, control and lone low surrogate");

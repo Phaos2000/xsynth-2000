@@ -45,10 +45,11 @@ int main(int argc, char **argv) {
         p.text(12, 24, "XSYNTH 2000  (header stand-in)", 11, true, 0xBFD4E6, Align::Left);
         if (which == 0) {
           BrowserState s; s.query.scope = Scope::Factory; s.query.category = int(Category::Pad); s.query.tags = {"Evolving", "Alien"}; s.refresh(lib); s.selected = 1;
-          // Right-click first so the row under the menu is drawn selected, as in the editor.
-          auto r = xs::presets::layout::listRow(6); if (scale == 2) browserRightClick(s, r.x + 120, r.y + 10);
+          // Right-click targets the hovered row without loading it or changing the selection.
+          auto r = xs::presets::layout::listRow(6);
+          auto context = scale == 2 ? browserRightClick(s, r.x + 120, r.y + 10) : BrowserOutcome{};
           drawBrowser(p, pal, lib, s);
-          if (scale == 2) { static xs::menu::MenuState rm; rm.open(p, menus::rowMenu(lib, s.selected), r.x + 120, r.y + 10); drawMenu(p, pal, rm); }
+          if (context.kind == BrowserOutcome::RowMenu) { static xs::menu::MenuState rm; rm.open(p, menus::rowMenu(lib, context.entry), r.x + 120, r.y + 10); drawMenu(p, pal, rm); }
         } else if (which >= 3) { // 3: MUTATE mode after a run; 4: BREED (partner row), before a run
           for (int y = 48; y < 568; y += 40) p.gradient({0, y, 992, 40}, 0x2A2E32, 0x1F2226);   // stand-in face
           namespace ms = xs::presets::mutatesheet; ms::State s; s.from = "Dyson Swarm"; s.setSeed(41377);
@@ -69,10 +70,10 @@ int main(int argc, char **argv) {
             p.text(cx, bar.y + 7, m.label, 10, true, 0xBFD4E6, Align::Center);
             drawIcon(p, pal, iconBox(cx + tw / 2, bar.y + 7), m.changed, false);
           }
-          Menu items = {MenuItem::header("VCF A"), MenuItem::action("Copy", 1, "Ctrl+C"), MenuItem::action("Paste", 2, "Ctrl+V"), MenuItem::action("Paste to VCF B", 3).disabled(),
+          Menu items = {MenuItem::header("VCF A"), MenuItem::action("Copy", 1, "Ctrl+C"), MenuItem::action("Paste", 2, "Ctrl+V"), MenuItem::action("Unavailable action", 3).disabled(),
                         MenuItem::separator(), MenuItem::radio("Classic cutoff", 10, false).sound(true), MenuItem::radio("Hz cutoff", 11, true).sound(true),
                         MenuItem::check("Drive compensation", 12, true).sound(false), MenuItem::check("Key-follow resonance", 13, false).sound(true),
-                        MenuItem::submenu("Mutate", {MenuItem::action("5%", 20), MenuItem::action("10%", 21), MenuItem::action("20%", 22), MenuItem::action("40%", 23)}),
+                        MenuItem::submenu("Mutate", {MenuItem::action("5 %", 20), MenuItem::action("10 %", 21), MenuItem::action("20 %", 22), MenuItem::action("40 %", 23)}),
                         MenuItem::separator(), MenuItem::action("Reset", 30), MenuItem::action("Randomize", 31)};
           static MenuState menu; menu.open(p, items, 700, 70);
           auto row = itemRect(menu.rect(0), menu.items(0), 9); menu.mouseMove(p, row.x + 10, row.y + 5);

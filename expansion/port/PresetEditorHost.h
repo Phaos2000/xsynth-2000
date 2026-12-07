@@ -184,7 +184,15 @@ public:
                    case Key::Char: if (ch != U' ') return false; mk = menu::MenuKey::Enter; break; default: return false; }
       return menuResult(p, menu.key(p, mk));
     }
-    if (mode == Mode::Browser) return browserOutcome(p, browserKey(browser, lib, k, ch), 0, 0);
+    if (mode == Mode::Browser) {
+      auto o = browserKey(browser, lib, k, ch);
+      if (o.kind == BrowserOutcome::RowMenu) {
+        auto anchor = browserRowAnchor(browser, o.entry);
+        if (!anchor.w) return false;
+        return browserOutcome(p, o, anchor.x + layout::Pad, anchor.y + anchor.h / 2);
+      }
+      return browserOutcome(p, o, 0, 0);
+    }
     if (mode == Mode::Save) return sheetOutcome(p, sheetKey(sheet, p, k, ch));
     if (mode == Mode::Mutate && mutation) return mutateOutcome(p, mutatesheet::key(*mutation, k, ch));
     return false;

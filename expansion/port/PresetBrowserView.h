@@ -69,7 +69,7 @@ inline std::vector<Rect> browserStops(const Library &lib, const BrowserState &s)
   int pages = 1; auto tags = stripTags(s.tagPage, pages);
   for (int i = 0; i < int(tags.size()); ++i) out.push_back(stripChip(i));
   if (pages > 1) out.push_back(stripChip(StripSlots - 1));
-  for (int i = 0; i < ListRows && s.scroll + i < int(s.list.size()); ++i) { out.push_back(starHit(i)); auto r = listRow(i); r.x += 20; r.w -= 20; out.push_back(r); }
+  for (int i = 0; i < ListRows && s.scroll + i < int(s.list.size()); ++i) { out.push_back(starHit(i)); out.push_back(listRowBody(i)); }
   if (s.selected >= 0 && s.selected < int(lib.entries.size())) {
     out.push_back(InfoStar);
     int n = std::min<int>(int(lib.entries[size_t(s.selected)].meta.tags.size()), 2 * InfoChips);
@@ -158,7 +158,7 @@ inline void drawBrowser(Painter &p, const Palette &c, const Library &lib, const 
   } else p.text(InfoX, y + Row / 2, "No preset selected", Text11, false, c.dim, Align::Left);
   // Footer
   button(p, c, Mutate, "MUTATE...");
-  p.text(FooterHintX, FooterY + Button / 2, "Click a preset to hear it. CANCEL restores the sound you had before opening the browser.", Text11, false, c.dim, Align::Left, ColumnBrowse - Pad - FooterHintX);
+  p.text(FooterHintX, FooterY + Button / 2, "Click to hear; right-click or Shift+F10 for actions. CANCEL restores the previous sound.", Text11, false, c.dim, Align::Left, ColumnBrowse - Pad - FooterHintX);
   button(p, c, Cancel, "CANCEL"); primaryButton(p, c, Keep, "KEEP");
   if (s.keyboardFocus.w && !s.searchFocused) { auto stops = browserStops(lib, s); if (std::any_of(stops.begin(), stops.end(), [&](Rect r) { return sameRect(r, s.keyboardFocus); })) focusOutline(p, c, s.keyboardFocus); }
 }
@@ -221,9 +221,28 @@ inline bool browserWheel(BrowserState &s, int notches) {
 }
 // Keys: printable characters type into the search box (focused or not); Backspace edits;
 // Up/Down move the selection and load it; Enter keeps; Escape cancels.
-enum class Key { Char, Backspace, Up, Down, Enter, Escape, Tab, BackTab, Left, Right };
+enum class Key { Char, Backspace, Up, Down, Enter, Escape, Tab, BackTab, Left, Right, ContextMenu };
+inline Rect browserRowAnchor(const BrowserState &s, int entry) {
+  auto at = std::find(s.list.begin(), s.list.end(), entry);
+  if (at == s.list.end()) return {};
+  int row = int(at - s.list.begin()) - s.scroll;
+  return row >= 0 && row < layout::ListRows ? layout::listRowBody(row) : Rect{};
+}
+inline BrowserOutcome browserContextKey(BrowserState &s) {
+  using namespace layout;
+  // A keyboard-focused list row (including its favourite star) takes precedence.
+  // A context menu must not audition or adopt that entry as the heard selection.
+  for (int i = 0; i < ListRows && s.scroll + i < int(s.list.size()); ++i)
+    if (sameRect(s.keyboardFocus, starHit(i)) || sameRect(s.keyboardFocus, listRowBody(i)))
+      return {BrowserOutcome::RowMenu, s.list[size_t(s.scroll + i)]};
+  // Otherwise target the heard entry if it belongs to the current filtered results.
+  if (std::find(s.list.begin(), s.list.end(), s.selected) == s.list.end()) return {};
+  s.reveal();
+  return {BrowserOutcome::RowMenu, s.selected};
+}
 inline BrowserOutcome browserKey(BrowserState &s, Library &lib, Key k, char32_t ch = 0) {
   BrowserOutcome redraw{BrowserOutcome::Redraw};
+  if (k == Key::ContextMenu) return browserContextKey(s);
   if (k == Key::Tab || k == Key::BackTab) {
     Rect prior = s.keyboardFocus.w ? s.keyboardFocus : s.searchFocused ? layout::Search : Rect{};
     s.keyboardFocus = nextFocus(browserStops(lib, s), prior, k == Key::BackTab);

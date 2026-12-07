@@ -113,6 +113,9 @@ public:
     case WM_RBUTTONUP: redraw = host.rightClick(p, x, y); break;
     case WM_MOUSEMOVE: redraw = host.mouseMove(p, x, y); break;
     case WM_MOUSEWHEEL: redraw = host.wheel(GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA); break;
+    case WM_SYSKEYDOWN: // Windows can deliver F10 as a system key.
+      if (wp != VK_F10 || !(GetKeyState(VK_SHIFT) & 0x8000)) return false;
+      [[fallthrough]];
     case WM_KEYDOWN: { presets::Key k; if (presets::win::keyFromVirtual(wp, k)) redraw = host.key(p, k); break; }
     case WM_CHAR: { char32_t c; if (chars.feed(wp, c)) redraw = host.key(p, presets::Key::Char, c); break; }
     case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_MOUSELEAVE: case WM_KEYUP: case WM_SYSCHAR: break;

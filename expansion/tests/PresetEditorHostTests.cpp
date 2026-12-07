@@ -66,6 +66,20 @@ int main() {
   check(host.rightClick(p, listRow(0).x + 40, rowY(3)) && host.menu.isOpen() && host.browser.selected == 1 && host.current == 1 && sound == 101, "right-click on another row keeps selection and heard sound");
   host.key(p, Key::Escape);
   check(!host.menu.isOpen() && host.browser.selected == 1, "dismissing the row menu keeps the audible row");
+  host.browser.keyboardFocus = listRowBody(3);
+  int focusTarget = host.browser.list[3]; auto anchor = listRowBody(3);
+  check(host.key(p, Key::ContextMenu) && host.menu.isOpen() && host.menu.items(0)[0].label == host.lib.entries[size_t(focusTarget)].meta.name &&
+        host.browser.selected == 1 && host.current == 1 && sound == 101, "keyboard context targets the focused row without audition");
+  if (host.menu.isOpen()) {
+    auto expected = xs::menu::place(anchor.x + Pad, anchor.y + anchor.h / 2, xs::menu::menuWidth(p, host.menu.items(0)),
+                                  xs::menu::menuHeight(host.menu.items(0)), anchor.x + Pad, anchor.y + anchor.h / 2);
+    check(sameRect(host.menu.rect(0), expected), "keyboard context menu is anchored to focused row rather than window origin");
+  }
+  host.key(p, Key::Escape);
+  host.browser.keyboardFocus = {};
+  check(host.key(p, Key::ContextMenu) && host.menu.isOpen() && host.menu.items(0)[0].label == host.currentEntry()->meta.name &&
+        host.browser.selected == 1 && sound == 101, "keyboard context falls back to the heard row without changing sound");
+  host.key(p, Key::Escape);
   rejectLoad = true;
   host.mouseDown(p, listRow(0).x + 40, rowY(3));
   check(host.browser.selected == 1 && host.current == 1 && sound == 101, "failed audition preserves selection and sound");

@@ -29,9 +29,11 @@ inline Palette palette(const theme::Style &s) {
 }
 
 // ---- Keys (WM_KEYDOWN virtual keys; WM_CHAR goes straight to Key::Char) ----
-inline bool keyFromVirtual(WPARAM vk, Key &out) {
+inline bool keyFromVirtual(WPARAM vk, Key &out, bool shifted = (GetKeyState(VK_SHIFT) & 0x8000) != 0) {
   switch (vk) {
-  case VK_TAB: out = (GetKeyState(VK_SHIFT) & 0x8000) ? Key::BackTab : Key::Tab; return true;
+  case VK_TAB: out = shifted ? Key::BackTab : Key::Tab; return true;
+  case VK_APPS: out = Key::ContextMenu; return true;
+  case VK_F10: if (!shifted) return false; out = Key::ContextMenu; return true;
   case VK_LEFT: out = Key::Left; return true;
   case VK_RIGHT: out = Key::Right; return true;
   case VK_UP: out = Key::Up; return true;

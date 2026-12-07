@@ -62,6 +62,7 @@ inline constexpr Rect ListHeader{List.x + Gap, List.y + Gap, Scrollbar.x - Gap -
 inline constexpr int ListRows = (List.h - Row - Gap) / Row;
 inline constexpr Rect listRow(int i) { return {List.x + Gap, List.y + Row + i * Row, ListHeader.w, Row}; }
 inline constexpr Rect starHit(int i) { return {List.x + Gap, listRow(i).y, 20, Row}; }
+inline constexpr Rect listRowBody(int i) { auto r = listRow(i); return {r.x + starHit(i).w, r.y, r.w - starHit(i).w, r.h}; }
 inline constexpr int ColStar = starHit(0).x + starHit(0).w / 2, ColName = List.x + 24, ColCategory = midCol(3) - ChipW / 4, ColAuthor = midCol(4) + ChipW / 4, ColTags = midCol(5) + 3 * ChipW / 4;
 // List column widths use the quarter-chip (16 px) sub-grid, declared to balance
 // NAME, CATEGORY, AUTHOR and TAGS rather than force a 60 px author column.
