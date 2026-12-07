@@ -23,6 +23,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <windows.h>
+#include <tlhelp32.h>
+#include <cstdlib>
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 void check(bool b, const char *m) {
@@ -84,9 +86,121 @@ public:
   }
   tresult PLUGIN_API restartComponent(int32) override { return kResultOk; }
 };
+// Native, real VST3 adapter parity run in distinct processes, not a scheduler
+// mock. A separate process is needed because the DLL has its own static CRT
+// environment snapshot; changing getenv after activation is not reliable.
+static int processThreads(){
+  HANDLE handle=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
+  check(handle!=INVALID_HANDLE_VALUE,"snapshot host threads");
+  THREADENTRY32 item{};item.dwSize=sizeof item;int count=0;
+  if(Thread32First(handle,&item))do{if(item.th32OwnerProcessID==GetCurrentProcessId())++count;}while(Thread32Next(handle,&item));
+  CloseHandle(handle);
+  check(count>0,"enumerate host threads");return count;
+}
+struct NativeArpHash{
+  uint64_t value=1469598103934665603ull;
+  void bytes(const void*p,size_t n){auto*data=static_cast<const uint8_t*>(p);for(size_t i=0;i<n;++i)value=(value^data[i])*1099511628211ull;}
+  template<class T>void add(T v){bytes(&v,sizeof v);}
+};
+static void arpWorkerHostParity(IComponent*component,IAudioProcessor*processor,IConnectionPoint*processorLink,IConnectionPoint*controllerLink,int helpers){
+  namespace ar=xs::arp;
+  struct StatusSink : IConnectionPoint {
+    ar::SlotStatus status{};bool received=false;
+    tresult PLUGIN_API queryInterface(const TUID id,void**out)override{if(FUnknownPrivate::iidEqual(id,IConnectionPoint::iid)||FUnknownPrivate::iidEqual(id,FUnknown::iid)){*out=static_cast<IConnectionPoint*>(this);return kResultOk;}*out=nullptr;return kNoInterface;}
+    uint32 PLUGIN_API addRef()override{return 1;}uint32 PLUGIN_API release()override{return 1;}
+    tresult PLUGIN_API connect(IConnectionPoint*)override{return kResultOk;}tresult PLUGIN_API disconnect(IConnectionPoint*)override{return kResultOk;}
+    tresult PLUGIN_API notify(IMessage*message)override{int64 raw=0;if(!message||!message->getMessageID()||std::strcmp(message->getMessageID(),"XsynthArpSlotReply")||message->getAttributes()->getInt("status",raw)!=kResultOk||raw<0||raw>1023||!ar::SlotStatus::valid(uint32_t(raw)))return kResultFalse;status=ar::SlotStatus::unpack(uint32_t(raw));received=true;return kResultOk;}
+  } sink;
+  check(processorLink->disconnect(controllerLink)==kResultOk&&processorLink->connect(&sink)==kResultOk,"connect parity status sink");
+  auto query=[&](){sink.received=false;HostMessage request;request.setMessageID("XsynthArpSlotRequest");check(processorLink->notify(&request)==kResultOk&&sink.received,"parity status reply");return sink.status;};
+  namespace x=xs;
+  auto fixture=x::defaults();
+  fixture[x::VoiceMode]=1;fixture[x::VoicesExtension]=1;fixture[x::Unison]=1;fixture[x::Width]=1;fixture[x::Detune]=.6;
+  for(int o=0;o<2;++o){fixture[x::oscParam(o,0)]=.5;fixture[x::oscParam(o,1)]=(o?8:0)/65535.;fixture[x::oscParam(o,3)]=.37;fixture[x::oscParam(o,4)]=1;fixture[x::oscParam(o,5)]=1;}
+  fixture[x::XMode]=.5;fixture[x::XDepth]=.3;fixture[x::MixerMode]=.4;fixture[7]=.5;
+  fixture[21]=.45;fixture[22]=.6;fixture[12]=.9;fixture[13]=.3;fixture[14]=.5;fixture[x::VcfRoute]=.5;fixture[x::VcfBCutoff]=.5;
+  fixture[x::ArpState]=.5;fixture[x::ArpSlot]=0.;fixture[x::ArpRate]=7./11;fixture[x::ArpRestart]=1.;
+  fixture[x::ArpGate]=(1.-.01)/1.99;fixture[x::ArpSwing]=0;fixture[x::ArpOrder]=13./14;
+  for(int l=0;l<4;++l){fixture[x::lfoParam(l,0)]=.55+.1*l;fixture[x::lfoParam(l,1)]=.03;fixture[x::lfoParam(l,2)]=.2;}
+  x::writeSource([&](int id,double v){fixture[id]=v;},0,14);
+  x::writeSource([&](int id,double v){fixture[id]=v;},1,15);
+  fixture[x::ExpandedDestinationFirst]=9./41.;fixture[x::PositionRouteFirst+1]=.5;
+  fixture[x::matrixId(0,2)]=.85;fixture[x::matrixId(1,2)]=.275;
+  auto patch=std::make_shared<ar::Patch>();patch->slots[0].length=4;patch->slots[1].length=4;
+  for(int k=0;k<4;++k){
+    auto&a=patch->slots[0].steps[k];a.modA=int8_t(k*50-85);a.modB=int8_t(75-k*45);
+    auto&b=patch->slots[1].steps[k];b.modA=int8_t(90-k*51);b.modB=int8_t(k*17-60);b.note=12;
+  }
+  patch->slots[1].play={true,ar::Order::Chord,1,ar::OctOrder::Up,.5f,.8f,.625f,ar::VelSource::Pattern};
+  patch->slots[2].play.valid=true;patch->slots[2].play.stepBeats=.3f;
+  const auto raw=ar::state::encode(*patch);
+  x::table::Document doc;doc.arp=patch;
+  constexpr int boundary=22050,total=36000;
+  for(int block:{63,65,127,256}){
+    auto bytes=x::protect::encodeHost(fixture,doc,false);MemoryStream initial(bytes.data(),bytes.size());
+    check(component->setState(&initial)==kResultOk,"restore native parity patch");
+    const int before=processThreads();
+    check(component->setActive(true)==kResultOk&&processor->setProcessing(true)==kResultOk,"activate native parity processor");
+    const int after=processThreads();
+    if(helpers>0)check(after>=before+helpers,"requested native workers were not created");
+    NativeArpHash audio,state,events;double earlyEnergy=0,lateEnergy=0;
+    int slotOutputs=0,gateOutputs=0,rateOutputs=0,swingOutputs=0;
+    bool rejected=false;
+    for(int start=0;start<total;start+=block){
+      const int n=std::min(block,total-start);float l[256]{},r[256]{};float*ch[]={l,r};AudioBusBuffers bus{};bus.numChannels=2;bus.channelBuffers32=ch;
+      EventList input;ParameterChanges changes,outputs;int32 index=0;
+      auto point=[&](int at,int id,double v){if(start<=at&&at<start+n){auto*q=changes.addParameterData(x::hostId(id),index);check(q&&q->addPoint(at-start,v,index)==kResultOk,"native parity automation point");}};
+      auto note=[&](int at,int pitch,int id,bool down){if(start<=at&&at<start+n){Event e{};e.sampleOffset=at-start;
+        if(down){e.type=Event::kNoteOnEvent;e.noteOn.pitch=pitch;e.noteOn.noteId=id;e.noteOn.velocity=.8f;}
+        else{e.type=Event::kNoteOffEvent;e.noteOff.pitch=pitch;e.noteOff.noteId=id;}
+        check(input.addEvent(e)==kResultOk,"native parity note");}};
+      for(int k=0;k<4;++k)note(0,48+k*4,11+k,true);
+      point(63,x::Sustain,1);point(777,x::ArpSlot,1./3.);
+      for(int k=0;k<4;++k)note(6500+k,48+k*4,11+k,false);
+      point(10101,31,.6);point(boundary,x::ArpGate,.2); // host wins at exact slot boundary
+      point(22501,x::ArpSlot,2./3.); // unsupported raw rate must not change the active slot
+      point(27000,x::ArpState,0); // direct transition with physical pedal still held
+      for(int k=0;k<4;++k)note(27001+k,52+k*3,31+k,true);
+      for(int k=0;k<4;++k)note(27301+k,52+k*3,31+k,false);
+      point(27500,x::Sustain,0);point(30000,x::AllNotesOff,1);
+      ProcessContext clock{};clock.state=ProcessContext::kTempoValid|ProcessContext::kPlaying|ProcessContext::kProjectTimeMusicValid;
+      clock.sampleRate=44100;clock.tempo=120;clock.projectTimeMusic=start/22050.;
+      ProcessData data{};data.numSamples=n;data.symbolicSampleSize=kSample32;data.processMode=kOffline;data.numOutputs=1;data.outputs=&bus;
+      data.inputEvents=&input;data.inputParameterChanges=&changes;data.outputParameterChanges=&outputs;data.processContext=&clock;
+      check(processor->process(data)==kResultOk,"native parity repeated host block");
+      for(int i=0;i<n;++i){check(std::isfinite(l[i])&&std::isfinite(r[i]),"nonfinite native parity audio");audio.add(l[i]);audio.add(r[i]);
+        if(start+i<boundary)earlyEnergy+=double(l[i])*l[i]+double(r[i])*r[i];else lateEnergy+=double(l[i])*l[i]+double(r[i])*r[i];}
+      audio.add(bus.silenceFlags);
+      for(int q=0;q<outputs.getParameterCount();++q){auto*queue=outputs.getParameterData(q);
+        for(int p=0;p<queue->getPointCount();++p){int32 offset;ParamValue v;check(queue->getPoint(p,offset,v)==kResultOk,"native parity output point");
+          const int id=x::parameterIndex(queue->getParameterId());events.add(start+offset);events.add(id);events.add(v);
+          check(start+offset==boundary,"slot writeback moved sample");
+          if(id==x::ArpSlot){++slotOutputs;check(v==1./3.,"active slot value");}
+          if(id==x::ArpRate){++rateOutputs;check(v==4./11.,"active slot rate");}
+          if(id==x::ArpGate)++gateOutputs;
+          if(id==x::ArpSwing){++swingOutputs;check(v==.5,"slot swing");}
+        }}
+      const auto status=query();state.add(status.pack());
+      if(start+n>22501&&status.reason==ar::SlotReason::UnsupportedRate){rejected=true;check(status.active==1&&status.requested==2&&status.queued==-1,"rejected slot telemetry");}
+      MemoryStream saved;check(component->getState(&saved)==kResultOk,"native parity state snapshot");state.bytes(saved.getData(),size_t(saved.getSize()));
+    }
+    check(slotOutputs==1&&rateOutputs==1&&swingOutputs==1&&gateOutputs==0,"native parity same-sample writeback, incomplete or duplicate");
+    check(rejected&&earlyEnergy>1e-8&&lateEnergy>1e-8,"native parity fixture did not exercise audio and rejected slot");
+    MemoryStream finalState;check(component->getState(&finalState)==kResultOk,"native parity final state");
+    x::State actual;x::table::Document assets;
+    check(x::decodeDocument(reinterpret_cast<const uint8_t*>(finalState.getData()),finalState.getSize(),actual,assets)&&assets.arp&&ar::state::encode(*assets.arp)==raw,
+          "native parity ARPS document changed");
+    check(actual[x::ArpSlot]==1./3.&&actual[x::ArpRate]==4./11.&&actual[x::ArpGate]==.2&&actual[x::Sustain]==0&&actual[x::ArpState]==0,"native parity final active slot/pedal");
+    check(processor->setProcessing(false)==kResultOk&&component->setActive(false)==kResultOk,"deactivate native parity");
+    std::cout<<block<<' '<<std::hex<<audio.value<<' '<<state.value<<' '<<events.value<<std::dec<<'\n';
+  }
+  check(processorLink->disconnect(&sink)==kResultOk&&processorLink->connect(controllerLink)==kResultOk,"restore native parity status link");
+}
+
 int main(int argc, char **argv) {
   try {
-    check(argc == 2, "plugin argument");
+    const bool arpParity=argc==4&&!std::strcmp(argv[2],"--arp-worker-parity");
+    check(argc==2||arpParity,"plugin argument");
     auto dll = LoadLibraryA(argv[1]);
     check(dll != nullptr, "load DLL");
     auto init = reinterpret_cast<bool (*)()>(GetProcAddress(dll, "InitDll"));
@@ -153,6 +267,13 @@ int main(int argc, char **argv) {
     const int latency=int(processor->getLatencySamples());check(latency==76,"44100Hz protection latency");
     component->activateBus(kAudio, kOutput, 0, true);
     component->activateBus(kEvent, kInput, 0, true);
+    if(arpParity){
+      const int helpers=std::atoi(argv[3]);check(helpers==0||helpers==1||helpers==3,"native parity helper count");
+      arpWorkerHostParity(component,processor,processorLink,controllerLink,helpers);
+      controllerLink->disconnect(processorLink);processorLink->disconnect(controllerLink);controllerLink->release();processorLink->release();
+      controller->terminate();controller->release();processor->release();component->terminate();component->release();factory->release();
+      auto exit=reinterpret_cast<bool (*)()>(GetProcAddress(dll,"ExitDll"));if(exit)exit();FreeLibrary(dll);return 0;
+    }
     auto render = [&](int blockSize) {
       component->setActive(true);
       processor->setProcessing(true);
