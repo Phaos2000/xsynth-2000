@@ -14,8 +14,40 @@ namespace xs {struct DspValidationProbe{
   return true;
  }
  static bool pending(const Engine&e){return e.lfoFeedbackMayExist;}
+ static void prepareIfChanged(Engine&e){if(e.changed)e.prepare();}
+ static bool everRouted(const Engine&e){return e.lfoFeedbackEverRouted;}
 };}
-int main(){try{_mm_setcsr(_mm_getcsr()|0x8040);int cases=0;bool seenPending=false,seenClear=false;
+static void cutoffAutomation(){
+ auto cached=std::make_unique<xs::Engine>(),eager=std::make_unique<xs::Engine>();
+ auto start=[](xs::Engine&e){e.reset(48000);e.set(xs::VoiceMode,1);e.set(xs::Voices,1);
+  for(int key=48;key<64;++key)e.note(key,true,.75f,key);};
+ start(*cached);start(*eager);
+ bool sawRemovedTail=false,sawClearedTail=false;
+ for(int i=0;i<1024;++i){
+  for(auto*engine:{cached.get(),eager.get()}){
+   auto&e=*engine;
+   if(i==192){ // A route to LFO2 does not write the three LFO1 destinations.
+    e.set(xs::matrixId(6,1),10./41.);e.set(xs::LfoTargetFirst+6,1./3.);
+    e.set(xs::matrixId(6,2),.75);e.set(xs::matrixId(6),1.);
+   }
+   if(i==384)e.set(xs::LfoTargetFirst+6,0.);
+   if(i==576)e.set(xs::matrixId(6),0.);
+   if(i==832)start(e);
+   e.set(21,.2+.002*(i%97));
+   xs::DspValidationProbe::prepareIfChanged(e);
+  }
+  const bool hadFeedback=i>=384&&i<832;
+  check(xs::DspValidationProbe::everRouted(*cached)==hadFeedback,"feedback history did not follow the LFO1 route or reset");
+  check(xs::DspValidationProbe::pending(*cached)==hadFeedback,"cutoff automation armed the wrong feedback scan");
+  xs::DspValidationProbe::forceOriginalScan(*eager);cached->next();eager->next();
+  float left=cached->outputLeft(),right=cached->outputRight(),refLeft=eager->outputLeft(),refRight=eager->outputRight();
+  check(!std::memcmp(&left,&refLeft,sizeof left)&&!std::memcmp(&right,&refRight,sizeof right),"cutoff/feedback stereo mismatch");
+  check(xs::DspValidationProbe::lfos(*cached,*eager),"cutoff/feedback LFO mismatch");
+  if(i>=576&&i<832){sawRemovedTail|=xs::DspValidationProbe::pending(*cached);sawClearedTail|=!xs::DspValidationProbe::pending(*cached);}
+ }
+ check(sawRemovedTail&&sawClearedTail,"removed feedback ramp never drained");
+}
+int main(){try{_mm_setcsr(_mm_getcsr()|0x8040);cutoffAutomation();int cases=0;bool seenPending=false,seenClear=false;
  for(int destination:{10,26,27})for(int source:{1,2,10})for(int u:{1,2,4,8})for(int rate:{48000,96000}){
   xs::State s=xs::defaults();s[xs::VoiceMode]=1;s[xs::Voices]=1;s[xs::Unison]=(u==1?0:u==2?1:u==4?2:3)/3.;s[23]=.15;s[4]=.8;s[xs::Curve1]=cases%3/2.;s[xs::LfoPhase]=.5;s[xs::LfoPolarity]=0;
   s[xs::matrixId(6)]=source/10.;s[xs::matrixId(6,1)]=destination/41.;s[xs::matrixId(6,2)]=cases%2?.8:.2;

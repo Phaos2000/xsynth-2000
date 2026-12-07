@@ -174,7 +174,8 @@ class Engine : public LegacyEngine {
   std::array<uint8_t,MatrixSlots> matrixTargets{};
   unsigned arpMatrixMask=0;
   void refreshArpMatrixMask(){arpMatrixMask=0;for(int i=0;i<MatrixSlots;++i)if(arpDestination(matrixTargets[i]))arpMatrixMask|=1u<<i;}
-  bool routesDirty=true, lfoRateRouted=false,lfoFeedbackMayExist=true;
+  bool routesDirty=true, lfoRateRouted=false,lfoFeedbackMayExist=false;
+  bool lfoFeedbackEverRouted=false;
   static constexpr uint64_t LfoFeedbackMask=(uint64_t(1)<<10)|(uint64_t(1)<<26)|(uint64_t(1)<<27);
   static constexpr uint64_t LfoModifierMask=(DestinationCount>=64?~uint64_t(0):((uint64_t(1)<<(DestinationCount&63))-1))^((uint64_t(1)<<LfoModifierDestinationFirst)-1);
   std::array<float,16> lfoModifierFeedback{};
@@ -385,7 +386,9 @@ class Engine : public LegacyEngine {
   void prepare() {
     if(!++choicesGeneration){choicesGeneration=1;for(auto&v:pool)v.choicesGeneration=0;for(auto&v:topologyVoices)v.choicesGeneration=0;for(auto&r:retirePool)for(auto&v:r.voices)v.choicesGeneration=0;}
 
-    lfoFeedbackMayExist=true;
+    // Until a first LFO1 feedback route, no live, shared or retained note can
+    // carry any of its three modulation values. Other parameter edits need no scan.
+    lfoFeedbackMayExist|=lfoFeedbackEverRouted;
     unshareNotes();if(noteSharingNeedsSettle)for(auto&group:groups)if(group.active)group.sharingDelay=transitionSamples+8;noteSharingNeedsSettle=false;
     for(int e=0;e<2;++e){float scale=float(envelopeRangeScale(state[e?Eg2Range:Eg1Range]));if(scale!=envelopeScale[e]){envelopeScale[e]=scale;coefficients|=e?(1u<<15)|(1u<<16)|(1u<<18):(1u<<9)|(1u<<10)|(1u<<12);}
       attackShapeKind[e]=discrete(e?Eg2Shape:Eg1Shape,state[e?Eg2Shape:Eg1Shape]);}
@@ -491,7 +494,7 @@ class Engine : public LegacyEngine {
         }
       }
       matrixActive=routeCount!=0;routesDirty=false;
-      if(routeDestinations&LfoFeedbackMask)lfoFeedbackMayExist=true;
+      if(routeDestinations&LfoFeedbackMask)lfoFeedbackEverRouted=lfoFeedbackMayExist=true;
       if(routeDestinations&LfoModifierMask)lfoModifierFeedbackMayExist=true;
     }
     for(int l=1;l<4;++l)extraLfoRates[l-1]=float(physical(4,state[lfoParam(l,0)]));
@@ -1559,6 +1562,7 @@ public:
   unsigned assetOwners()const{unsigned mask=documentOwner<0?0:1u<<documentOwner;for(int i=0;i<renderEnd();++i)if(const auto&v=pool[i];v.active)for(const auto&t:v.tables)mask|=t.owners();return mask|retireOwners()|topologyOwners();}
   void reset(double rate) {
     bKeytrackMayExist=false;
+    lfoFeedbackEverRouted=lfoFeedbackMayExist=false;
     LegacyEngine::reset(rate); sr=float(rate); invSr=1/sr;dcPole=float(std::exp(-2*3.14159265358979*5/rate));for(int c=0;c<3;++c)outputDcX[c]=outputDcY[c]=0;
     resetDistortion();distortionSources=0;distortionRouteCount=0;distortionInputsDirty=false;
     filterRoute=0;dualEverUsed=false;dualControlFrames=0;eg2Tempo=120;
