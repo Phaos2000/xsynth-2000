@@ -40,11 +40,25 @@ for window in windows {
     // A sampled REAPER startup stack must identify its own optional ReWire
     // installer. Decline that request; this test only needs native VST3.
     if owner == "SecurityAgent" && CommandLine.arguments.contains("--decline-optional-rewire")
-        && NSWorkspace.shared.frontmostApplication?.processIdentifier == pidHere && CGPreflightPostEventAccess() {
-        let key = CGKeyCode(53) // Escape cancels the optional authorization sheet.
-        CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)?.postToPid(pidHere)
-        CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)?.postToPid(pidHere)
-        print("declined optional ReWire driver install")
+        && (windows.first?[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pidHere {
+        // SecurityAgent is a UI agent; the frontmost *application* may stay REAPER.
+        // Confirm that its actual window is first in the onscreen window order.
+        let agent = AXUIElementCreateApplication(pidHere)
+        var canceled = false
+        for sheet in attribute(agent, "AXWindows") as? [AXUIElement] ?? [] {
+            if let button = attribute(sheet, "AXCancelButton"),
+               CFGetTypeID(button) == AXUIElementGetTypeID() {
+                let status = AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
+                print("ReWire sheet Cancel action=\(status.rawValue)")
+                if status == .success { canceled = true; break }
+            }
+        }
+        if !canceled && CGPreflightPostEventAccess() {
+            let key = CGKeyCode(53) // Escape only, to decline the optional installer.
+            CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)?.post(tap: .cghidEventTap)
+            CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)?.post(tap: .cghidEventTap)
+            print("sent Cancel to frontmost optional ReWire sheet")
+        }
     }
     guard pidHere == pid, !accepted, let number = window[kCGWindowNumber as String] as? NSNumber else { continue }
     // Some SWELL controls do not expose AX roles. Read window-local labels without retaining an image.
