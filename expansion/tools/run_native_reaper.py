@@ -168,23 +168,6 @@ def mac_output_available():
                for group in devices for item in group.get("_items", []))
 
 
-def report_loader_paths(root, phase):
-    raw = root / (phase + "-strace.raw")
-    if not raw.is_file():
-        return
-    with (root / "loader-paths.log").open("a") as evidence:
-        evidence.write(f"\n{phase} path operations\n")
-        shown = set()
-        for line in raw.read_text(errors="replace").splitlines():
-            if ("Xsynth 2000" in line or "Xsynth_2000" in line) and line not in shown:
-                shown.add(line)
-                evidence.write(line + "\n")
-        print(f"{phase} file trace: {len(shown)} relevant operations")
-        for line in sorted(shown):
-            if ".so" in line or "ENOENT" in line:
-                print(line)
-
-
 def qualification(args):
     app, bundle, preset, root = [p.resolve() for p in (args.reaper, args.vst3, args.preset, args.output)]
     if not bundle.is_dir() or bundle.suffix != ".vst3" or not preset.is_file():
@@ -259,16 +242,6 @@ def qualification(args):
                    XS_REAPER_OFFLINE_ONLY="1" if offline_only else "0")
         with (root / (phase + "-process.log")).open("wb") as output:
             command = common + arguments + [str(script)]
-            if system == "Linux" and binary.parent.name in ("i686-linux", "unknown-linux"):
-                import shutil
-                tracer = shutil.which("strace")
-                if tracer:
-                    # -D preserves the host PID so module-map checks still inspect REAPER.
-                    command = [tracer, "-D", "-f", "-qq", "-s", "512", "-e", "trace=file",
-                               "-o", str(root / (phase + "-strace.raw"))] + command
-                    executable = app.read_bytes()
-                    for candidate in (b"i386-linux", b"i686-linux", b"x86-linux", b"x86_64-linux"):
-                        print(f"host contains literal {candidate!r}: {candidate in executable}", flush=True)
             process = subprocess.Popen(command, stdout=output,
                                        stderr=subprocess.STDOUT, env=env)
             try:
@@ -322,7 +295,6 @@ def qualification(args):
                 if not project.is_file() or "Xsynth 2000" not in project.read_text(errors="replace"):
                     raise RuntimeError("REAPER project missing the instrument")
             finally:
-                report_loader_paths(root, phase)
                 if phase == "create":
                     report_states(root, chunks)
                 if process.poll() is None:

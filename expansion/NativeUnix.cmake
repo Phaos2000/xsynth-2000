@@ -83,10 +83,19 @@ if(XSYNTH_PLUGIN)
     else()
       set(gnu_build "${CMAKE_BINARY_DIR}/xsynth-gnu-i686")
       set(gnu_contents "${product_package}/Contents/unknown-linux")
-      set(gnu_toolchain)
+      set(gnu_settings)
       if(CMAKE_TOOLCHAIN_FILE)
-        list(APPEND gnu_toolchain "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}")
+        list(APPEND gnu_settings "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}")
       endif()
+      if(CMAKE_BUILD_TYPE)
+        string(TOUPPER "${CMAKE_BUILD_TYPE}" config)
+        foreach(kind C_FLAGS CXX_FLAGS EXE_LINKER_FLAGS MODULE_LINKER_FLAGS SHARED_LINKER_FLAGS)
+          set(flag "CMAKE_${kind}_${config}")
+          list(APPEND gnu_settings "-D${flag}=${${flag}}")
+        endforeach()
+      endif()
+      set_property(TARGET Xsynth2000 APPEND PROPERTY LINK_DEPENDS
+        "${CMAKE_CURRENT_LIST_FILE}" "${CMAKE_CURRENT_SOURCE_DIR}/StageI686Module.cmake")
       add_custom_command(TARGET Xsynth2000 POST_BUILD
         BYPRODUCTS "${gnu_contents}/${XSYNTH_PRODUCT_NAME}.so"
         COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_SOURCE_DIR}" -B "${gnu_build}" -G "${CMAKE_GENERATOR}"
@@ -94,7 +103,7 @@ if(XSYNTH_PLUGIN)
                 "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
                 "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}" "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
                 "-DCMAKE_SHARED_LINKER_FLAGS=${CMAKE_SHARED_LINKER_FLAGS}" "-DCMAKE_MODULE_LINKER_FLAGS=${CMAKE_MODULE_LINKER_FLAGS}"
-                "-DVST3_SDK_ROOT=${VST3_SDK_ROOT}" -DXSYNTH_I686_GNU_ABI=ON ${gnu_toolchain}
+                "-DVST3_SDK_ROOT=${VST3_SDK_ROOT}" -DXSYNTH_I686_GNU_ABI=ON ${gnu_settings}
         COMMAND "${CMAKE_COMMAND}" --build "${gnu_build}" --config "$<CONFIG>" --target Xsynth2000 --parallel 1
         COMMAND "${CMAKE_COMMAND}" "-Dmodule_path=${gnu_build}/xsynth-module-$<CONFIG>.txt"
                 "-Ddestination=${gnu_contents}" -P "${CMAKE_CURRENT_SOURCE_DIR}/StageI686Module.cmake"
