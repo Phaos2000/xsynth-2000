@@ -17,10 +17,9 @@ jobs:
       matrix:
         include:
           - {os: macos-15-intel, arch: x86_64}
-          - {os: macos-15, arch: arm64}
     env:
-      PACKAGE_RUN: "47946732722"
-      PACKAGE_SHA: b9b12747667f0b7d457aeac85822f529308cb596
+      PACKAGE_RUN: "47949117122"
+      PACKAGE_SHA: 325d1cd370312c7a87eee20f09e9fca75f97debb
       TARGET_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
@@ -34,7 +33,7 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN" --jq .head_sha)" = "$PACKAGE_SHA"
       - uses: actions/download-artifact@v4
         with:
-          run-id: 47946732722
+          run-id: 47949117122
           github-token: ${{ github.token }}
           name: xsynth-native-${{ matrix.os }}-${{ matrix.arch }}
           path: retained
