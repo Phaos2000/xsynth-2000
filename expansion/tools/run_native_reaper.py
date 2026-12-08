@@ -233,6 +233,12 @@ def qualification(args):
     if system == "Linux":
         # Both a 32-bit and a 64-bit client can use the host's JACK dummy server.
         lines.extend(["[audioconfig]", "linux_audio_mode=0"])
+    else:
+        # An initialized CoreAudio output prevents the first-launch device-selection dialog.
+        lines.extend(["coreaudiooutdevnew=<default system devices>",
+                      "coreaudioindevnew=<default system devices>",
+                      "coreaudiobs=512", "coreaudiobsuse=1",
+                      "coreaudiosrate=48000", "coreaudiosrateuse=0"])
     config.write_text("\n".join(lines) + "\n", encoding="utf-8")
     script = Path(__file__).with_name("native_reaper_session.lua").resolve()
     project = root / "xsynth-native.rpp"
