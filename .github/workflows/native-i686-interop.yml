@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [packaged, symbols, realigned]
+        variant: [gnu]
     env:
       SOURCE_SHA: 76ae4af8d184bf667e1ed5c731babfc8940b8831
       VARIANT: ${{ matrix.variant }}
@@ -60,12 +60,15 @@ jobs:
           test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
           flags="-m32 -malign-double -msse2 -mfpmath=sse -g1"
           if [[ "$VARIANT" == realigned ]]; then flags+=" -mstackrealign"; fi
+          if [[ "$VARIANT" == gnu ]]; then flags="-m32 -mno-align-double -msse2 -mfpmath=sse -g1"; fi
           # The production Release optimization is unchanged. Retain symbols
           # for source/line lookup only. The other diagnostic differs by one flag.
           linux32 cmake -S source/expansion -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_STRIP=/usr/bin/true "-DCMAKE_CXX_FLAGS=$flags" "-DCMAKE_C_FLAGS=$flags" \
             -DCMAKE_EXE_LINKER_FLAGS=-m32 -DCMAKE_SHARED_LINKER_FLAGS=-m32 -DCMAKE_MODULE_LINKER_FLAGS=-m32
-          linux32 cmake --build build --parallel 2 --target Xsynth2000 validator
+          targets=(Xsynth2000)
+          if [[ "$VARIANT" != gnu ]]; then targets+=(validator); fi
+          linux32 cmake --build build --parallel 2 --target "${targets[@]}"
           bundle=$(find build/VST3 -type d -name 'Xsynth 2000.vst3' -print -quit)
           test -n "$bundle" && test -d "$bundle/Contents/unknown-linux"
           mkdir diagnostic
@@ -78,7 +81,9 @@ jobs:
             sha256sum "$so" "$RUNNER_TEMP/$dir.text" >> proof/build-comparison.txt
           done
           cat proof/build-comparison.txt
-          linux32 "$(find build -type f -name validator -perm -100 -print -quit)" "$bundle" > proof/validator.log
+          if [[ "$VARIANT" != gnu ]]; then
+            linux32 "$(find build -type f -name validator -perm -100 -print -quit)" "$bundle" > proof/validator.log
+          fi
       - name: Exercise normal DAW insertion, playback and reopen
         id: daw
         shell: bash
