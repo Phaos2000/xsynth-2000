@@ -3,6 +3,18 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_compile_options(-ffp-contract=off)
+# The two i686 host ABIs differ in AudioBusBuffers, ProcessSetup, Event and
+# ProcessContext. Build each complete module and its SDK with one layout.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND
+   CMAKE_SYSTEM_PROCESSOR MATCHES "^(i[3-6]86|x86|x86_64|amd64)$")
+  set(xsynth_linux_i686 TRUE)
+  if(XSYNTH_I686_GNU_ABI)
+    add_compile_options(-mno-align-double)
+  else()
+    add_compile_options(-malign-double)
+  endif()
+  add_compile_options(-msse2 -mfpmath=sse)
+endif()
 if(CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR
    (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$"))
   set(XSYNTH_SSE2NEON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../external/sse2neon" CACHE PATH "Pinned SSE2NEON checkout")
@@ -62,13 +74,32 @@ if(XSYNTH_PLUGIN)
   add_custom_command(TARGET Xsynth2000 POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/factory"
             "${product_package}/Contents/Resources/Factory" VERBATIM)
-  # REAPER 7.86 for Linux i686 reads moduleinfo from the standard bundle,
-  # then requests this spelling when loading the 32-bit instrument itself.
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND
-     CMAKE_SYSTEM_PROCESSOR MATCHES "^(i[3-6]86|x86|x86_64|amd64)$")
-    add_custom_command(TARGET Xsynth2000 POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E create_symlink "$<PATH:GET_FILENAME,$<TARGET_FILE_DIR:Xsynth2000>>"
-              "${product_package}/Contents/unknown-linux" VERBATIM)
+  # Linux i686 REAPER loads the GNU i386 ABI from this directory. Steinberg's
+  # validator and SDK hosts load the standard module with 8-byte double alignment.
+  if(xsynth_linux_i686)
+    if(XSYNTH_I686_GNU_ABI)
+      file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/xsynth-module-$<CONFIG>.txt"
+           CONTENT "$<TARGET_FILE:Xsynth2000>")
+    else()
+      set(gnu_build "${CMAKE_BINARY_DIR}/xsynth-gnu-i686")
+      set(gnu_contents "${product_package}/Contents/unknown-linux")
+      set(gnu_toolchain)
+      if(CMAKE_TOOLCHAIN_FILE)
+        list(APPEND gnu_toolchain "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}")
+      endif()
+      add_custom_command(TARGET Xsynth2000 POST_BUILD
+        BYPRODUCTS "${gnu_contents}/${XSYNTH_PRODUCT_NAME}.so"
+        COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_SOURCE_DIR}" -B "${gnu_build}" -G "${CMAKE_GENERATOR}"
+                "-DCMAKE_BUILD_TYPE=$<CONFIG>" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+                "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+                "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}" "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+                "-DCMAKE_SHARED_LINKER_FLAGS=${CMAKE_SHARED_LINKER_FLAGS}" "-DCMAKE_MODULE_LINKER_FLAGS=${CMAKE_MODULE_LINKER_FLAGS}"
+                "-DVST3_SDK_ROOT=${VST3_SDK_ROOT}" -DXSYNTH_I686_GNU_ABI=ON ${gnu_toolchain}
+        COMMAND "${CMAKE_COMMAND}" --build "${gnu_build}" --config "$<CONFIG>" --target Xsynth2000 --parallel 1
+        COMMAND "${CMAKE_COMMAND}" "-Dmodule_path=${gnu_build}/xsynth-module-$<CONFIG>.txt"
+                "-Ddestination=${gnu_contents}" -P "${CMAKE_CURRENT_SOURCE_DIR}/StageI686Module.cmake"
+        VERBATIM)
+    endif()
   endif()
   option(XSYNTH_AU "Build the macOS AUv2 instrument" OFF)
   if(XSYNTH_AU)

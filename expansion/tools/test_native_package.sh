@@ -35,7 +35,7 @@ if [[ "$os" == Darwin ]]; then
   ditto -c -k "$stage" "$archive"
   ditto -x -k "$archive" "$unpacked"
 else
-  binary=$(find "$stage" -type f -name '*.so' -print -quit)
+  binary="$stage/Xsynth 2000.vst3/Contents/$arch-linux/Xsynth 2000.so"
   case "$arch" in
     i686) file "$binary" | grep -E 'ELF 32-bit.*Intel 80386' ;;
     x86_64) file "$binary" | grep -E 'ELF 64-bit.*x86-64' ;;
@@ -46,8 +46,14 @@ else
   tar -xzf "$archive" -C "$unpacked"
   if [[ "$arch" == i686 ]]; then
     contents="$unpacked/Xsynth 2000.vst3/Contents"
-    test "$(readlink "$contents/unknown-linux")" = i686-linux
-    test "$contents/unknown-linux/Xsynth 2000.so" -ef "$contents/i686-linux/Xsynth 2000.so"
+    sdk_module="$contents/i686-linux/Xsynth 2000.so"
+    reaper_module="$contents/unknown-linux/Xsynth 2000.so"
+    file "$reaper_module" | grep -E 'ELF 32-bit.*Intel 80386'
+    test ! -L "$contents/unknown-linux"
+    if cmp -s "$sdk_module" "$reaper_module"; then
+      echo "The Linux i686 package requires distinct SDK and GNU ABI modules." >&2
+      exit 1
+    fi
   fi
 fi
 # Identify the extracted files and runner as part of the execution record.

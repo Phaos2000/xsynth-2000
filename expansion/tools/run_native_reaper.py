@@ -196,10 +196,15 @@ def qualification(args):
         raise ValueError("Linux or macOS required")
     files = list((bundle / "Contents").glob("*-linux/*.so") if system == "Linux"
                  else (bundle / "Contents/MacOS").glob("*"))
-    # A bundle can expose two ABI directory spellings via an internal symlink.
     binaries = list(dict.fromkeys(p.resolve() for p in files if p.is_file()))
     if any(not b.is_relative_to(bundle) for b in binaries):
         raise ValueError("packaged module points outside its bundle")
+    if system == "Linux" and len(binaries) == 2:
+        contents = bundle / "Contents"
+        standard = contents / "i686-linux/Xsynth 2000.so"
+        gnu = contents / "unknown-linux/Xsynth 2000.so"
+        if set(binaries) == {standard, gnu}:
+            binaries = [gnu]  # The i686 REAPER loader requests this ABI.
     if len(binaries) != 1:
         raise ValueError(f"expected one native test binary, found {binaries!r}")
     binary = binaries[0]
@@ -254,7 +259,7 @@ def qualification(args):
                    XS_REAPER_OFFLINE_ONLY="1" if offline_only else "0")
         with (root / (phase + "-process.log")).open("wb") as output:
             command = common + arguments + [str(script)]
-            if system == "Linux" and binary.parent.name == "i686-linux":
+            if system == "Linux" and binary.parent.name in ("i686-linux", "unknown-linux"):
                 import shutil
                 tracer = shutil.which("strace")
                 if tracer:
