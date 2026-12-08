@@ -1,0 +1,80 @@
+name: Reopen packaged Xsynth Audio Unit in the Pedalboard host
+on:
+  push:
+    branches: [port/native-au-host-proof]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audio-unit:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 32
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15-intel, arch: x86_64}
+          - {os: macos-15, arch: arm64}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Wait for the matching delivery archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: xsynth-native-${{ matrix.os }}-${{ matrix.arch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY/actions/runs/47952949020"
+          test "$(gh api "$repo" --jq .head_sha)" = febca0bcc795b6de0fa844e7bf821e274fd3f01b
+          for attempt in {1..80}; do
+            if gh api "$repo/artifacts" --jq '.artifacts[].name' | grep -Fxq "$ARTIFACT"; then exit 0; fi
+            sleep 12
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47952949020
+          github-token: ${{ github.token }}
+          name: xsynth-native-${{ matrix.os }}-${{ matrix.arch }}
+          path: retained
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test packaged AU sound and restored host session
+        env:
+          ARCH: ${{ matrix.arch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'pedalboard==0.9.26' 'numpy==2.3.5'
+          mkdir -p evidence unpacked
+          p="xsynth-2000-macos-$ARCH.zip"
+          (cd retained && grep "  $p$" evidence/SHA256SUMS | shasum -a 256 -c -)
+          ditto -x -k "retained/$p" unpacked
+          dest="$HOME/Library/Audio/Plug-Ins/Components/Xsynth 2000.component"
+          test ! -e "$dest"
+          mkdir -p "$(dirname "$dest")"
+          ditto "unpacked/Xsynth 2000.component" "$dest"
+          diff -qr "unpacked/Xsynth 2000.component" "$dest"
+          codesign --verify --deep --strict "$dest"
+          touch "$(dirname "$dest")"
+          killall -9 AudioComponentRegistrar || true
+          for scan in {1..15}; do
+            auval -a > evidence/registry.txt || true
+            if grep -Eq 'aumu[[:space:]]+Xs2k[[:space:]]+Phos' evidence/registry.txt; then break; fi
+            sleep 3
+          done
+          auval -v aumu Xs2k Phos > evidence/auval.log 2>&1
+          grep -F 'AU VALIDATION SUCCEEDED' evidence/auval.log
+          cp retained/evidence/revision.txt evidence/
+          git rev-parse HEAD > evidence/host-test-revision.txt
+          shasum -a 256 "$dest/Contents/MacOS/Xsynth 2000" "unpacked/Presets/001 Placeholder Bass.aupreset" > evidence/test-inputs.sha256
+          python -B expansion/tests/pedalboard_au_recall.py "$dest" "unpacked/Presets/001 Placeholder Bass.aupreset" evidence/host 2>&1 | tee evidence/pedalboard-au.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: au-pedalboard-${{ matrix.arch }}
+          path: evidence
+          if-no-files-found: error
