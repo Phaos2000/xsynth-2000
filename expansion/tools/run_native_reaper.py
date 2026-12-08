@@ -240,7 +240,7 @@ def qualification(args):
         lines.extend(["[audioconfig]", "linux_audio_mode=0"])
     else:
         # An initialized CoreAudio output prevents the first-launch device-selection dialog.
-        lines.extend(["coreaudiooutdevnew=<default system devices>",
+        lines.extend(["userewire=0", "coreaudiooutdevnew=<default system devices>",
                       "coreaudioindevnew=<default system devices>",
                       "coreaudiobs=512", "coreaudiobsuse=1",
                       "coreaudiosrate=48000", "coreaudiosrateuse=0"])
@@ -284,7 +284,13 @@ def qualification(args):
                         next_inspection = time.monotonic() + 24
                         with (root / (phase + "-windows.log")).open("a") as windows:
                             try:
-                                subprocess.run([str(inspector), str(process.pid)], stdout=windows,
+                                inspection = [str(inspector), str(process.pid)]
+                                sample = root / (phase + "-sample.log")
+                                if sample.is_file():
+                                    trace = sample.read_text(errors="replace")
+                                    if "doRewireDeviceInstall" in trace and "AuthorizationCopyRights" in trace:
+                                        inspection.append("--decline-optional-rewire")
+                                subprocess.run(inspection, stdout=windows,
                                                stderr=subprocess.STDOUT, timeout=12)
                             except subprocess.TimeoutExpired:
                                 print("window inspection timed out", file=windows)

@@ -37,6 +37,15 @@ for window in windows {
     let pidHere = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? 0
     let title = window[kCGWindowName as String] as? String ?? ""
     print("Window \(pidHere) \(owner): \(title)")
+    // A sampled REAPER startup stack must identify its own optional ReWire
+    // installer. Decline that request; this test only needs native VST3.
+    if owner == "SecurityAgent" && CommandLine.arguments.contains("--decline-optional-rewire")
+        && NSWorkspace.shared.frontmostApplication?.processIdentifier == pidHere && CGPreflightPostEventAccess() {
+        let key = CGKeyCode(53) // Escape cancels the optional authorization sheet.
+        CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)?.postToPid(pidHere)
+        CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)?.postToPid(pidHere)
+        print("declined optional ReWire driver install")
+    }
     guard pidHere == pid, !accepted, let number = window[kCGWindowNumber as String] as? NSNumber else { continue }
     // Some SWELL controls do not expose AX roles. Read window-local labels without retaining an image.
     let path = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("xs-reaper-\(number).png")
